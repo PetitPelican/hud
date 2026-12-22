@@ -58,7 +58,7 @@
         <a href="#remote">Remote Control</a>
       </nav>
       <div class="top-r">
-        <span class="statut"><span class="point" aria-hidden="true"></span>Bientôt disponible</span>
+        <a href="#telecharger" class="btn btn-clair btn-s">Télécharger</a>
       </div>
     </div>
   </header>
@@ -104,7 +104,17 @@
         <h1>Claude Code et Antigravity<br />sur un seul poste.</h1>
         <p class="chapo">Tes&nbsp;comptes réunis, tes&nbsp;agents et&nbsp;tes&nbsp;équipes montés en&nbsp;trois&nbsp;étapes,<br class="l" /> leurs outils, leurs workflows et&nbsp;leur mémoire sous les&nbsp;yeux.</p>
 
-        <p class="bientot"><span class="point" aria-hidden="true"></span><span>Bientôt disponible pour <span class="nw">Mac et Windows</span></span></p>
+        <div class="dl">
+          <a id="hero-dl-mac" href="https://github.com/PetitPelican/hud/releases/latest/download/HUD-macOS-AppleSilicon.dmg" class="btn btn-clair">
+            <svg class="os" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.68-.83 1.14-1.97 1.01-3.12-.98.04-2.17.65-2.87 1.48-.62.72-1.17 1.88-1.02 3 .11.01 2.2.09 2.88-1.36z"/></svg>
+            <span>Télécharger pour Mac</span>
+          </a>
+          <a id="hero-dl-win" href="https://github.com/PetitPelican/hud/releases/latest/download/HUD-Setup-Windows-x64.exe" class="btn btn-sombre">
+            <svg class="os" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.557L10.355 4.5v7.107H3V5.557zm0 12.886L10.355 19.5v-7.018H3v5.961zm8.165 1.172L21 21v-8.518h-9.835v7.133zm0-15.23v7.222H21V3l-9.835 1.385z"/></svg>
+            <span>Télécharger pour Windows</span>
+          </a>
+        </div>
+        <p class="dl-meta"><span class="nw">macOS Apple Silicon (.dmg)</span> · <span class="nw">Windows 64 bits (.exe)</span> · <a class="lien" href="#premiere-ouverture">Première&nbsp;ouverture</a></p>
       </div>
     </section>
 
@@ -451,6 +461,35 @@
         </div>
       </div>
     </section>
+
+    <!-- 6. TÉLÉCHARGER -->
+    <section id="telecharger" class="bloc">
+      <div class="bloc-tete">
+        <h2>Télécharger HUD</h2>
+        <p>Gratuit, pour Mac et&nbsp;Windows. Le&nbsp;code est&nbsp;public.</p>
+      </div>
+      <div class="tuiles">
+        <a id="dl-mac" href="https://github.com/PetitPelican/hud/releases/latest/download/HUD-macOS-AppleSilicon.dmg" class="tuile">
+          <div class="tuile-tete"><strong>macOS</strong><span class="mono">.dmg</span></div>
+          <p><span class="nw">Apple Silicon</span> · <span class="nw">à glisser dans Applications</span></p>
+          <span class="aller">Télécharger</span>
+        </a>
+        <a id="dl-win" href="https://github.com/PetitPelican/hud/releases/latest/download/HUD-Setup-Windows-x64.exe" class="tuile">
+          <div class="tuile-tete"><strong>Windows</strong><span class="mono">.exe</span></div>
+          <p><span class="nw">Windows 10 et 11</span> · <span class="nw">64 bits</span> · <span class="nw">sans droits administrateur</span></p>
+          <span class="aller">Télécharger</span>
+        </a>
+      </div>
+      <div id="premiere-ouverture" class="ouvrir">
+        <p class="ouvrir-t">Première ouverture</p>
+        <p>Les installeurs ne sont pas encore signés&nbsp;: ton système demande une confirmation, une&nbsp;seule&nbsp;fois.</p>
+        <dl>
+          <dt>Mac</dt><dd>Si macOS refuse d'ouvrir HUD&nbsp;: <span class="nw">Réglages Système</span>, <span class="nw">Confidentialité et sécurité</span>, <span class="nw">«&nbsp;Ouvrir quand même&nbsp;»</span>.</dd>
+          <dt>Windows</dt><dd><span class="nw">«&nbsp;Informations complémentaires&nbsp;»</span>, puis <span class="nw">«&nbsp;Exécuter quand même&nbsp;»</span>.</dd>
+        </dl>
+      </div>
+      <p class="code-src"><a class="lien" href="https://github.com/PetitPelican/hud">Le code source sur&nbsp;GitHub</a></p>
+    </section>
   </main>
 
   <footer class="pied">
@@ -464,7 +503,8 @@
       <span class="dim">HUD</span>
     </div>
     <div class="pied-d">
-      <span>Bientôt disponible, gratuitement</span>
+      <a href="https://github.com/PetitPelican/hud">GitHub</a>
+      <span>Téléchargement gratuit</span>
     </div>
   </footer>
 

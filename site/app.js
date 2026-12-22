@@ -1,4 +1,22 @@
 (() => {
+  // Le système du visiteur passe en bouton clair, l'autre reste à filet.
+  const ua = (navigator.userAgent || "").toLowerCase();
+  const isWin = ua.includes("win");
+  const isMac = !isWin && ua.includes("mac");
+  const heroMac = document.getElementById("hero-dl-mac");
+  const heroWin = document.getElementById("hero-dl-win");
+  const dlMac = document.getElementById("dl-mac");
+  const dlWin = document.getElementById("dl-win");
+  if (isMac && dlMac) dlMac.classList.add("conseille");
+  if (isWin) {
+    if (dlWin) dlWin.classList.add("conseille");
+    if (heroWin && heroMac) {
+      heroWin.className = "btn btn-clair";
+      heroMac.className = "btn btn-sombre";
+      heroWin.parentNode.insertBefore(heroWin, heroMac);
+    }
+  }
+
   // Accueil : les tubes ne s'allument que sous la souris (ou le doigt), dans un petit rayon.
   // Aucune animation sans geste : immobile, le logo reste éteint.
   const tubes = document.getElementById("tubes");
@@ -77,4 +95,5 @@
     });
     montrer(btns.find((b) => b.classList.contains("on")) || btns[0]);
   });
+
 })();
