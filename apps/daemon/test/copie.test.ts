@@ -51,7 +51,7 @@ before(async () => {
   g(dir, "init", "-q", "--bare", "distant.git");
   g(repo, "remote", "add", "origin", bare);
   mkdirSync(join(dir, "projets", "Sans-git"));
-  repo = realpathSync(repo);
+  repo = realpathSync.native(repo);
   copies = join(dir, "donnees", "worktrees");
   store = new Store(":memory:");
   mgr = new SessionManager(store, {
@@ -82,7 +82,7 @@ test("une session en copie isolée : l'agent écrit dans sa copie, le dépôt de
   assert.equal(w.origin, join(repo, "docs"));
   assert.equal(w.base, "main");
   assert.match(w.branch, /^essai\/docs-[0-9a-f]{8}$/);
-  assert.equal(w.dir, realpathSync(join(copies, s.id)));
+  assert.equal(w.dir, realpathSync.native(join(copies, s.id)));
   assert.equal(s.cwd, join(w.dir, "docs")); // le même sous-dossier, dans la copie
   assert.equal(s.title, "docs");
   assert.equal(g(w.dir, "branch", "--show-current"), w.branch);

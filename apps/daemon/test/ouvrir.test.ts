@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { cibleOuvrable } from "../src/files.ts";
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), "cockpit-ouvrir-")));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "cockpit-ouvrir-")));
 after(() => rmSync(base, { recursive: true, force: true }));
 const proj = join(base, "proj");
 const voisin = join(base, "proj-autre");

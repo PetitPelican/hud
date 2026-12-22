@@ -32,7 +32,7 @@ function depot(distant = false): { repo: string; copies: string; bare: string } 
     g(repo, "remote", "add", "origin", bare);
     g(repo, "push", "-q", "origin", "main");
   }
-  return { repo: realpathSync(repo), copies: join(base, "copies"), bare };
+  return { repo: realpathSync.native(repo), copies: join(base, "copies"), bare };
 }
 
 before(() => {
@@ -87,7 +87,7 @@ test("une copie isolée part du dernier commit, sur sa branche, sans toucher au 
   assert.equal(w.origin, join(d.repo, "src"));
   assert.equal(w.branch, "cockpit/essai-1");
   assert.equal(w.base, "main");
-  assert.equal(w.dir, realpathSync(join(d.copies, "s1")));
+  assert.equal(w.dir, realpathSync.native(join(d.copies, "s1")));
   assert.equal(cwd, join(w.dir, "src")); // le même sous-dossier, dans la copie
   assert.equal(readFileSync(join(cwd, "a.txt"), "utf8"), "un\n");
   assert.equal(existsSync(join(cwd, "en-cours.txt")), false); // la copie part du commit, pas du travail en cours
@@ -107,6 +107,27 @@ test("une copie isolée part du dernier commit, sur sa branche, sans toucher au 
   assert.equal(g(d.repo, "rev-parse", "cockpit/ancienne"), ancienne);
   const autre = await addWorktree(d.repo, join(d.copies, "s2"), "cockpit/essai-2");
   assert.equal(autre.cwd, autre.worktree.dir);
+});
+
+/** Le nom court 8.3 d'un dossier sous Windows (vide si le volume n'en fabrique pas). */
+function nomCourt(p: string): string {
+  const out = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:CHEMIN).ShortPath"], {
+    env: { ...process.env, CHEMIN: p },
+    encoding: "utf8",
+  });
+  return out.trim();
+}
+
+// Sous Windows, un dossier temporaire peut s'écrire en nom court (C:\Users\RUNNER~1\…, version publique du 22/12) :
+// git rend le nom long, Node gardait le court, et le sous-dossier de la copie se perdait.
+test("un dossier donné en nom court 8.3 : la copie garde son sous-dossier, les chemins sont canoniques", { skip: process.platform !== "win32" && "Windows seulement" }, async (t) => {
+  const d = depot();
+  const court = nomCourt(join(d.repo, "src"));
+  if (!court || court.toLowerCase() === join(d.repo, "src").toLowerCase()) return t.skip("ce volume ne fabrique pas de noms courts");
+  const { worktree: w, cwd } = await addWorktree(court, join(d.copies, "s1"), "cockpit/court");
+  assert.equal(w.repo, d.repo);
+  assert.equal(w.origin, join(d.repo, "src"));
+  assert.equal(cwd, join(w.dir, "src"));
 });
 
 test("pas de copie isolée hors d'un dépôt, ni d'un dépôt sans commit", async () => {

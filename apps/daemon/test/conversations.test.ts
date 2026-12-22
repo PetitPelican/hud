@@ -35,7 +35,7 @@ const events = (id: string): NormalizedEvent[] => store.eventsSince(id, 0, "clau
 const said = (id: string) => events(id).filter((e) => e.type === "assistant_text_delta").map((e) => (e.payload as any).text).join("");
 
 before(async () => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "cockpit-conv-")));
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "cockpit-conv-")));
   mkdirSync(join(dir, "Projet"));
   chats = join(dir, "donnees", "conversations");
   store = new Store(":memory:");
@@ -93,7 +93,7 @@ test("une conversation s'ouvre sans dossier, dans le sien, et revient au mode qu
   const s = r.body;
   assert.equal(s.kind, "chat");
   assert.equal(s.title, "Conversation");
-  assert.equal(s.cwd, join(realpathSync(chats), s.id)); // le dossier donné ne compte pas : elle a le sien
+  assert.equal(s.cwd, join(realpathSync.native(chats), s.id)); // le dossier donné ne compte pas : elle a le sien
   assert.deepEqual(readdirSync(s.cwd), []);
   // Son dossier est un dossier permis : on y cite ses fichiers (« @ ») comme dans un projet.
   writeFileSync(join(s.cwd, "note.html"), "x");

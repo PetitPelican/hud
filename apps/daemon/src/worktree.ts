@@ -68,16 +68,16 @@ export function branchName(prefix: string, folder: string, id: string): string {
 export async function addWorktree(cwd: string, dir: string, branch: string): Promise<{ worktree: Worktree; cwd: string }> {
   const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
   if (!top.ok) throw new Error("ce dossier n'est pas un dépôt git : pas de copie isolée possible");
-  const repo = realpathSync(top.out.trim());
+  const repo = realpathSync.native(top.out.trim());
   if (!(await git(repo, ["rev-parse", "--verify", "-q", "HEAD"])).ok) throw new Error("ce dépôt n'a pas encore de commit : une copie isolée part d'un commit");
   if (existsSync(dir)) throw new Error("le dossier de la copie existe déjà");
   const base = (await git(repo, ["branch", "--show-current"])).out.trim() || null;
   const add = await git(repo, ["worktree", "add", "-b", branch, dir, "HEAD"], 120000);
   if (!add.ok) throw new Error("copie isolée impossible : " + reason(add, "git a refusé"));
-  const real = realpathSync(dir);
-  const sub = relative(repo, realpathSync(cwd));
+  const real = realpathSync.native(dir);
+  const sub = relative(repo, realpathSync.native(cwd));
   const inside = sub && !sub.startsWith("..") ? join(real, sub) : real;
-  return { worktree: { repo, origin: realpathSync(cwd), dir: real, branch, base }, cwd: existsSync(inside) ? inside : real };
+  return { worktree: { repo, origin: realpathSync.native(cwd), dir: real, branch, base }, cwd: existsSync(inside) ? inside : real };
 }
 
 /** Où en est la copie : ce qui n'est pas validé, ce qui n'est pas dans la base, ce qui n'est pas poussé. */

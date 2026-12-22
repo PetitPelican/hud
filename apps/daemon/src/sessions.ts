@@ -239,7 +239,7 @@ export function chatRefusal(cwd: string, tc: any): string | null {
   if (!paths.length) return "une conversation n'écrit que dans son propre dossier, et cette demande ne dit pas où";
   let root: string;
   try {
-    root = realpathSync(cwd);
+    root = realpathSync.native(cwd);
   } catch {
     return "le dossier de la conversation n'existe plus";
   }
@@ -247,7 +247,7 @@ export function chatRefusal(cwd: string, tc: any): string | null {
     const abs = resolve(root, /^\/[A-Za-z]:[\\/]/.test(p) ? p.slice(1) : p);
     let real = abs;
     try {
-      real = realpathSync(abs); // un raccourci posé dans le dossier ne mène pas ailleurs
+      real = realpathSync.native(abs); // un raccourci posé dans le dossier ne mène pas ailleurs
     } catch {
       /* pas encore écrit : son chemin suffit */
     }
@@ -596,10 +596,10 @@ export class SessionManager extends EventEmitter {
   checkCwd(cwd: string): string {
     const abs = resolve(cwd);
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error("ce dossier n'existe pas : " + cwd);
-    const real = realpathSync(abs);
+    const real = realpathSync.native(abs);
     // Les copies isolées et les conversations vivent dans le dossier du service : une session y travaille de plein droit.
     const allowed = [...this.opts.roots, ...[this.opts.worktreesDir, this.opts.chatsDir].filter((d): d is string => Boolean(d))];
-    const ok = allowed.some((root) => existsSync(root) && inside(real, realpathSync(root)));
+    const ok = allowed.some((root) => existsSync(root) && inside(real, realpathSync.native(root)));
     if (!ok) throw new Error("ce dossier est hors des dossiers autorisés de HUD : " + cwd);
     return real;
   }
@@ -717,7 +717,7 @@ export class SessionManager extends EventEmitter {
     const id = randomUUID();
     const cwd = join(root, id);
     mkdirSync(cwd, { recursive: true });
-    const row = this.store.createSession({ id, provider: req.provider, kind: "chat", title: req.title?.trim() || "Conversation", cwd: realpathSync(cwd), model: req.model ?? null });
+    const row = this.store.createSession({ id, provider: req.provider, kind: "chat", title: req.title?.trim() || "Conversation", cwd: realpathSync.native(cwd), model: req.model ?? null });
     this.emit("session", summary(row));
     try {
       await this.connect(row.id);

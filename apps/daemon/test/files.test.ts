@@ -1,7 +1,7 @@
 // Les fichiers d'une session montrés à l'écran : ce qui se lit, ce qui se refuse,
 // et les adresses à jeton des pages dans leur cadre.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -60,7 +60,7 @@ test("hors du dossier, seul un fichier que la session a écrit elle-même se lit
   writeFileSync(ecrit, "<h1>écrite par l'agent</h1>");
   writeFileSync(join(base, "ailleurs", ".env.local"), "X=1");
   const vu = locate(cwd, ecrit, [ecrit]);
-  assert.equal(vu.rel, ecrit.split("\\").join("/")); // hors du dossier : on le désigne par son chemin entier
+  assert.equal(vu.rel, realpathSync.native(ecrit).split("\\").join("/")); // hors du dossier : on le désigne par son vrai chemin entier (nom long, même si TEMP est en nom court)
   assert.equal(locate(cwd, vu.rel, [ecrit]).abs.toLowerCase(), vu.abs.toLowerCase()); // l'adresse d'aperçu le retrouve
   assert.throws(() => locate(cwd, join(base, "ailleurs", "prive.txt"), [ecrit]), /hors du dossier/); // son voisin, non
   assert.throws(() => locate(cwd, join(base, "ailleurs", ".env.local"), [join(base, "ailleurs", ".env.local")]), /secret/); // un secret, jamais

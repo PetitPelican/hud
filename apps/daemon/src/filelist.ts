@@ -132,7 +132,7 @@ export function listTree(cwd: string, subPath = ""): TreeEntry[] {
   if (cleanSub) {
     let reel: string;
     try {
-      reel = relative(realpathSync(root), realpathSync(target));
+      reel = relative(realpathSync.native(root), realpathSync.native(target));
     } catch {
       return [];
     }

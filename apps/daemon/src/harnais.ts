@@ -1477,7 +1477,7 @@ export function isInsideRoots(target: string, roots: string[]): boolean {
   const reel = (p: string) => {
     const abs = resolve(p);
     try {
-      return realpathSync(abs);
+      return realpathSync.native(abs);
     } catch {
       return abs;
     }

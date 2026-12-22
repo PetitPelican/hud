@@ -136,8 +136,8 @@ export function locate(cwd: string, path: string, written: readonly string[] = [
   let root: string;
   let real: string;
   try {
-    root = realpathSync(cwd);
-    real = realpathSync(resolve(root, p));
+    root = realpathSync.native(cwd);
+    real = realpathSync.native(resolve(root, p));
   } catch {
     throw new Error("ce fichier n'existe pas, ou plus");
   }
@@ -157,7 +157,7 @@ function ecritPar(real: string, written: readonly string[]): boolean {
   const cible = norm(real);
   for (const w of written) {
     try {
-      if (norm(realpathSync(resolve(sansBarreDevantLecteur(w)))) === cible) return true;
+      if (norm(realpathSync.native(resolve(sansBarreDevantLecteur(w)))) === cible) return true;
     } catch {
       /* écrit puis effacé : il ne compte plus */
     }
@@ -297,14 +297,14 @@ export function cibleOuvrable(cwd: string, raw: string, written: readonly string
   if (!p || p.includes("\0")) return null;
   let real: string;
   try {
-    real = realpathSync(resolve(cwd, p));
+    real = realpathSync.native(resolve(cwd, p));
   } catch {
     return null;
   }
   for (const r of [cwd, ...extraRoots]) {
     let root: string;
     try {
-      root = realpathSync(r);
+      root = realpathSync.native(r);
     } catch {
       continue;
     }
