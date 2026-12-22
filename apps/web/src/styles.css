@@ -1,0 +1,551 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+/* Palette : parchemin sobre en clair, obsidienne profonde et contrastée en sombre. */
+:root {
+  --bg: #fafafa;
+  --logo: #d97706;
+  --logo-glow: none;
+  --surface: #f2f2f4;
+  --raised: #ffffff;
+  --line: #e4e4e8;
+  --ink: #09090b;
+  --muted: #63636e;
+  --accent: #ffb238;
+  --accent-ink: #09090b;
+  --accent-text: #8f5700;
+  --user: #f1f1f4;
+  --ok: #15803d;
+  --bad: #dc2626;
+  --add: #e6f4ea;
+  --del: #fde8e8;
+  --code-a: #b8573a;
+  --code-b: #15803d;
+  --code-c: #6d28d9;
+  --sel: #e4e4ec;
+  --hover: color-mix(in srgb, var(--ink) 5%, transparent);
+  --live: #2563eb;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #000000;
+    --logo: #ffb238;
+    --logo-glow: none; /* la lueur serrée du dessin suffit : le logo cuivré du site */
+    --surface: #0a0a0b;
+    --raised: #111113;
+    --line: rgba(255, 255, 255, 0.08);
+    --ink: #ededef;
+    --muted: #8b8b93;
+    --accent: #ff9b17;
+    --accent-ink: #0a0a0b;
+    --accent-text: #ffc247;
+    --user: #14141a;
+    --ok: #34d399;
+    --bad: #f87171;
+    --add: #0f2419;
+    --del: #2b1417;
+    --code-a: #f0a486;
+    --code-b: #7dd3a8;
+    --code-c: #c4b5fd;
+    --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
+    --hover: color-mix(in srgb, #ffffff 6%, transparent);
+    --live: #60a5fa;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --logo: #ffb238;
+  --logo-glow: none; /* la lueur serrée du dessin suffit : le logo cuivré du site */
+  --surface: #0a0a0b;
+  --raised: #111113;
+  --line: rgba(255, 255, 255, 0.08);
+  --ink: #ededef;
+  --muted: #8b8b93;
+  --accent: #ff9b17;
+  --accent-ink: #0a0a0b;
+  --accent-text: #ffc247;
+  --user: #14141a;
+  --ok: #34d399;
+  --bad: #f87171;
+  --add: #0f2419;
+  --del: #2b1417;
+  --code-a: #f0a486;
+  --code-b: #7dd3a8;
+  --code-c: #c4b5fd;
+  --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
+  --hover: color-mix(in srgb, #ffffff 6%, transparent);
+  --live: #60a5fa;
+  color-scheme: dark;
+}
+
+/* L'échelle des tailles de texte : six marches, pas une de plus. Au téléphone tout
+   monte d'un cran (lu à bout de bras, touché du doigt) — et une zone de saisie
+   sous 16 points y ferait zoomer la page à chaque toucher. */
+:root {
+  --fs-2xs: 11px; /* raccourcis, compteurs, pastilles */
+  --fs-xs: 12px; /* chemins, précisions sous une ligne */
+  --fs-meta: 13px; /* titres de section, texte des panneaux */
+  --fs-sm: 14px; /* l'interface : lignes, boutons, saisie */
+  --fs-base: 16px;
+  --fs-lg: 18px;
+}
+@media (width < 48rem) {
+  :root {
+    --fs-2xs: 12px;
+    --fs-xs: 13px;
+    --fs-meta: 14px;
+    --fs-sm: 16px;
+    --fs-base: 17px;
+    --fs-lg: 20px;
+  }
+}
+
+@theme inline {
+  --text-2xs: var(--fs-2xs);
+  --text-2xs--line-height: 1.35;
+  --text-xs: var(--fs-xs);
+  --text-xs--line-height: 1.4;
+  --text-meta: var(--fs-meta);
+  --text-meta--line-height: 1.45;
+  --text-sm: var(--fs-sm);
+  --text-sm--line-height: 1.45;
+  --text-base: var(--fs-base);
+  --text-base--line-height: 1.5;
+  --text-lg: var(--fs-lg);
+  --text-lg--line-height: 1.35;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-text: var(--accent-text);
+  --color-user: var(--user);
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --color-sel: var(--sel);
+  --color-hover: var(--hover);
+  --color-live: var(--live);
+  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+}
+
+/* Les réglages de base vont dans la couche « base » : hors couche, ils passeraient
+   devant les classes de l'écran (taille, couleur d'un bouton) et les annuleraient. */
+@layer base {
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+button,
+select,
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+/* La zone de saisie : c'est son cadre arrondi qui porte le focus. */
+.sans-contour:focus-visible {
+  outline: none;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+}
+
+.compact {
+  --fs-2xs: 10.5px;
+  --fs-xs: 11.5px;
+  --fs-meta: 12.5px;
+  --fs-sm: 13px;
+  --fs-base: 14.5px;
+  --fs-lg: 16.5px;
+}
+
+/* Le texte de l'agent : la même police, la même taille que tes messages et que la
+   saisie — une conversation se lit d'un seul tenant. */
+.prose-msg {
+  font-family: var(--font-sans);
+  font-size: var(--fs-base);
+  line-height: 1.625; /* celui de tes messages et de la saisie */
+  overflow-wrap: anywhere;
+}
+.prose-msg > :first-child {
+  margin-top: 0;
+}
+.prose-msg > :last-child {
+  margin-bottom: 0;
+}
+.prose-msg p,
+.prose-msg ul,
+.prose-msg ol,
+.prose-msg pre,
+.prose-msg table,
+.prose-msg blockquote {
+  margin: 0 0 0.9em;
+}
+.prose-msg h1,
+.prose-msg h2,
+.prose-msg h3,
+.prose-msg h4 {
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 1.3em 0 0.5em;
+}
+.prose-msg h1 {
+  font-size: 1.4em;
+}
+.prose-msg h2 {
+  font-size: 1.22em;
+}
+.prose-msg h3 {
+  font-size: 1.08em;
+}
+.prose-msg ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.prose-msg ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.prose-msg li {
+  margin: 0.2em 0;
+}
+.prose-msg a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-msg blockquote {
+  border-left: 3px solid var(--line);
+  padding-left: 1em;
+  color: var(--muted);
+}
+.prose-msg code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--surface);
+  border-radius: 5px;
+  padding: 0.12em 0.36em;
+}
+.prose-msg pre {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.85em 1em;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+.prose-msg pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.84rem;
+}
+.prose-msg table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 0.92rem;
+}
+.prose-msg th,
+.prose-msg td {
+  border: 1px solid var(--line);
+  padding: 0.4em 0.7em;
+  text-align: left;
+  /* Pas « anywhere », hérité du texte : il laisse le tableau réduire une colonne à
+     une lettre (« Suje / t »). Ici, un mot ne se coupe que s'il ne tient pas seul. */
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.prose-msg th {
+  background: var(--surface);
+  font-weight: 600;
+}
+.prose-msg hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1.4em 0;
+}
+
+/* Coloration douce du code : trois teintes, tirées de la palette. */
+.hljs-comment,
+.hljs-quote {
+  color: var(--muted);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-built_in {
+  color: var(--code-a);
+}
+.hljs-string,
+.hljs-attr,
+.hljs-addition {
+  color: var(--code-b);
+}
+.hljs-number,
+.hljs-title,
+.hljs-section,
+.hljs-type {
+  color: var(--code-c);
+}
+.hljs-deletion {
+  color: var(--bad);
+}
+
+.diff-add {
+  background: var(--add);
+}
+.diff-del {
+  background: var(--del);
+}
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.dot-live {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+@keyframes hud-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+@keyframes hud-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+}
+@keyframes hud-caret {
+  0%,
+  45% {
+    opacity: 0.85;
+  }
+  55%,
+  100% {
+    opacity: 0.15;
+  }
+}
+.shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--muted) 0%,
+    var(--muted) 35%,
+    var(--ink) 50%,
+    var(--muted) 65%,
+    var(--muted) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: hud-shimmer 2.1s linear infinite;
+}
+.thinking-orb {
+  animation: hud-breathe 1.8s ease-in-out infinite;
+}
+.stream-live .prose-msg > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 3px;
+  vertical-align: -0.14em;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: hud-caret 1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot-live,
+  .thinking-orb,
+  .shimmer-text,
+  .stream-live .prose-msg > :last-child::after {
+    animation: none;
+  }
+  .shimmer-text {
+    background: none;
+    color: var(--muted);
+  }
+  * {
+    transition: none !important;
+  }
+}
+
+/* ── Dans l'application de bureau ──────────────────────────────────────
+   L'application marque la page (« desktop », et « desktop-fused » quand la
+   barre de titre de Windows est fondue dans l'écran : ses trois boutons sont
+   posés en haut à droite, sur le fond de la page). */
+.desktop-fused {
+  /* La largeur que prennent les boutons de la fenêtre, dite par le navigateur de l'application. */
+  --win-buttons: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+/* Le haut de la fenêtre sert à la déplacer, comme une barre de titre… */
+.desktop-fused body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 52px;
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+/* …sauf ce qui s'y clique ou s'y écrit. */
+.desktop-fused :is(button, a, input, textarea, select, summary, label, h1, [role="button"], [role="dialog"], [contenteditable]) {
+  -webkit-app-region: no-drag;
+}
+/* La rangée du haut de la colonne la plus à droite laisse la place des boutons de la fenêtre.
+   La plus à droite : celle qu'aucune autre colonne ne suit. */
+.desktop-fused .app-root > :is(main, aside, section):not(:has(~ :is(aside, section))) > .bar {
+  padding-right: calc(1rem + var(--win-buttons));
+}
+/* Fenêtre étroite : la session « à côté » n'est pas affichée, la colonne principale redevient la dernière. */
+@media (width < 64rem) {
+  .desktop-fused .app-root > main:not(:has(~ aside)) > .bar {
+    padding-right: calc(1rem + var(--win-buttons));
+  }
+}
+/* Plus étroite encore, la liste des sessions prend toute la fenêtre : ses boutons ronds descendent sous ceux de la fenêtre. */
+@media (width < 48rem) {
+  .desktop-fused nav > .bar {
+    padding-top: 56px;
+  }
+}
+/* Le cockpit de cette machine : l'application y est connectée d'office, se déconnecter n'y a pas de sens. */
+.desktop-local [data-logout] {
+  display: none;
+}
+
+/* Le survol s'allume en douceur, comme dans l'app Claude : fond et couleur, en un huitième de seconde. */
+@layer base {
+  button,
+  a,
+  summary,
+  [role="menuitem"],
+  [role="menuitemradio"],
+  [role="menuitemcheckbox"],
+  [role="option"] {
+    transition-property: background-color, color, border-color, opacity;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+}
+
+/* ── Cartes, boutons : ceux du site (épure validée par l'humain le 20/12/2026) ──
+   À plat, sur le noir. Un seul accent, l'ambre. Aucune lueur hors du logo, et aucun
+   liseré : un choix se marque par son fond et son pictogramme, jamais par un filet
+   de couleur sur un bord. Les filets neutres de séparation restent. */
+.hud-neon-card {
+  --c: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.hud-neon-card:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.hud-neon-card[data-selected="true"] {
+  background: #17171a;
+}
+.hud-neon-ring {
+  color: var(--muted);
+  transition: color 150ms ease;
+}
+.hud-neon-card:hover .hud-neon-ring,
+.hud-neon-card[data-selected="true"] .hud-neon-ring {
+  color: var(--accent-text);
+}
+
+/* L'action principale : le bouton clair du site (« Télécharger »). */
+.hud-btn-neon {
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  color: #0a0a0b;
+  transition: background 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+.hud-btn-neon:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+.hud-btn-neon:disabled {
+  opacity: 0.3;
+}
+
+.hud-btn-neon-round {
+  --btn-c: var(--accent);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--btn-c) 80%, transparent);
+  color: var(--btn-c);
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+.hud-btn-neon-round:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--btn-c) 12%, transparent);
+  border-color: var(--btn-c);
+}
+.hud-btn-neon-round:disabled {
+  opacity: 0.32;
+}
+
+.hud-btn-stop {
+  --btn-c: #ef4444;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--btn-c) 65%, transparent);
+  color: #f87171;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.hud-btn-stop:hover {
+  background: color-mix(in srgb, var(--btn-c) 12%, transparent);
+  border-color: var(--btn-c);
+}
+
+/* Thème clair : les mêmes formes, sur fond clair. */
+[data-theme="light"] .hud-neon-card[data-selected="true"] {
+  background: color-mix(in srgb, var(--ink) 6%, var(--surface));
+}
+[data-theme="light"] .hud-btn-neon:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 85%, #ffffff);
+  border-color: color-mix(in srgb, var(--ink) 85%, #ffffff);
+}
+[data-theme="light"] .hud-btn-neon {
+  color: var(--bg);
+}

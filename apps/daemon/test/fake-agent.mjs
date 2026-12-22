@@ -1,0 +1,518 @@
+// Un faux agent qui parle le protocole ACP, pour les essais : aucun modèle,
+// aucun quota. Son comportement dépend du texte reçu :
+//   « permission » → demande une autorisation avant d'exécuter une commande,
+//                    étiquetée comme Antigravity hors de son mode par défaut ;
+//                    « garde » : demande forcée par un crochet ; « muette » : sans étiquette
+//   « question »   → pose une question par le formulaire du protocole, écrit comme
+//                    Antigravity (« claude » : comme l'adaptateur de Claude) ;
+//                    « plusieurs » : deux questions dont une à choix multiple ;
+//                    « abandonne » : finit son tour sans attendre la réponse ;
+//                    « illisible » : un formulaire dont aucun champ ne se lit
+//   « tâches »     → tient une liste de tâches par l'outil d'Antigravity (« plan » : par
+//                    la forme du protocole), en la redisant à chaque geste
+//   « suggestion » → propose le message suivant, puis retire sa proposition
+//   « réglage »    → change de lui-même son niveau d'effort et l'annonce
+//   « page »       → écrit pour de bon une petite page (trois fichiers) dans son dossier
+//   « patiente »   → met un tiers de seconde à répondre (le temps d'écrire un autre message)
+//   une image      → dit combien il en a reçu, leur genre et leur poids
+//   « lent »       → attend d'être interrompu
+//                    (« permission traîne » : attend d'être interrompu après l'autorisation)
+//   « pair … »     → finit tout de suite le tour du client, puis travaille de lui-même,
+//                    sans requête en vol, comme l'agent qu'un message d'une autre
+//                    session réveille : « question » en pose une, « permission » demande
+//                    une autorisation ; « suggère » finit par proposer le message suivant
+//                    (la fin de tour de l'adaptateur de Claude), « retire » par une liste
+//                    vide ; sinon, plus rien après son dernier geste
+//   « plante »     → meurt au milieu du tour
+//   « figé »       → dit un mot puis plus rien, même à l'interruption (un adaptateur bloqué)
+//   « contexte N » → répond comme d'habitude, en disant que sa fenêtre porte N jetons
+//   « /compact »   → compacte et dit sa fenêtre : 18 000 jetons, ou FAKE_COMPACT_USED ;
+//                    FAKE_COMPACT_USED=aucun : ne dit rien de sa fenêtre après
+//   sinon          → pense, lit un fichier, répond en deux morceaux
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+
+// La connexion au compte, comme la commande embarquée du connecteur de Claude
+// (`--cli auth status|login|logout`, `--cli --version`). FAKE_AUTH_FILE : le
+// fichier dont la présence veut dire « connecté ». FAKE_LOGIN_AUTO : la page de
+// connexion revient d'elle-même (navigateur de la machine) ; sinon, la commande
+// attend un code collé : « bon-code » connecte, autre chose échoue.
+// Le protocole aussi : sans ce fichier, une session ne s'ouvre pas, et
+// `authenticate` le crée (comme Antigravity).
+const AUTH = process.env.FAKE_AUTH_FILE;
+if (process.argv.includes("--cli")) {
+  const a = process.argv.slice(process.argv.indexOf("--cli") + 1).join(" ");
+  const done = (code, text) => {
+    if (text) process.stdout.write(text + "\n");
+    process.exit(code);
+  };
+  if (a === "--version") done(0, "2.1.999 (Claude Code)");
+  else if (a === "auth status") done(0, JSON.stringify({ loggedIn: !!AUTH && existsSync(AUTH), authMethod: AUTH && existsSync(AUTH) ? "claudeai" : "none", apiProvider: "firstParty" }, null, 2));
+  else if (a === "auth logout") {
+    if (AUTH) rmSync(AUTH, { force: true });
+    done(0, "Successfully logged out from your Anthropic account.");
+  } else if (a === "auth login --claudeai") {
+    process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?faux=1\nPaste code here if prompted > ");
+    if (process.env.FAKE_LOGIN_AUTO) setTimeout(() => (writeFileSync(AUTH, "1"), done(0, "Login successful.")), 150);
+    else
+      createInterface({ input: process.stdin }).once("line", (l) => {
+        if (l.trim() === "bon-code") {
+          writeFileSync(AUTH, "1");
+          done(0, "Login successful.");
+        } else done(1, "OAuth error: Invalid code");
+      });
+    await new Promise(() => {});
+  } else done(2, "commande inconnue : " + a);
+}
+
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+const update = (sessionId, u) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
+let nextId = 1000;
+const waiting = new Map();
+const ask = (method, params) =>
+  new Promise((resolve) => {
+    const id = nextId++;
+    waiting.set(id, resolve);
+    out({ jsonrpc: "2.0", id, method, params });
+  });
+const cancelled = new Set();
+/** Ce que le client a annoncé savoir faire. */
+let capacites = null;
+const sessions = new Set((process.env.FAKE_KNOWN || "").split(",").filter(Boolean));
+const OPTIONS = process.env.FAKE_ALWAYS
+  ? [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "always", name: "Always", kind: "allow_always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }]
+  : [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }];
+
+const UNE = [{ question: "Quelle couleur ?", header: "Couleur", options: [{ label: "Bleu", description: "comme la mer" }, { label: "Vert" }, { label: "Rouge" }] }];
+const DEUX = [
+  { question: "Quelle base ?", header: "Base", options: [{ label: "SQLite" }, { label: "Postgres" }] },
+  { question: "Quelles briques ?", header: "Briques", multiSelect: true, options: [{ label: "Notifications" }, { label: "Questions" }, { label: "Aperçu" }] },
+];
+
+/** Le formulaire tel qu'Antigravity l'écrit (vu le 08/12/2026) : q1, q2…, valeurs "1", "2"…, le titre porte la question. */
+function formulaireAntigravity(qs) {
+  const properties = {};
+  qs.forEach((q, i) => {
+    const opts = q.options.map((o, j) => ({ const: String(j + 1), title: o.label }));
+    properties["q" + (i + 1)] = q.multiSelect ? { type: "array", title: q.question, items: { anyOf: opts } } : { type: "string", title: q.question, oneOf: opts };
+    properties["q" + (i + 1) + "_other"] = { type: "string", title: "Other", description: "Optional free-form answer to: " + q.question };
+  });
+  return { mode: "form", message: "The agent has " + qs.length + " questions.", requestedSchema: { type: "object", properties } };
+}
+
+/** Le formulaire tel que l'adaptateur de Claude l'écrit (lu le 08/12/2026) : question_0…, valeur = libellé, le titre porte l'étiquette. */
+function formulaireClaude(qs) {
+  const seule = qs.length === 1;
+  const properties = {};
+  qs.forEach((q, i) => {
+    const opts = q.options.map((o) => ({ const: o.label, title: o.label, ...(o.description ? { description: o.description } : {}) }));
+    const base = { title: q.header, ...(seule ? {} : { description: q.question }) };
+    properties["question_" + i] = q.multiSelect ? { type: "array", ...base, items: { anyOf: opts } } : { type: "string", ...base, oneOf: opts };
+    properties["question_" + i + "_custom"] = { type: "string", title: "Other", description: "Type your own answer (optional)." };
+  });
+  return { mode: "form", message: seule ? qs[0].question : "Please answer the following questions.", requestedSchema: { type: "object", properties } };
+}
+
+async function question(id, sid, text) {
+  const say = (t) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });
+  const end = (stopReason = "end_turn") => out({ jsonrpc: "2.0", id, result: { stopReason } });
+  if (!capacites?.elicitation?.form) return void (say("Quelle couleur ? (le client n'affiche pas de formulaire)"), end());
+  const qs = text.includes("plusieurs") ? DEUX : UNE;
+  update(sid, { sessionUpdate: "tool_call", toolCallId: "t-q", name: "ask_question", title: "ask_question", kind: "other", status: "pending", rawInput: { questions: qs } });
+  const form = text.includes("illisible")
+    ? { mode: "form", message: "?", requestedSchema: { type: "object", properties: { x: { type: "object" } } } }
+    : (text.includes("claude") ? formulaireClaude : formulaireAntigravity)(qs);
+  const attente = ask("elicitation/create", { sessionId: sid, toolCallId: "t-q", ...form });
+  if (text.includes("abandonne")) {
+    // Comme un agent qui cesse d'attendre : il finit son tour, la demande reste sans réponse.
+    await new Promise((r) => setTimeout(r, 60));
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-q", status: "failed" });
+    return void (say("je n'attends plus"), end());
+  }
+  const r = await attente;
+  update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-q", status: r?.action === "accept" ? "completed" : "failed" });
+  say("réponse : " + JSON.stringify(r));
+  end(r?.action === "cancel" ? "cancelled" : "end_turn");
+}
+
+/**
+ * Le travail qu'aucune requête du client n'a lancé : un message d'une autre session
+ * que Claude Code glisse lui-même dans sa file. Le client en reçoit les gestes, mais
+ * aucune réponse de `session/prompt` ne dira jamais que ce tour est fini.
+ */
+async function pair(sid, text) {
+  const say = (t) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });
+  say("message d'une autre session reçu");
+  if (text.includes("question")) {
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "t-pq", name: "AskUserQuestion", title: "AskUserQuestion", kind: "other", status: "pending", rawInput: { questions: UNE } });
+    const r = await ask("elicitation/create", { sessionId: sid, toolCallId: "t-pq", ...formulaireClaude(UNE) });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-pq", status: r?.action === "accept" ? "completed" : "failed" });
+    say("je continue : " + JSON.stringify(r));
+  }
+  if (text.includes("permission")) {
+    const toolCall = { toolCallId: "t-pp", name: "Bash", title: "echo pair", kind: "execute", status: "pending", rawInput: { command: "echo pair" } };
+    update(sid, { sessionUpdate: "tool_call", ...toolCall });
+    const r = await ask("session/request_permission", { sessionId: sid, toolCall, options: OPTIONS });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-pp", status: r?.outcome?.optionId === "allow" ? "completed" : "failed" });
+    say("geste du pair fini");
+  }
+  // La fin de son tour, comme l'adaptateur de Claude la laisse voir : la proposition du message suivant, puis plus rien.
+  if (text.includes("suggère") && capacites?.session?.promptSuggestions) update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [{ prompt: [{ type: "text", text: "oui, continue" }] }] });
+  if (text.includes("retire")) update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [] });
+}
+
+async function prompt(id, params) {
+  const sid = params.sessionId;
+  const text = params.prompt.map((p) => p.text || "").join("");
+  cancelled.delete(sid);
+  if (text.startsWith("pair")) {
+    out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    setTimeout(() => void pair(sid, text), Number(process.env.FAKE_PAIR_MS || 50));
+    return;
+  }
+  // Un tour qui finit sans un mot.
+  if (text.includes("silence")) return void out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  if (text.includes("plante")) {
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "je vais" } });
+    setTimeout(() => process.exit(3), 20);
+    return;
+  }
+  if (text.includes("figé")) return void update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "je commence" } });
+  if (text.includes("lent")) {
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "j'attends…" } });
+    const t = setInterval(() => {
+      if (cancelled.has(sid)) {
+        clearInterval(t);
+        out({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+      }
+    }, 10);
+    return;
+  }
+  // Un long tour qui parle sans arrêt (texte et outils, comme un vrai agent au travail), jusqu'à l'interruption.
+  if (text.includes("flot")) {
+    let n = 0;
+    const t = setInterval(() => {
+      if (cancelled.has(sid)) {
+        clearInterval(t);
+        return out({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+      }
+      n++;
+      if (n % 10 === 0) update(sid, { sessionUpdate: "tool_call", toolCallId: `flot-${n}`, title: `Lire f${n}.ts`, kind: "read", status: "in_progress" });
+      else if (n % 10 === 1 && n > 1) update(sid, { sessionUpdate: "tool_call_update", toolCallId: `flot-${n - 1}`, status: "completed" });
+      else update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `mot${n} ` } });
+    }, 15);
+    return;
+  }
+  if (text.includes("patiente")) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_PAUSE || 300)));
+  const images = params.prompt.filter((p) => p.type === "image");
+  if (images.length) {
+    const vues = images.map((i) => i.mimeType + " " + Buffer.from(i.data, "base64").length + " o").join(", ");
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: images.length + " image(s) reçue(s) : " + vues + (text ? " — avec : " + text : "") } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (text.startsWith("question")) return question(id, sid, text); // au début seulement : une réponse tardive cite le mot
+  if (text.trim() === "/usage") {
+    // Comme le connecteur de Claude : sa propre mise en forme, sur des chiffres d'essai ; sans compte, pas de limites.
+    const { formatUsageResponse } = await import(new URL("../../../node_modules/@agentclientprotocol/claude-agent-acp/dist/usage-markdown.js", import.meta.url).href);
+    const sans = process.env.FAKE_USAGE === "absent";
+    if (sans) out({ jsonrpc: "2.0", method: "_auth/status_update", params: { authStatus: { kind: "none", label: "Not logged in" } } });
+    const fenetre = (utilization, heures) => ({ utilization, resets_at: new Date(Date.now() + heures * 3600000).toISOString() });
+    const texte = formatUsageResponse({
+      session: { total_cost_usd: 0, total_api_duration_ms: 0, total_duration_ms: 1000, model_usage: {} },
+      subscription_type: sans ? null : "max",
+      rate_limits_available: !sans,
+      rate_limits: sans ? null : { five_hour: fenetre(11, 4.5), seven_day: fenetre(25, 100), model_scoped: [{ display_name: "Fable", ...fenetre(8, 100) }] },
+      behaviors: null,
+    });
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: texte } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (text.trim() === "/context") {
+    const md = [
+      "## Context Usage",
+      "",
+      "**Model:** claude-opus-5-5",
+      "**Tokens:** 42.5k / 350k (12.1%)",
+      "",
+      "### Estimated usage by category",
+      "",
+      "| Category | Tokens | Percentage |",
+      "|----------|--------|------------|",
+      "| System prompt | 10.6k | 3.0% |",
+      "| System tools | 4.9k | 1.4% |",
+      "| MCP tools | 1.6k | 0.5% |",
+      "| Memory files | 5k | 1.4% |",
+      "| Skills | 7.4k | 2.1% |",
+      "| Messages | 13k | 3.7% |",
+      "| Free space | 274.5k | 78.4% |",
+      "| Autocompact buffer | 33k | 9.4% |",
+      "| MCP tools (deferred) | 200k | 57.1% |",
+      "",
+      "### Memory Files",
+      "",
+      "| Type | Path | Tokens |",
+      "|------|------|--------|",
+      "| Project | CLAUDE.md | 1.8k |",
+    ].join("\n");
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: md } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (text.trim() === "/compact") {
+    update(sid, { sessionUpdate: "compaction_update", compactionId: "c1", status: "completed", summary: "Conversation compactée." });
+    const apres = process.env.FAKE_COMPACT_USED;
+    if (apres !== "aucun") update(sid, { sessionUpdate: "usage_update", used: Number(apres || 18000), size: 350000 });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (text.startsWith("planifie")) {
+    // Le mode plan de Claude Code, comme l'adaptateur 0.119.0 le montre (relevé le 22/12/2026) :
+    // le plan écrit dans un fichier, puis soumis par ExitPlanMode avec son texte et son chemin.
+    const plan = ["# Plan : créer bonjour.txt", "", "1. Écrire le fichier.", "2. Le relire.", ""].join("\n");
+    const dossier = process.env.FAKE_PLANS_DIR || join(process.cwd(), ".plans-essai");
+    const fichier = join(dossier, "plan-essai.md");
+    mkdirSync(dossier, { recursive: true });
+    writeFileSync(fichier, plan);
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "t-plan-w", title: "Write " + fichier, kind: "edit", status: "pending", locations: [{ path: fichier }], rawInput: { file_path: fichier } });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-plan-w", status: "completed", content: [{ type: "diff", path: fichier, oldText: null, newText: plan }] });
+    const toolCall = { toolCallId: "t-plan", name: "ExitPlanMode", status: "pending", title: "Approve Plan", kind: "switch_mode", rawInput: { plan, planFilePath: fichier }, content: [{ type: "content", content: { type: "text", text: plan } }] };
+    update(sid, { sessionUpdate: "tool_call", ...toolCall });
+    const options = [
+      { optionId: "exit-plan-default", name: "Yes, manually approve edits", kind: "allow_once" },
+      { optionId: "exit-plan-auto", name: "Yes, and use auto mode", kind: "allow_always" },
+      { optionId: "exit-plan-bypass", name: "Yes, and bypass permissions", kind: "allow_always" },
+      { optionId: "reject", name: "No, keep planning", kind: "reject_once" },
+    ];
+    const r = await ask("session/request_permission", { sessionId: sid, toolCall, options });
+    const oui = r?.outcome?.outcome === "selected" && r.outcome.optionId !== "reject";
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-plan", status: oui ? "completed" : "failed", title: oui ? "Exited Plan Mode" : "Approve Plan" });
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: oui ? "plan approuvé" : "je continue à planifier" } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (text.startsWith("écris ") || text.startsWith("lance ")) {
+    // « écris <chemin> » : demande d'écrire ce fichier, l'écrit si on l'y autorise ; « lance » : une commande.
+    const cible = text.slice(6).trim();
+    const tid = "t-w-" + ++gestes; // un identifiant par geste, comme les vrais agents
+    const toolCall = text.startsWith("écris ")
+      ? { toolCallId: tid, name: "Write", title: "Écrire " + cible, kind: "edit", status: "pending", locations: [{ path: cible }], rawInput: { file_path: cible } }
+      : { toolCallId: tid, name: "Bash", title: cible, kind: "execute", status: "pending", rawInput: { command: cible } };
+    update(sid, { sessionUpdate: "tool_call", ...toolCall });
+    const r = await ask("session/request_permission", { sessionId: sid, toolCall, options: OPTIONS });
+    const oui = r?.outcome?.outcome === "selected" && r.outcome.optionId !== "deny";
+    if (oui && toolCall.kind === "edit") {
+      const abs = isAbsolute(cible) ? cible : join(process.cwd(), cible);
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, "<!doctype html><title>Page de " + basename(cible) + "</title><p>écrite</p>\n");
+    }
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: tid, status: oui ? "completed" : "failed", ...(oui && toolCall.kind === "edit" ? { content: [{ type: "diff", path: cible, oldText: null, newText: "écrite" }] } : {}) });
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: oui ? "fait" : "refusé" } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (text.includes("permission")) {
+    const toolCall = { toolCallId: "t-cmd", name: "run_command", title: "echo bonjour", kind: "execute", status: "pending", rawInput: { CommandLine: "echo bonjour" } };
+    update(sid, { sessionUpdate: "tool_call", ...toolCall });
+    const trigger = text.includes("garde") ? { type: "force_ask_hook", detail: "GARDE : envoi vers la branche principale" } : text.includes("muette") ? null : { type: "default_fallback" };
+    const meta = trigger ? { _meta: { antigravity: { autoReview: { decision: "escalated", mode: "accept-edits", trigger } } } } : {};
+    const r = await ask("session/request_permission", { sessionId: sid, toolCall, options: OPTIONS, ...meta });
+    const o = r?.outcome;
+    if (o?.outcome === "selected" && o.optionId !== "deny" && text.includes("traîne")) {
+      // Un long geste muet, dans un tour que le client a lancé : rien jusqu'à l'interruption.
+      const t = setInterval(() => {
+        if (!cancelled.has(sid)) return;
+        clearInterval(t);
+        out({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+      }, 10);
+    } else if (o?.outcome === "selected" && o.optionId !== "deny") {
+      update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-cmd", status: "completed", content: [{ type: "content", content: { type: "text", text: "bonjour" } }] });
+      update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "commande exécutée" } });
+      out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    } else {
+      update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-cmd", status: "failed" });
+      update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: o?.outcome === "cancelled" ? "interrompu" : "commande refusée" } });
+      out({ jsonrpc: "2.0", id, result: { stopReason: o?.outcome === "cancelled" ? "cancelled" : "end_turn" } });
+    }
+    return;
+  }
+  update(sid, { sessionUpdate: "session_info_update", title: "Titre donné par l'agent" });
+  if (text.includes("tâches")) {
+    // Comme Antigravity (vu le 08/12/2026) : un appel d'outil par mise à jour, redit quand il s'achève ; « done » vaut fini.
+    const pas = (toolCallId, steps) => {
+      const appel = { toolCallId, name: "update_steps", title: "Run update_steps", kind: "other", args: { steps }, rawInput: { steps } };
+      update(sid, { sessionUpdate: "tool_call", ...appel, status: "in_progress" });
+      update(sid, { sessionUpdate: "tool_call_update", ...appel, status: "completed" });
+    };
+    pas("t-s1", [{ status: "in_progress", title: "Lire" }, { status: "pending", title: "Écrire" }]);
+    pas("t-s2", [{ status: "done", title: "Lire" }, { status: "in_progress", title: "Écrire" }, { status: "étrange", title: "Relire" }, { status: "pending", title: "  " }]);
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "t-s3", name: "update_steps", title: "Run update_steps", kind: "other", status: "in_progress", rawInput: { steps: "illisible" } });
+  }
+  if (text.includes("plan")) {
+    update(sid, { sessionUpdate: "plan", entries: [{ content: "Cadrer", status: "completed", priority: "high" }, { content: "Construire", status: "in_progress", priority: "medium" }] });
+    update(sid, { sessionUpdate: "plan", entries: [] }); // l'agent retire sa liste
+  }
+  if (text.includes("page")) {
+    // Une vraie page, écrite dans le dossier de la session : de quoi essayer l'aperçu sans modèle.
+    const fichiers = {
+      "site/index.html": '<!doctype html>\n<html lang="fr">\n<meta charset="utf-8">\n<title>Compteur</title>\n<link rel="stylesheet" href="style.css">\n<h1>Compteur</h1>\n<p id="n">0</p>\n<button id="plus">+1</button>\n<p id="etat">script non chargé</p>\n<script src="app.js"></script>\n</html>\n',
+      "site/style.css": "body { font-family: system-ui, sans-serif; margin: 2rem; }\n#n { font-size: 3rem; margin: 0.5rem 0; }\nbutton { font-size: 1rem; padding: 0.4rem 1rem; }\n",
+      "site/app.js": 'let n = 0;\nconst out = document.getElementById("n");\ndocument.getElementById("plus").addEventListener("click", () => { out.textContent = String(++n); });\n// La page dit ce qu\'elle peut atteindre : ses propres fichiers oui, le service non.\nconst etat = document.getElementById("etat");\nPromise.all([\n  fetch("style.css").then((r) => r.ok, () => false),\n  fetch("/api/sessions").then((r) => r.status, () => "refusé"),\n]).then(([sien, service]) => { etat.textContent = "mes fichiers : " + (sien ? "oui" : "non") + " · le service : " + service; });\n',
+    };
+    mkdirSync(join(process.cwd(), "site"), { recursive: true });
+    let i = 0;
+    for (const [rel, contenu] of Object.entries(fichiers)) {
+      writeFileSync(join(process.cwd(), rel), contenu);
+      update(sid, { sessionUpdate: "tool_call", toolCallId: "t-page-" + ++i, title: "Écrire " + rel, kind: "edit", status: "completed", locations: [{ path: join(process.cwd(), rel) }], content: [{ type: "diff", path: join(process.cwd(), rel), oldText: null, newText: contenu }] });
+    }
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "La page est écrite : site/index.html, avec sa feuille de style et son script." } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (text.includes("réglage")) {
+    // L'agent change un réglage de lui-même et le dit.
+    reglages.effort = "bas";
+    reglages.model = "grand";
+    update(sid, { sessionUpdate: "config_option_update", configOptions: configOptions() });
+  }
+  // Comme l'adaptateur de Claude : pas de proposition au client qui n'a pas annoncé « session.promptSuggestions ».
+  if (text.includes("suggestion") && !capacites?.session?.promptSuggestions) update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "pas de proposition : le client ne les prend pas" } });
+  else if (text.includes("suggestion")) {
+    update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [{ prompt: [{ type: "text", text: "Lance les tests" }] }] });
+    update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [] });
+  }
+  if (text.includes("jauge")) {
+    update(sid, { sessionUpdate: "usage_update", used: 0, size: 1000 });
+    update(sid, { sessionUpdate: "usage_update", used: 250, size: 1000 });
+    update(sid, { sessionUpdate: "usage_update", used: 250, size: 1000 }); // redite : ne doit pas s'écrire deux fois
+    update(sid, { sessionUpdate: "usage_update", used: "beaucoup", size: 0 }); // illisible : ignorée
+    update(sid, { sessionUpdate: "usage_update", used: 300, size: 0 }); // taille nulle : rien à en lire, ignorée
+  }
+  const jetons = /\bcontexte (\d+)/.exec(text);
+  if (jetons) update(sid, { sessionUpdate: "usage_update", used: Number(jetons[1]), size: 350000 });
+  update(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "je réfléchis" } });
+  update(sid, { sessionUpdate: "tool_call", toolCallId: "t-read", title: "Lire note.txt", kind: "read", status: "in_progress", locations: [{ path: "note.txt" }] });
+  update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-read", status: "completed" });
+  update(sid, { sessionUpdate: "tool_call", toolCallId: "t-edit", title: "Modifier a.txt", kind: "edit", status: "completed", content: [{ type: "diff", path: "a.txt", oldText: "un", newText: "deux" }] });
+  update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Bonjour, " } });
+  update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "reçu : " + text } });
+  out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } } });
+}
+
+let gestes = 0;
+const MODELS ={ availableModels: [{ modelId: "petit", name: "Petit" }, { modelId: "grand", name: "Grand" }], currentModelId: "petit" };
+const MODES = { availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }], currentModeId: process.env.FAKE_MODE || "default" };
+const COMMANDES = [
+  { name: "goal", description: "Run until the goal is finished.", input: { hint: "le but" } },
+  { name: "/compact", description: "Compact the conversation." },
+  { name: "goal", description: "redite" },
+  { name: "deux mots" },
+  { description: "sans nom" },
+];
+/** Les réglages de la session, à la façon des deux agents : le modèle (groupé), l'effort, un mode à bascule, un réglage à une seule valeur, le mode. */
+const reglages = { model: "petit", effort: "haut", fast: false };
+const configOptions = () => [
+  { id: "effort", name: "Thinking Level", category: "thought_level", type: "select", currentValue: reglages.effort, options: [{ value: "bas", name: "Bas" }, { value: "haut", name: "Haut" }] },
+  { id: "fast", name: "Fast mode", type: "boolean", currentValue: reglages.fast },
+  { id: "seul", name: "Seul", type: "select", currentValue: "x", options: [{ value: "x", name: "X" }] },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: reglages.model, options: [{ value: "petit", name: "Petit", description: "rapide" }, { group: "g", name: "Autres", options: [{ value: "grand", name: "Grand" }] }] },
+  { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] },
+];
+
+createInterface({ input: process.stdin }).on("line", (line) => {
+  let m;
+  try {
+    m = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (m.id !== undefined && m.method === undefined) {
+    const w = waiting.get(m.id);
+    if (w) {
+      waiting.delete(m.id);
+      w(m.result);
+    }
+    return;
+  }
+  const ok = (result) => out({ jsonrpc: "2.0", id: m.id, result });
+  switch (m.method) {
+    case "initialize":
+      capacites = m.params?.clientCapabilities ?? null;
+      // FAKE_NO_IMAGE : un agent qui n'annonce pas savoir lire les images.
+      // FAKE_AUTH_LOGOUT : comme agy 1.5.27, annonce la méthode ACP `logout`.
+      return ok({
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: process.env.FAKE_NO_LOAD ? false : true,
+          promptCapabilities: process.env.FAKE_NO_IMAGE ? {} : { image: true, embeddedContext: true },
+          ...(process.env.FAKE_AUTH_LOGOUT ? { auth: { logout: {} } } : {}),
+        },
+        agentInfo: { name: "faux", version: "0" },
+      });
+    case "authenticate":
+      if (AUTH) writeFileSync(AUTH, "1");
+      return ok({});
+    case "logout":
+      if (AUTH) rmSync(AUTH, { force: true });
+      return ok({});
+    case "session/new": {
+      if (AUTH && !existsSync(AUTH)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } });
+      // FAKE_MCP_FILE : garde les serveurs d'outils reçus, pour que l'essai les relise.
+      if (process.env.FAKE_MCP_FILE) writeFileSync(process.env.FAKE_MCP_FILE, JSON.stringify(m.params?.mcpServers ?? null));
+      const sid = "faux-" + Math.random().toString(36).slice(2, 10);
+      sessions.add(sid);
+      // FAKE_CONFIG : comme le connecteur de Claude, le modèle est une option de configuration (ici groupée).
+      // FAKE_CONFIG=double : comme Antigravity, l'ancienne liste de modèles ET les options.
+      if (process.env.FAKE_CONFIG) ok({ sessionId: sid, modes: MODES, configOptions: configOptions(), ...(process.env.FAKE_CONFIG === "double" ? { models: { availableModels: [{ modelId: "petit-haut", name: "Petit (Haut)" }, { modelId: "petit-bas", name: "Petit (Bas)" }], currentModelId: "petit-haut" } } : {}) });
+      else ok({ sessionId: sid, models: MODELS, modes: MODES });
+      // Comme les deux agents : les commandes « / » sont annoncées juste après l'ouverture, et redites.
+      update(sid, { sessionUpdate: "available_commands_update", availableCommands: COMMANDES });
+      update(sid, { sessionUpdate: "available_commands_update", availableCommands: COMMANDES });
+      return;
+    }
+    case "session/load":
+      // FAKE_LOAD_ANY : comme un vrai agent, qui garde ses conversations sur le disque d'un lancement à l'autre.
+      if (process.env.FAKE_LOAD_ANY) sessions.add(m.params.sessionId);
+      if (!sessions.has(m.params.sessionId)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "session inconnue" } });
+      // Un vrai agent redit l'historique en reprenant : ici, un ancien relevé, qui ne doit pas se mêler au neuf.
+      // FAKE_HISTORY : une conversation d'avant, comme Claude Code la redit (rappel système, outil entre deux réponses).
+      if (process.env.FAKE_HISTORY) {
+        const sid = m.params.sessionId;
+        update(sid, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "ancienne question" } });
+        update(sid, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "<system-reminder>ne pas montrer</system-reminder>" } });
+        update(sid, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "<side-sessions-event>avis de l'app, pas de l'humain</side-sessions-event>" } });
+        update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ancienne " } });
+        update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "réponse" } });
+        update(sid, { sessionUpdate: "tool_call", toolCallId: "h1", title: "Lire", kind: "read", status: "completed" });
+        update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "suite" } });
+      } else update(m.params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: process.env.FAKE_LOAD_ANY ? "**5-hour limit** — **99%** · Resets Jan 1, 1:00 AM GMT\n" : "REJEU À IGNORER" } });
+      // FAKE_LOAD_BARE : la reprise ne redit pas les réglages (l'écran garde ceux d'avant).
+      if (process.env.FAKE_LOAD_BARE) return ok({ modes: MODES });
+      return ok(process.env.FAKE_CONFIG ? { modes: MODES, configOptions: configOptions() } : { models: MODELS, modes: MODES });
+    case "session/set_config_option": {
+      const { configId, value, type } = m.params;
+      const refus = () => out({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "option inconnue" } });
+      // Le grand modèle ne réfléchit qu'à plein : le choisir remonte l'effort, et la réponse le dit.
+      if (configId === "model" && ["petit", "grand"].includes(value)) (reglages.model = value), value === "grand" && (reglages.effort = "haut");
+      else if (configId === "effort" && ["bas", "haut"].includes(value)) reglages.effort = value;
+      // Une bascule se règle en vrai ou faux, annoncée comme telle — jamais en texte.
+      // Passer en rapide remonte l'effort : la liste rendue dit plus que la demande.
+      else if (configId === "fast" && type === "boolean" && typeof value === "boolean") (reglages.fast = value), value && (reglages.effort = "haut");
+      else return refus();
+      // FAKE_MUET : l'agent accepte sans rendre la liste à jour.
+      if (process.env.FAKE_MUET) return ok({});
+      return ok({ configOptions: configOptions() });
+    }
+    case "session/set_model":
+      if (process.env.FAKE_CONFIG) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "inconnu" } });
+      return ok({});
+    case "session/set_mode":
+      return ok({});
+    case "session/prompt":
+      return void prompt(m.id, m.params);
+    case "session/cancel":
+      cancelled.add(m.params.sessionId);
+      for (const [id, w] of waiting) {
+        waiting.delete(id);
+        w({ outcome: { outcome: "cancelled" } });
+      }
+      return;
+    default:
+      if (m.id !== undefined) out({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "inconnu" } });
+  }
+});

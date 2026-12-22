@@ -1,0 +1,108 @@
+name: Release HUD
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag (ex. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+# Lecture seule par défaut ; seule la publication écrit (audit du CTO, 22/12). Actions épinglées par empreinte.
+permissions:
+  contents: read
+
+jobs:
+  # Rien ne se construit si les essais ou le typage échouent. Sous Windows : la plateforme visée, et des
+  # essais qui en dépendent (arrêt d'un arbre de processus).
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  build-macos:
+    needs: verify
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci
+      - name: Generate macOS .icns icon
+        run: |
+          mkdir -p /tmp/hud.iconset
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz apps/desktop/assets/icon.png --out /tmp/hud.iconset/icon_${sz}x${sz}.png
+            sz2=$((sz * 2))
+            sips -z $sz2 $sz2 apps/desktop/assets/icon.png --out /tmp/hud.iconset/icon_${sz}x${sz}@2x.png
+          done
+          iconutil -c icns /tmp/hud.iconset -o apps/desktop/assets/icon.icns
+      - run: npm run app:build
+      - name: Package .dmg
+        run: |
+          mkdir -p release-assets /tmp/dmg-stage
+          cp -R dist/app/HUD-darwin-arm64/HUD.app /tmp/dmg-stage/
+          ln -s /Applications /tmp/dmg-stage/Applications
+          hdiutil create -volname "HUD" -srcfolder /tmp/dmg-stage -ov -format UDZO release-assets/HUD-macOS-AppleSilicon.dmg
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-asset
+          path: release-assets/HUD-macOS-AppleSilicon.dmg
+
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run app:build
+      - name: Build Windows .exe installer (Inno Setup)
+        shell: pwsh
+        # La version passe par l'environnement, jamais interpolée dans le script.
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          $ver = "$env:TAG".TrimStart("v")
+          if (-not $ver) { $ver = "0.1.0" }
+          iscc "/DMyAppVersion=$ver" scripts\installer.iss
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-asset
+          path: release-assets/HUD-Setup-Windows-x64.exe
+
+  publish-release:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "HUD ${{ inputs.tag || github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            release-assets/HUD-macOS-AppleSilicon.dmg
+            release-assets/HUD-Setup-Windows-x64.exe

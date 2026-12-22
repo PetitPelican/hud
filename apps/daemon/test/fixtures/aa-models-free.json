@@ -1,0 +1,133 @@
+[
+  {
+    "id": "0c9b4e05-9259-42cc-b40e-d6acbbeaa7e8",
+    "name": "Claude Fable 5.2 (Medium, Default Fallback)",
+    "slug": "claude-fable-5-2-medium",
+    "release_date": "2026-11-09",
+    "model_creator": {
+      "id": "f0aa413f-e8ae-4fcd-9c48-0e049f4f3128",
+      "name": "Anthropic",
+      "color": "#cc785c"
+    },
+    "evaluations": {
+      "artificial_analysis_intelligence_index": 54
+    },
+    "artificial_analysis_intelligence_index_cost": {
+      "total_cost": 3033.91,
+      "cost_per_task": {
+        "total_cost": 4.61
+      }
+    },
+    "pricing": {
+      "price_1m_input_tokens": 8,
+      "price_1m_output_tokens": 40
+    },
+    "performance": {
+      "median_output_tokens_per_second": null,
+      "median_time_to_first_token_seconds": null,
+      "median_time_to_first_answer_token_seconds": null,
+      "median_end_to_end_response_time_seconds": null
+    },
+    "performance_v3": {
+      "mean_output_tokens_per_second": 109,
+      "mean_time_to_first_token_seconds": 11.62,
+      "mean_time_to_first_answer_token_seconds": 11.62
+    }
+  },
+  {
+    "id": "2d6fe409-b577-4a78-9a14-1945c8bb47ce",
+    "name": "Gemini Helium (High)",
+    "slug": "gemini-helium-high",
+    "release_date": "2026-12-18",
+    "model_creator": {
+      "id": "faddc6d9-2c14-445f-9b28-56726f59c793",
+      "name": "Google",
+      "color": "#34A853"
+    },
+    "evaluations": {
+      "artificial_analysis_intelligence_index": 50
+    },
+    "artificial_analysis_intelligence_index_cost": {
+      "total_cost": 1699.11,
+      "cost_per_task": {
+        "total_cost": 2.28
+      }
+    },
+    "pricing": {
+      "price_1m_input_tokens": 1.5,
+      "price_1m_output_tokens": 7.5
+    },
+    "performance": {
+      "median_output_tokens_per_second": null,
+      "median_time_to_first_token_seconds": null,
+      "median_time_to_first_answer_token_seconds": null,
+      "median_end_to_end_response_time_seconds": null
+    },
+    "performance_v3": {
+      "mean_output_tokens_per_second": 253,
+      "mean_time_to_first_token_seconds": 13.89,
+      "mean_time_to_first_answer_token_seconds": 13.89
+    }
+  },
+  {
+    "id": "016154a8-f4e4-4ba2-a4ac-58f4ec7bfb8a",
+    "name": "MiniMax-M4 (Max)",
+    "slug": "minimax-m4",
+    "release_date": "2026-12-03",
+    "model_creator": {
+      "id": "a31a9071-6144-4dbb-92dc-2e02d653ecea",
+      "name": "MiniMax",
+      "color": "#EB3568"
+    },
+    "evaluations": {
+      "artificial_analysis_intelligence_index": 43
+    },
+    "artificial_analysis_intelligence_index_cost": {
+      "total_cost": 1292.45,
+      "cost_per_task": {
+        "total_cost": 1.91
+      }
+    },
+    "pricing": {
+      "price_1m_input_tokens": 0.8,
+      "price_1m_output_tokens": 3.1
+    },
+    "performance": {
+      "median_output_tokens_per_second": null,
+      "median_time_to_first_token_seconds": null,
+      "median_time_to_first_answer_token_seconds": null,
+      "median_end_to_end_response_time_seconds": null
+    },
+    "performance_v3": {
+      "mean_output_tokens_per_second": 79,
+      "mean_time_to_first_token_seconds": 1.48,
+      "mean_time_to_first_answer_token_seconds": 116.82
+    }
+  },
+  {
+    "id": "033e4aa9-a556-4224-87b0-341ed1070257",
+    "name": "Claude 3.5 Haiku",
+    "slug": "claude-3-5-haiku",
+    "release_date": "2024-10-22",
+    "model_creator": {
+      "id": "f0aa413f-e8ae-4fcd-9c48-0e049f4f3128",
+      "name": "Anthropic",
+      "color": "#cc785c"
+    },
+    "evaluations": {
+      "artificial_analysis_intelligence_index": null
+    },
+    "artificial_analysis_intelligence_index_cost": null,
+    "pricing": {
+      "price_1m_input_tokens": null,
+      "price_1m_output_tokens": null
+    },
+    "performance": {
+      "median_output_tokens_per_second": null,
+      "median_time_to_first_token_seconds": null,
+      "median_time_to_first_answer_token_seconds": null,
+      "median_end_to_end_response_time_seconds": null
+    },
+    "performance_v3": null
+  }
+]

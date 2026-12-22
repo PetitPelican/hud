@@ -1,0 +1,62 @@
+// La consommation à l'écran : le chiffre de la jauge, la remise à zéro en clair, l'alerte de rythme.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { headline, headlineLimit, nomLimite, paceWarning, resetText, runsOutAt } from "../src/lib/usage.ts";
+import type { Usage, UsageLimit } from "../../../packages/protocol/src/index.ts";
+
+const H = 3_600_000;
+const D = 24 * H;
+const u = (limits: UsageLimit[], available = true): Usage => ({ available, reason: null, plan: "max", limits, checkedAt: 0 });
+const lim = (name: string, window: UsageLimit["window"], used: number, resetsAt: number | null = null): UsageLimit => ({ name, window, used, resetsAt });
+
+test("le chiffre de la jauge : la limite la plus entamée, quelle qu'elle soit (demande du 21/12)", () => {
+  // Le cas de la capture : la session à 74 %, la semaine à 14 %, Fable à 7 % → 74.
+  assert.equal(headline(u([lim("Session en cours", "session", 74), lim("Tous les modèles", "week", 14), lim("Fable", "week", 7)])), 74);
+  assert.equal(headline(u([lim("Session en cours", "session", 11), lim("Tous les modèles", "week", 25.4), lim("Opus", "week", 60)])), 60);
+  assert.equal(headlineLimit(u([lim("Session en cours", "session", 11), lim("Fable", "week", 80)]))?.name, "Fable");
+  assert.equal(headlineLimit(null), null);
+  assert.equal(headline(u([lim("Session en cours", "session", 11), lim("Opus", "week", 60.6)])), 61);
+  assert.equal(headline(u([])), null);
+  assert.equal(headline(u([lim("Tous les modèles", "week", 25)], false)), null);
+  assert.equal(headline(null), null);
+});
+
+test("la remise à zéro en clair : l'heure aujourd'hui, demain, le jour de la semaine, la date au-delà", () => {
+  const now = new Date(2026, 11, 9, 16, 26).getTime(); // un mercredi
+  assert.equal(resetText(new Date(2026, 11, 9, 21, 0).getTime(), now), "Remise à zéro à 21:00");
+  assert.equal(resetText(new Date(2026, 11, 10, 9, 5).getTime(), now), "Remise à zéro demain à 09:05");
+  assert.equal(resetText(new Date(2026, 11, 15, 11, 0).getTime(), now), "Remise à zéro mardi à 11:00");
+  assert.equal(resetText(new Date(2026, 11, 20, 11, 0).getTime(), now), "Remise à zéro le 20 décembre");
+  assert.equal(resetText(null, now), null);
+});
+
+test("l'alerte de rythme : seulement si la semaine s'épuise avant sa remise à zéro", () => {
+  const reset = new Date(2026, 11, 15, 11, 0).getTime(); // mardi ; la semaine a commencé le mardi d'avant
+  const start = reset - 7 * D;
+  // Trois jours et demi écoulés, 60 % utilisés : à ce train, 100 % au bout de 5,83 jours (lundi vers 7 h), avant mardi.
+  const now = start + 3.5 * D;
+  const at = runsOutAt(lim("Tous les modèles", "week", 60, reset), now)!;
+  assert.equal(Math.round((at - start) / H), Math.round((3.5 * 24 * 100) / 60));
+  assert.match(paceWarning(u([lim("Session en cours", "session", 90, now + H), lim("Tous les modèles", "week", 60, reset)]), now)!, /^Attention : à ce rythme, la limite « Tous les modèles · Semaine » sera atteinte lundi matin, avant sa remise à zéro de mardi\.$/);
+  // Lundi 8 h, 95 % : épuisée lundi vers 15 h 20 — « aujourd'hui après-midi ».
+  assert.match(paceWarning(u([lim("Tous les modèles", "week", 95, reset)]), reset - 27 * H)!, /atteinte aujourd'hui après-midi,/);
+  // Au même moment, 40 % : la semaine tient.
+  assert.equal(runsOutAt(lim("Tous les modèles", "week", 40, reset), now), null);
+  assert.equal(paceWarning(u([lim("Tous les modèles", "week", 40, reset)]), now), null);
+  // Moins d'un jour écoulé : on ne juge pas. Pas de remise connue, ou rien d'utilisé : non plus.
+  assert.equal(runsOutAt(lim("Tous les modèles", "week", 30, reset), start + 12 * H), null);
+  assert.equal(runsOutAt(lim("Tous les modèles", "week", 60, null), now), null);
+  assert.equal(runsOutAt(lim("Tous les modèles", "week", 0, reset), now), null);
+  assert.equal(runsOutAt(lim("Session en cours", "session", 99, reset), now), null); // la session de cinq heures n'a pas d'alerte
+  // Déjà au bout.
+  assert.equal(paceWarning(u([lim("Opus", "week", 100, reset)]), now), "Limite « Opus · Semaine » atteinte.");
+  assert.equal(paceWarning(null, now), null);
+});
+
+test("le nom d'une limite dit sa fenêtre : la semaine se lit, sans doubler un nom qui la dit déjà", () => {
+  const l = (name: string, window: UsageLimit["window"]): UsageLimit => ({ name, window, used: 1, resetsAt: null });
+  assert.equal(nomLimite(l("Tous les modèles", "week")), "Tous les modèles · Semaine");
+  assert.equal(nomLimite(l("Fable", "week")), "Fable · Semaine");
+  assert.equal(nomLimite(l("Gemini · Semaine", "week")), "Gemini · Semaine");
+  assert.equal(nomLimite(l("Session en cours", "session")), "Session en cours");
+});
