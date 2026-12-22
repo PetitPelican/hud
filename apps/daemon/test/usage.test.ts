@@ -88,6 +88,26 @@ test("le texte brut de Claude Code : les mêmes limites, sans les conseils", () 
   assert.deepEqual(parseUsage("Current week (Sonnet only): 3% used", now).limits, [{ name: "Sonnet only", window: "week", used: 3, resetsAt: null }]);
 });
 
+// Relevé le 22/12/2026 : Claude Code glisse l'avancée de la fenêtre entre la part utilisée et la remise à zéro
+// (« 4h 43m of 5h », « day 3 of 7 »). Ces lignes se perdaient : il ne restait que celle de Fable.
+test("le texte brut avec l'avancée de la fenêtre : aucune limite perdue", () => {
+  const now = Date.UTC(2026, 11, 22, 15, 0);
+  const texte = `Current session: 93% used · 4h 43m of 5h · resets Dec 22, 4:30pm (Europe/Paris)
+Current week (all models): 13% used · day 3 of 7 · resets Dec 27, 6am (Europe/Paris)
+Current week (Fable): 0% used · resets Dec 27, 6am (Europe/Paris)
+`;
+  assert.deepEqual(
+    parseUsage(texte, now).limits.map((l) => [l.name, l.window, l.used, l.resetsAt]),
+    [
+      ["Session en cours", "session", 93, Date.UTC(2026, 11, 22, 15, 30)],
+      ["Tous les modèles", "week", 13, Date.UTC(2026, 11, 27, 5, 0)],
+      ["Fable", "week", 0, Date.UTC(2026, 11, 27, 5, 0)],
+    ],
+  );
+  // Une avancée sans remise à zéro : la part reste lue.
+  assert.deepEqual(parseUsage("Current week (all models): 13% used · day 3 of 7", now).limits, [{ name: "Tous les modèles", window: "week", used: 13, resetsAt: null }]);
+});
+
 test("le relevé par le connecteur : gardé un moment, refait à la demande, la même session reprise", async () => {
   let t = Date.now();
   const p = new UsageProbe({ command: faux({ FAKE_LOAD_ANY: "1" }), dir: join(dir, "a"), now: () => t, ttlMs: 60_000 });

@@ -73,7 +73,8 @@ export function parseUsage(markdown: string, now = Date.now()): { plan: string |
   const plan = /^> Claude (.+?) subscription usage\s*$/m.exec(markdown)?.[1];
   const limits: UsageLimit[] = [];
   for (const line of markdown.split(/\r?\n/)) {
-    const brut = /^Current (session|week \((.+)\)): (\d+(?:\.\d+)?)% used(?: · resets (.+))?$/.exec(line.trim());
+    // Entre la part et la remise, Claude Code peut glisser d'autres segments (« 4h 43m of 5h », « day 3 of 7 ») : sautés.
+    const brut = /^Current (session|week \((.+)\)): (\d+(?:\.\d+)?)% used(?: · (?!resets )[^·]*)*(?: · resets (.+))?$/.exec(line.trim());
     if (brut) {
       const week = brut[2];
       limits.push({
