@@ -1491,7 +1491,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
           case "prompt":
             // L'accusé part dès la réception : l'écran cesse de renvoyer ; un échec plus loin se dit par une erreur au même identifiant.
             if (msg.clientId) send(ws, { type: "ack", sessionId: msg.sessionId, clientId: msg.clientId });
-            return void manager.prompt(msg.sessionId, msg.text, msg.images, undefined, msg.clientId).catch((e) => fail(e, msg.sessionId, msg.clientId));
+            return void (msg.now ? manager.promptNow(msg.sessionId, msg.text, msg.images, msg.clientId) : manager.prompt(msg.sessionId, msg.text, msg.images, undefined, msg.clientId)).catch((e) => fail(e, msg.sessionId, msg.clientId));
           case "unqueue":
             return manager.unqueue(msg.sessionId, msg.queueId);
           case "queue_edit":

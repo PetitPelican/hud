@@ -65,12 +65,15 @@ public struct Outbox: Codable, Sendable, Equatable {
         public var images: [Picture]
         /// Un geste plutôt qu'un message : `text` le dit alors en clair.
         public var act: Act?
+        /** L'éclair : part devant la file, en interrompant le tour. */
+        public var now: Bool?
         /// Ce que le service a répondu en le refusant : il reste là, sans repartir tout seul.
         public var refused: String?
         var rank = 0
 
-        public init(id: String, sessionId: String, host: String? = nil, text: String, images: [Picture] = [], act: Act? = nil) {
+        public init(id: String, sessionId: String, host: String? = nil, text: String, images: [Picture] = [], act: Act? = nil, now: Bool? = nil) {
             (self.id, self.sessionId, self.host, self.text, self.images, self.act) = (id, sessionId, host, text, images, act)
+            self.now = now
         }
     }
 

@@ -767,7 +767,7 @@ export function Composer({ session, running, pending, asks, agents = 0, suggesti
     if (window.matchMedia("(pointer: fine)").matches) ta.current?.focus();
   }, [session?.id]);
 
-  const submit = async () => {
+  const submit = async (now = false) => {
     const t = text.trim();
     // Pendant un tour, le message part quand même : le service le garde en attente.
     if ((!t && !drafts.length && !textDrafts.length) || busy) return;
@@ -781,7 +781,7 @@ export function Composer({ session, running, pending, asks, agents = 0, suggesti
     setTextDrafts([]);
     let parti = false;
     try {
-      parti = await send(packed, images);
+      parti = await send(packed, images, now);
     } finally {
       setBusy(false);
     }
@@ -1018,6 +1018,19 @@ export function Composer({ session, running, pending, asks, agents = 0, suggesti
             )}
             {/* Quand l'agent travaille et que la saisie est vide, seul Stop s'affiche (calé tout à droite).
                 Au repos, la flèche garde sa place cachée pour éviter tout saut à la première lettre. */}
+            {session && ready && (
+              <button
+                onClick={() => void submit(true)}
+                disabled={busy}
+                aria-label="Envoyer tout de suite"
+                title={running ? "Envoyer tout de suite : interrompt le tour en cours" : "Envoyer tout de suite, devant la file"}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-hover hover:text-accent"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+                  <path d="M8.5 2 3.5 9h4l-.5 5 5.5-7.5h-4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
             {(!running || ready) && (
               <button
                 onClick={() => void submit()}

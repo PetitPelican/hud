@@ -338,3 +338,25 @@ test("limite de quota : la file est préservée et mise en pause, puis resumeQuo
     store.close();
   }
 });
+
+test("l'éclair : le message passe devant la file et interrompt le tour, sans second geste", async () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [dir], command: faux });
+  try {
+    const s = await mgr.create({ provider: "claude", cwd: dir, title: "Éclair" });
+    const started = waitFor(mgr, s.id, (e) => e.type === "user_message" && e.payload.text === "lent");
+    await mgr.prompt(s.id, "lent");
+    await started;
+    await mgr.prompt(s.id, "apres");
+    // L'éclair part le premier, « apres » ensuite ; on attend la fin des deux avant d'arrêter.
+    const sent: string[] = [];
+    mgr.on("event", (e: any) => { if (e.type === "user_message") sent.push(e.payload.text); });
+    const fini = waitFor(mgr, s.id, (e) => e.type === "turn_complete" && sent.includes("apres"));
+    await mgr.promptNow(s.id, "eclair", [], "client-eclair-1");
+    await fini;
+    assert.deepEqual(sent, ["eclair", "apres"]);
+  } finally {
+    await mgr.shutdown();
+    store.close();
+  }
+});

@@ -588,6 +588,21 @@ test("après une relance, les agents qui tournaient reviennent sans message", as
   assert.deepEqual(JSON.parse(readFileSync(liveFile, "utf8")), [s.id]);
 });
 
+test("un agent venu d'un terminal puis mené par HUD revient aussi ; pas celui qu'un terminal tient", async () => {
+  const liveFile = join(dir, "live-terminal.json");
+  const dehors = (conversation: string, name: string) => ({ conversation, pid: 1, name, cwd: dir, status: "idle" as const, background: false, startedAt: 0, tmux: null, projects: join(dir, "projects") });
+  mgr = manager({ liveFile });
+  const repris = mgr.adoptOutside(dehors("conv-reprise", "Harness"), new Set(["conv-reprise"]))!;
+  const tenu = mgr.adoptOutside(dehors("conv-tenue", "CTO"), new Set(["conv-reprise", "conv-tenue"]))!;
+  assert.notEqual(repris, tenu);
+  mgr.garderActifs();
+  await mgr.shutdown();
+  writeFileSync(liveFile, JSON.stringify([repris, tenu]));
+  mgr = manager({ liveFile });
+  mgr.setOutside(tenu, dehors("conv-tenue", "CTO")); // le suivi le voit avant la réouverture
+  assert.deepEqual(await mgr.relancerActifs(), [repris]);
+});
+
 test("une conversation Claude neuve, ouverte par une bascule, porte le nom de l'agent", async () => {
   mgr = manager();
   const s = await mgr.create({ provider: "antigravity", cwd: dir, title: "DA" });

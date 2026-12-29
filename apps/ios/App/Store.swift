@@ -438,9 +438,9 @@ final class Store {
 
     /// Le message est gardé d'abord, envoyé ensuite : sans réseau il attend, app fermée comprise, et part dans
     /// l'ordre au retour. Rend faux seulement quand il n'y a aucun Mac où l'envoyer.
-    func send(_ id: String, text: String, images: [Picture]) async -> Bool {
+    func send(_ id: String, text: String, images: [Picture], now: Bool = false) async -> Bool {
         guard let client else { return false }
-        hold(Outbox.Item(id: UUID().uuidString, sessionId: id, host: client.host, text: text, images: images))
+        hold(Outbox.Item(id: UUID().uuidString, sessionId: id, host: client.host, text: text, images: images, now: now ? true : nil))
         return true
     }
 
@@ -511,7 +511,9 @@ final class Store {
 
     private func deliver(_ item: Outbox.Item, on socket: URLSessionWebSocketTask) async -> Bool {
         let pictures = item.images.map { ["mimeType": $0.mimeType, "data": $0.data] }
-        guard let data = try? JSONSerialization.data(withJSONObject: ["type": "prompt", "sessionId": item.sessionId, "text": item.text, "images": pictures, "clientId": item.id] as [String: Any]) else { return false }
+        var frame: [String: Any] = ["type": "prompt", "sessionId": item.sessionId, "text": item.text, "images": pictures, "clientId": item.id]
+        if item.now == true { frame["now"] = true }
+        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return false }
         return await withCheckedContinuation { done in
             acks[item.id] = done
             socket.send(.string(String(decoding: data, as: UTF8.self))) { error in

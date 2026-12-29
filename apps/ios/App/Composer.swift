@@ -46,6 +46,7 @@ struct Composer: View {
                 canSend: !empty && !sending,
                 // Même quand l'agent attend une réponse : ce qui s'écrit ici est un message, il passe devant.
                 send: { send() },
+                sendNow: { send(now: true) },
                 pills: pills(session),
                 pop: pad == nil ? { options() } : nil
             ) {
@@ -169,10 +170,10 @@ struct Composer: View {
         }
     }
 
-    private func send() {
+    private func send(now: Bool = false) {
         sending = true
         Task {
-            if await store.send(sessionId, text: attachments.message(text.wrappedValue), images: attachments.pictures) {
+            if await store.send(sessionId, text: attachments.message(text.wrappedValue), images: attachments.pictures, now: now) {
                 text.wrappedValue = ""
                 attachments = Attachments()
             }
@@ -199,6 +200,8 @@ struct Field<Extra: View>: View {
     var stop: (() -> Void)?
     let canSend: Bool
     let send: () -> Void
+    /** L'éclair ; rien sur l'écran d'une nouvelle session. */
+    var sendNow: (() -> Void)?
     var pills: [FieldPill]
     /** À l'iPhone : les groupes du menu « + » qui suivent les pièces jointes. */
     var pop: (() -> [[PopItem]])?
@@ -218,10 +221,11 @@ struct Field<Extra: View>: View {
     @AppStorage(SendKey.key) private var sendKey = "enter"
 
     init(text: Binding<String>, attachments: Binding<Attachments>, focus: Binding<Bool>, placeholder: String, stop: (() -> Void)? = nil,
-         canSend: Bool, send: @escaping () -> Void, pills: [FieldPill] = [], pop: (() -> [[PopItem]])? = nil, typing: Binding<Bool> = .constant(false), @ViewBuilder extra: () -> Extra) {
+         canSend: Bool, send: @escaping () -> Void, sendNow: (() -> Void)? = nil, pills: [FieldPill] = [], pop: (() -> [[PopItem]])? = nil, typing: Binding<Bool> = .constant(false), @ViewBuilder extra: () -> Extra) {
         (_text, _attachments, _focus) = (text, attachments, focus)
         (self.placeholder, self.stop, self.canSend, self.send, self.pills) = (placeholder, stop, canSend, send, pills)
         self.pop = pop
+        self.sendNow = sendNow
         self.typing = typing
         self.extra = extra()
     }
@@ -324,6 +328,9 @@ struct Field<Extra: View>: View {
             Task { if let why = await dictation.start() { store.notice = why } }
         } label: { Round(icon: "mic") }
         .accessibilityLabel("Dicter")
+        if let sendNow, !text.isEmpty || !attachments.isEmpty {
+            Button(action: sendNow) { Round(icon: "bolt") }.disabled(!canSend).accessibilityLabel("Envoyer tout de suite")
+        }
         if let stop {
             Button(action: stop) { Round(icon: "stop.fill") }.accessibilityLabel("Arrêter")
         } else if pad != nil || !text.isEmpty || !attachments.isEmpty {

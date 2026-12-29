@@ -315,7 +315,7 @@ type State = {
   select: (id: string | null) => void;
   /** Envoie un message, avec ses images ; pendant un tour, il attend la fin du tour. */
   /** `true` quand le message est confié au service ; `false` s'il n'est pas parti (la raison s'affiche). */
-  send: (text: string, images?: ImageInput[]) => Promise<boolean>;
+  send: (text: string, images?: ImageInput[], now?: boolean) => Promise<boolean>;
   /** Retire un message en attente. */
   unqueue: (queueId: string) => void;
   /** Modifie le texte d'un message en attente. */
@@ -1244,7 +1244,7 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  send: async (text, images = []) => {
+  send: async (text, images = [], now = false) => {
     let id = get().activeId;
     if (!id && get().draftChat) {
       // Une conversation : ni dossier ni mode à choisir, le service lui ouvre le sien.
@@ -1274,7 +1274,7 @@ export const useStore = create<State>((set, get) => ({
         return false;
       }
     }
-    sendTracked({ type: "prompt", sessionId: id, text, images, clientId: newClientId(), host: get().activeHostId, at: Date.now() });
+    sendTracked({ type: "prompt", sessionId: id, text, images, clientId: newClientId(), host: get().activeHostId, at: Date.now(), ...(now ? { now: true } : {}) });
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
     return true;
   },

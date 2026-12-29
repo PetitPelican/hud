@@ -3,6 +3,15 @@
 Un seul numéro pour tout HUD : iPhone, iPad, écran web, app Mac et service. Chaque livraison en prend un nouveau.
 Le numéro se lit dans les réglages ; celui du service ne change qu'à sa relance.
 
+## 0.4.34 — 29/12/2026
+
+- Un bouton éclair, à gauche d'Envoyer, fait partir le message tout de suite, en interrompant le tour en cours (iPhone, iPad, écran web, app Mac).
+- Après une relance, les agents d'abord ouverts dans un terminal puis repris par HUD reviennent eux aussi dans l'app Claude, et leurs messages en file repartent.
+
+## 0.4.33 — 29/12/2026
+
+- Après une relance, les agents reviennent plus vite dans l'app Claude : plusieurs à la fois, sans que les longues conversations fassent attendre les autres.
+
 ## 0.4.32 — 29/12/2026
 
 - Après une relance de HUD, les agents Claude qui tournaient reviennent seuls dans l'app Claude, sans attendre un message.

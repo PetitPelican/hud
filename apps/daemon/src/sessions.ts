@@ -527,7 +527,8 @@ export class SessionManager extends EventEmitter {
     // S'il a basculé sur Antigravity (mené par HUD), sa file doit repartir tout de suite.
     for (const id of this.queues.keys()) {
       const s = this.store.getSession(id);
-      if (!s || (s.provider === "claude" && s.origin?.startsWith("cli:"))) continue;
+      // Sauf s'il était en route dans HUD avant la relance : c'est HUD qui le menait.
+      if (!s || (s.provider === "claude" && s.origin?.startsWith("cli:") && !this.toReopen.has(id))) continue;
       this.next(id);
     }
   }
@@ -1566,6 +1567,15 @@ export class SessionManager extends EventEmitter {
     } finally {
       if (clientId) this.receiving.delete(clientId);
     }
+  }
+
+  /** L'éclair : le message part tout de suite, devant la file, en interrompant le tour en cours s'il le faut. */
+  async promptNow(id: string, text: string, images: ImageInput[] = [], clientId?: string): Promise<void> {
+    const before = new Set((this.queues.get(id) ?? []).map((q) => q.queueId));
+    await this.prompt(id, text, images, undefined, clientId);
+    // S'il est parti directement (agent libre, demande en attente), il n'y a rien à pousser.
+    const item = (this.queues.get(id) ?? []).find((q) => !before.has(q.queueId) && !q.from && !q.devant && q.clientId === clientId);
+    if (item) this.sendQueuedNow(id, item.queueId);
   }
 
   private async take(id: string, row: SessionRow, text: string, images: ImageInput[], from?: From, clientId?: string, info = false, peutAttendre = false): Promise<void> {
@@ -3215,20 +3225,25 @@ export class SessionManager extends EventEmitter {
     }
     for (const id of Array.isArray(ids) ? ids : []) {
       const s = typeof id === "string" ? this.store.getSession(id) : null;
-      // Un agent de terminal se rouvre chez lui : jamais un deuxième Claude sur sa conversation.
-      if (s && !s.archived && s.provider === "claude" && !s.origin?.startsWith("cli:")) this.toReopen.add(s.id);
+      // Ouvert dans un terminal en ce moment : jamais un deuxième Claude sur sa conversation. La marque
+      // « venu d'un terminal » ne dit rien : HUD a pu le reprendre depuis.
+      if (s && !s.archived && s.provider === "claude" && !this.outside.has(s.id)) this.toReopen.add(s.id);
     }
     const back: string[] = [];
-    for (const id of [...this.toReopen]) {
-      if (this.stopped || this.liveFrozen) break;
-      try {
-        await this.connect(id);
-        back.push(id);
-      } catch (e) {
-        console.error("agent non remis en route :", (e as Error).message);
+    const todo = [...this.toReopen];
+    const next = async (): Promise<void> => {
+      for (let id = todo.shift(); id && !this.stopped && !this.liveFrozen; id = todo.shift()) {
+        try {
+          await this.connect(id);
+          back.push(id);
+        } catch (e) {
+          console.error("agent non remis en route :", (e as Error).message);
+        }
+        this.toReopen.delete(id);
       }
-      this.toReopen.delete(id);
-    }
+    };
+    // Plusieurs à la fois : une longue conversation met une demi-minute à se rouvrir, les autres ne l'attendent pas.
+    await Promise.all([next(), next(), next()]);
     this.noteLive();
     return back;
   }

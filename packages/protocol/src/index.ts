@@ -842,7 +842,7 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("subscribe"), sessionId: z.string(), lastSeq: z.number().int().default(0), batch: z.boolean().optional(), tail: z.number().int().positive().max(2000).optional() }),
   z.object({ type: z.literal("unsubscribe"), sessionId: z.string() }),
   /** `clientId` : l'identifiant de cet envoi ; le service en accuse réception (`ack`) et ignore un renvoi. */
-  z.object({ type: z.literal("prompt"), sessionId: z.string(), text: z.string().max(400_000), images: z.array(ImageInput).max(6).default([]), clientId: z.string().min(8).max(64).optional() }),
+  z.object({ type: z.literal("prompt"), sessionId: z.string(), text: z.string().max(400_000), images: z.array(ImageInput).max(6).default([]), clientId: z.string().min(8).max(64).optional(), now: z.boolean().optional() }),
   z.object({ type: z.literal("unqueue"), sessionId: z.string(), queueId: z.string() }),
   /** `images` s'ajoutent au message en attente ; `drop` : les pièces déjà jointes qu'on en retire. */
   z.object({ type: z.literal("queue_edit"), sessionId: z.string(), queueId: z.string(), text: z.string().max(400_000), images: z.array(ImageInput).max(6).default([]), drop: z.array(z.string()).max(6).default([]) }),
