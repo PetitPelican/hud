@@ -560,3 +560,21 @@ test("import des conversations Antigravity : URI encodée, hors sous-agents, his
     rmSync(outsideDir, { recursive: true, force: true });
   }
 });
+
+test("le rangement des pages est gardé par le service, et un envoi mal formé est refusé", async () => {
+  const mgr = new SessionManager(new Store(":memory:"), { roots: [projets] });
+  const token = "jeton-d-essai-0123456789abcdef";
+  const srv = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token, roots: [projets], webDir: null }, manager: mgr, providers: () => [], claudeAppDir: () => null });
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const read = async () => (await srv.inject({ method: "GET", url: "/api/page-shelf", headers })).json();
+  try {
+    assert.deepEqual(await read(), { folders: [], filed: {}, opened: {}, hidden: [] });
+    const shelf = { folders: [{ id: "a", name: "À montrer" }], filed: { "/x/p.html": "a" }, opened: { "/x/p.html": 5 }, hidden: ["/x/q.html"] };
+    assert.equal((await srv.inject({ method: "PUT", url: "/api/page-shelf", headers, payload: JSON.stringify(shelf) })).statusCode, 200);
+    assert.deepEqual(await read(), shelf);
+    assert.equal((await srv.inject({ method: "PUT", url: "/api/page-shelf", headers, payload: JSON.stringify({ folders: [{ id: "a", name: "" }] }) })).statusCode, 400);
+    assert.deepEqual(await read(), shelf);
+  } finally {
+    await srv.close();
+  }
+});

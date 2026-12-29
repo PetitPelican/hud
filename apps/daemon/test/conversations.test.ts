@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { FastifyInstance } from "fastify";
-import { listPages, pageTitle, written } from "../src/pages.ts";
+import { artifactSubpath, listPages, markdownTitle, pageTitle, written } from "../src/pages.ts";
 import { buildServer } from "../src/server.ts";
 import { chatRefusal, SessionManager } from "../src/sessions.ts";
 import { Store } from "../src/store.ts";
@@ -40,7 +40,7 @@ before(async () => {
   chats = join(dir, "donnees", "conversations");
   store = new Store(":memory:");
   // L'agent démarre en mode « plan » : une conversation doit revenir d'elle-même au mode qui demande.
-  mgr = new SessionManager(store, { roots: [join(dir, "Projet")], chatsDir: chats, command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, FAKE_MODE: "plan" } } }) });
+  mgr = new SessionManager(store, { roots: [join(dir, "Projet")], chatsDir: chats, antigravityBrainDir: join(dir, "brain"), command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, FAKE_MODE: "plan" } } }) });
   app = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token: TOKEN, roots: [dir], webDir: null }, manager: mgr, providers: () => [{ id: "claude", name: "Claude", available: true }] });
   await app.listen({ host: "127.0.0.1", port: 0 });
   base = `127.0.0.1:${(app.server.address() as { port: number }).port}`;
@@ -219,6 +219,36 @@ test("les fichiers écrits : seul un geste d'écriture fini compte, le dernier �
   });
 });
 
+test("de bout en bout : une page publiée par un agent arrive dans l'onglet Pages avec son lien", async () => {
+  const s = (await api("POST", "/api/sessions", { provider: "claude", cwd: join(dir, "Projet") })).body;
+  await mgr.prompt(s.id, "publie la maquette");
+  await repos(s.id);
+  const pages = (await api("GET", "/api/pages")).body.pages.filter((p: any) => p.sessionId === s.id);
+  assert.deepEqual(pages.map((p: any) => [p.path, p.title, p.url]), [["maquette/index.html", "Maquette iPad", "https://claude.ai/artifact/AbC123xyz"]]);
+  rmSync(join(dir, "Projet", "maquette"), { recursive: true });
+  await oter(s.id);
+});
+
+test("une page publiée en artefact compte, avec son lien ; une publication ratée, non", () => {
+  const row = (type: string, payload: unknown) => ({ id: "s", type, payload: JSON.stringify(payload) });
+  const url = "https://claude.ai/artifact/AbC123_x-y";
+  const publie = (toolCallId: string, title: string, input: unknown, status: string, output: string) => [
+    row("tool_use_start", { toolCallId, title, kind: "other", status: "pending", input }),
+    row("tool_use_update", { toolCallId, status, output }),
+  ];
+  const rows = [
+    ...publie("a", "mcp__claude-artifacts__publish_files", { files: [{ as: "app.html", path: "/p/m/app.html" }, { as: "index.html", path: "/p/m/index.html" }] }, "completed", `Publié : ${url} (privé)`),
+    ...publie("b", "Artifact", { file_path: "/p/note.html" }, "completed", "Published at https://claude.ai/code/artifact/9f-1."),
+    ...publie("c", "mcp__claude-artifacts__publish_files", { files: [{ as: "index.html", path: "/p/rate.html" }] }, "failed", "refusé"),
+    ...publie("d", "mcp__claude-artifacts__publish_files", { files: [{ as: "style.css", path: "/p/m/style.css" }] }, "completed", url), // rien d'affichable
+    row("tool_use_start", { toolCallId: "e", title: "Edit /p/m/index.html", kind: "edit", status: "completed", paths: ["/p/m/index.html"] }), // retouchée : garde son lien
+  ];
+  assert.deepEqual(written(rows).get("s"), [
+    { path: "/p/note.html", n: 2, url: "https://claude.ai/code/artifact/9f-1" },
+    { path: "/p/m/index.html", n: 3, url },
+  ]);
+});
+
 test("le titre d'une page : celui qu'elle se donne, sur une ligne, sinon rien", () => {
   const f = join(dir, "titre.html");
   writeFileSync(f, "<!doctype html><html><head><TITLE lang=fr>\n  Rapport   du\n jour </TITLE>");
@@ -257,4 +287,63 @@ test("l'onglet Pages : les pages HTML encore là, une fois chacune, la plus réc
   assert.deepEqual(listPages([], rows), []); // une session inconnue : rien
   await oter(s.id);
   await oter(t.id);
+});
+
+test("artefacts Antigravity : remontés dans Pages (.md hors .system_generated et scratch) et lisibles via /file et /preview", async () => {
+  const brain = join(dir, "brain");
+  const convId = "conv-agy-1234";
+  const artDir = join(brain, convId);
+  mkdirSync(join(artDir, ".system_generated"), { recursive: true });
+  mkdirSync(join(artDir, ".user_uploaded"), { recursive: true });
+  mkdirSync(join(artDir, "scratch"), { recursive: true });
+  mkdirSync(join(artDir, "notes"), { recursive: true });
+  writeFileSync(join(artDir, "plan.md"), "---\ntitle: ignored\n---\n# Plan d'action\n\nContenu du plan.\n");
+  writeFileSync(join(artDir, "notes", "bilan.md"), "Sans titre H1\n");
+  writeFileSync(join(artDir, "brut.txt"), "pas du markdown");
+  writeFileSync(join(artDir, ".system_generated", "log.md"), "# Interne\n");
+  writeFileSync(join(artDir, ".user_uploaded", "photo.md"), "# Upload\n");
+  writeFileSync(join(artDir, "scratch", "brouillon.md"), "# Brouillon\n");
+
+  assert.equal(markdownTitle(join(artDir, "plan.md")), "Plan d'action");
+  assert.equal(markdownTitle(join(artDir, "notes", "bilan.md")), null);
+  assert.equal(artifactSubpath("@artifact/plan.md"), "plan.md");
+  assert.equal(artifactSubpath("@artifact/notes/bilan.md"), "notes/bilan.md");
+  assert.equal(artifactSubpath("@artifact/scratch/brouillon.md"), null);
+  assert.equal(artifactSubpath("@artifact/.system_generated/log.md"), null);
+  assert.equal(artifactSubpath("@artifact/../autre.md"), null);
+
+  const projet = join(dir, "Projet");
+  const row = store.createSession({ id: "sess-agy-test", provider: "antigravity", title: "DA", cwd: projet, providerSessionId: convId });
+  try {
+    const pages = (await api("GET", "/api/pages")).body.pages.filter((p: any) => p.sessionId === row.id);
+    assert.deepEqual(
+      pages.map((p: any) => [p.path, p.name, p.title]).sort((a: any, b: any) => a[0].localeCompare(b[0])),
+      [
+        ["@artifact/notes/bilan.md", "bilan.md", null],
+        ["@artifact/plan.md", "plan.md", "Plan d'action"],
+      ],
+    );
+
+    // Lecture via /api/sessions/:id/file et /preview/:token/@artifact/...
+    const fileRes = await api("GET", `/api/sessions/${row.id}/file?path=${encodeURIComponent("@artifact/plan.md")}`);
+    assert.equal(fileRes.status, 200);
+    assert.equal(fileRes.body.kind, "markdown");
+    assert.equal(fileRes.body.path, "@artifact/plan.md");
+    assert.match(fileRes.body.text, /Plan d'action/);
+    const rawRes = await fetch(`http://${base}${fileRes.body.raw}`);
+    assert.equal(rawRes.status, 200);
+    assert.match(await rawRes.text(), /Contenu du plan/);
+
+    // Exclusions : scratch, .system_generated et remontée de dossier sont refusés.
+    assert.equal((await api("GET", `/api/sessions/${row.id}/file?path=${encodeURIComponent("@artifact/scratch/brouillon.md")}`)).status, 400);
+    assert.equal((await api("GET", `/api/sessions/${row.id}/file?path=${encodeURIComponent("@artifact/.system_generated/log.md")}`)).status, 400);
+    assert.equal((await api("GET", `/api/sessions/${row.id}/file?path=${encodeURIComponent("@artifact/../autre.md")}`)).status, 400);
+
+    // Même après retour sur Claude (providerSessions.antigravity gardé), l'artefact reste listé sous le même agent.
+    store.updateSession(row.id, { provider: "claude", providerSessionId: "claude-sid", providerSessions: { antigravity: convId, claude: "claude-sid" } });
+    const afterSwitch = (await api("GET", "/api/pages")).body.pages.filter((p: any) => p.sessionId === row.id);
+    assert.equal(afterSwitch.length, 2);
+  } finally {
+    store.deleteSession(row.id);
+  }
 });

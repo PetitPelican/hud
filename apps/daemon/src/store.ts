@@ -2,6 +2,7 @@
 // Chaque événement porte un numéro (seq) propre à sa session, sans trou : c'est
 // ce qui permet à l'écran de dire « j'en suis au 42 » et de recevoir la suite.
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { isQuotaLimitMessage } from "./normalize.ts";
 import { searchSegments, segments, type Hit } from "./search.ts";
 import type {
   Choice,
@@ -69,6 +70,7 @@ export class Store {
     if (!have.has("worktree")) this.db.exec("ALTER TABLE sessions ADD COLUMN worktree TEXT");
     for (const col of ["archived", "title_fixed", "pinned"]) if (!have.has(col)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
     if (!have.has("preview")) this.db.exec("ALTER TABLE sessions ADD COLUMN preview TEXT");
+    if (!have.has("read_seq")) this.db.exec("ALTER TABLE sessions ADD COLUMN read_seq INTEGER");
     if (!have.has("kind")) this.db.exec("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'code'");
     for (const col of ["parent_id", "section_id", "origin", "effort", "effort_seen"]) if (!have.has(col)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${col} TEXT`);
     if (!have.has("provider_sessions")) this.db.exec("ALTER TABLE sessions ADD COLUMN provider_sessions TEXT NOT NULL DEFAULT '{}'");
@@ -169,12 +171,15 @@ export class Store {
       models: JSON.parse(r.models) as Choice[],
       modes: JSON.parse(r.modes) as Choice[],
       options: JSON.parse(r.options) as SessionOption[],
-      commands: JSON.parse(r.commands) as Command[],
+      commands: (JSON.parse(r.commands) as Command[]).map((c) =>
+        c.description && c.description.length > 120 ? { ...c, description: c.description.slice(0, 119) + "…" } : c,
+      ),
       worktree: r.worktree ? (JSON.parse(r.worktree) as WorktreeInfo) : null,
       archived: Number(r.archived) === 1,
       titleFixed: Number(r.title_fixed) === 1,
       pinned: Number(r.pinned) === 1,
       preview: typeof r.preview === "string" ? r.preview : null,
+      ...(r.read_seq != null ? { readSeq: Number(r.read_seq) } : {}),
       parentId: r.parent_id ?? null,
       sectionId: r.section_id ?? null,
       origin: r.origin ?? null,
@@ -284,6 +289,11 @@ export class Store {
     return Number(this.db.prepare("UPDATE sessions SET effort_seen = ? WHERE id = ? AND effort_seen IS NOT ?").run(effort, id, effort).changes) > 0;
   }
 
+  /** Lue jusqu'au dernier événement, sans toucher `updated_at`. Rend vrai s'il y avait du nouveau à noter. */
+  setReadSeq(id: string): boolean {
+    return Number(this.db.prepare("UPDATE sessions SET read_seq = last_seq WHERE id = ? AND read_seq IS NOT last_seq").run(id).changes) > 0;
+  }
+
   deleteSession(id: string): void {
     // Ses filles restent, rangées à sa place : elles remontent d'un cran.
     const parent = (this.db.prepare("SELECT parent_id FROM sessions WHERE id = ?").get(id) as { parent_id?: string | null } | undefined)?.parent_id ?? null;
@@ -330,6 +340,82 @@ export class Store {
       }));
   }
 
+  /**
+   * Les `tail` derniers événements d'une session, allégés des très gros contenus d'outils anciens,
+   * précédés de l'état encore ouvert (file, contexte, plan, questions/autorisations non résolues).
+   */
+  eventsTail(sessionId: string, tail: number, provider: ProviderId): NormalizedEvent[] {
+    const parse = (r: any): NormalizedEvent => ({
+      seq: Number(r.seq),
+      sessionId,
+      provider,
+      timestamp: Number(r.ts),
+      type: r.type as EventType,
+      payload: JSON.parse(r.payload),
+    });
+    const recent = (
+      this.db
+        .prepare("SELECT seq, ts, type, payload FROM (SELECT seq, ts, type, payload FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq")
+        .all(sessionId, tail) as any[]
+    ).map(parse);
+    if (!recent.length) return recent;
+    const firstSeq = recent[0]!.seq;
+    const prefix: NormalizedEvent[] = [];
+    if (firstSeq > 1) {
+      // Derniers états globaux avant la fenêtre (contexte, plan).
+      for (const kind of ["context_usage", "plan"] as const) {
+        const row = this.db
+          .prepare("SELECT seq, ts, type, payload FROM events WHERE session_id = ? AND seq < ? AND type = ? ORDER BY seq DESC LIMIT 1")
+          .get(sessionId, firstSeq, kind);
+        if (row) prefix.push(parse(row));
+      }
+      // File d'attente encore ouverte avant la fenêtre : ne jamais ressusciter des messages déjà partis (`message_unqueued`).
+      const queueRows = this.db
+        .prepare("SELECT seq, ts, type, payload FROM events WHERE session_id = ? AND seq < ? AND type IN ('message_queued', 'message_unqueued', 'queue_updated') ORDER BY seq")
+        .all(sessionId, firstSeq) as any[];
+      const openQueued = new Map<string, NormalizedEvent>();
+      let lastQueueUpdate: NormalizedEvent | null = null;
+      for (const r of queueRows) {
+        const ev = parse(r);
+        const p = ev.payload as any;
+        if (ev.type === "message_queued" && typeof p?.queueId === "string") {
+          openQueued.set(p.queueId, ev);
+        } else if (ev.type === "message_unqueued" && typeof p?.queueId === "string") {
+          openQueued.delete(p.queueId);
+          if (openQueued.size === 0) lastQueueUpdate = null;
+        } else if (ev.type === "queue_updated") {
+          lastQueueUpdate = openQueued.size > 0 ? ev : null;
+        }
+      }
+      for (const ev of openQueued.values()) prefix.push(ev);
+      if (lastQueueUpdate && openQueued.size > 0) prefix.push(lastQueueUpdate);
+      // Demandes d'autorisation ou questions posées avant la fenêtre et pas encore résolues.
+      const pendingRows = this.db
+        .prepare(
+          "SELECT seq, ts, type, payload FROM events WHERE session_id = ? AND seq < ? AND type IN ('permission_request', 'permission_resolved', 'question_request', 'question_deferred', 'question_resolved') ORDER BY seq",
+        )
+        .all(sessionId, firstSeq) as any[];
+      const openPerm = new Map<string, NormalizedEvent>();
+      const openAsk = new Map<string, NormalizedEvent[]>();
+      for (const r of pendingRows) {
+        const ev = parse(r);
+        const rid = (ev.payload as any)?.requestId;
+        if (typeof rid !== "string") continue;
+        if (ev.type === "permission_request") openPerm.set(rid, ev);
+        else if (ev.type === "permission_resolved") openPerm.delete(rid);
+        else if (ev.type === "question_request") openAsk.set(rid, [ev]);
+        else if (ev.type === "question_deferred") {
+          const arr = openAsk.get(rid);
+          if (arr) arr.push(ev);
+        } else if (ev.type === "question_resolved") openAsk.delete(rid);
+      }
+      for (const ev of openPerm.values()) prefix.push(ev);
+      for (const arr of openAsk.values()) prefix.push(...arr);
+      prefix.sort((a, b) => a.seq - b.seq);
+    }
+    return [...prefix, ...recent].map(compactReplayEvent);
+  }
+
   /** Les questions posées dans une session et restées sans réponse, dans l'ordre où elles ont été posées. */
   /** Un envoi de l'écran (son `clientId`) déjà reçu dans cette session : écrit au fil ou mis en file. */
   sawClientId(sessionId: string, clientId: string): boolean {
@@ -351,6 +437,20 @@ export class Store {
       else open.delete(p.requestId);
     }
     return [...open].map(([requestId, questions]) => ({ requestId, questions }));
+  }
+
+  /** Les demandes d'autorisation d'une session qui attendent encore. */
+  openPermissions(sessionId: string): string[] {
+    const rows = this.db
+      .prepare("SELECT type, payload FROM events WHERE session_id = ? AND type IN ('permission_request', 'permission_resolved') ORDER BY seq")
+      .all(sessionId) as { type: string; payload: string }[];
+    const open = new Set<string>();
+    for (const r of rows) {
+      const p = JSON.parse(r.payload);
+      if (r.type === "permission_request") open.add(p.requestId);
+      else open.delete(p.requestId);
+    }
+    return [...open];
   }
 
   // ── les appareils abonnés aux notifications ───────────────────────────
@@ -386,6 +486,36 @@ export class Store {
     return this.db
       .prepare("SELECT session_id AS id, type, payload FROM events WHERE type IN ('tool_use_start', 'tool_use_update') ORDER BY ts, session_id, seq")
       .iterate() as Iterable<{ id: string; type: string; payload: string }>;
+  }
+
+  /** Ce qui a arrêté la session, si la dernière chose qu'elle a dite ou reçue est une erreur. */
+  halted(sessionId: string): "error" | "limit" | undefined {
+    const last = this.db
+      .prepare("SELECT type, payload FROM events WHERE session_id = ? AND type IN ('user_message', 'assistant_text_delta', 'tool_use_start', 'error') ORDER BY seq DESC LIMIT 1")
+      .get(sessionId) as { type: string; payload: string } | undefined;
+    if (last?.type !== "error") return undefined;
+    const msg = String(JSON.parse(last.payload).message ?? "");
+    return isQuotaLimitMessage(msg) || /\blimit\b/i.test(msg) ? "limit" : "error";
+  }
+
+  /** Ce que fait l'agent au travail : le dernier geste lancé qui n'a pas rendu, sinon il rédige ou réfléchit. */
+  doing(sessionId: string): "think" | "write" | "execute" | "read" | "search" | "edit" | "fetch" {
+    const rows = this.db
+      .prepare("SELECT type, payload FROM events WHERE session_id = ? AND type IN ('user_message', 'assistant_text_delta', 'thinking_delta', 'tool_use_start', 'tool_use_update') ORDER BY seq DESC LIMIT 40")
+      .all(sessionId) as { type: string; payload: string }[];
+    const done = new Set<string>();
+    for (const [i, r] of rows.entries()) {
+      if (r.type === "tool_use_update" || r.type === "tool_use_start") {
+        const p = JSON.parse(r.payload);
+        if (p.status === "completed" || p.status === "failed") done.add(p.toolCallId);
+        else if (r.type === "tool_use_start" && !done.has(p.toolCallId))
+          return (["execute", "read", "search", "edit", "fetch"] as const).find((k) => k === p.kind) ?? "think";
+      } else {
+        if (i === 0 && r.type === "assistant_text_delta") return "write";
+        break;
+      }
+    }
+    return "think";
   }
 
   /** Les messages mis en attente dans une session et jamais partis ni retirés. */
@@ -425,9 +555,56 @@ export class Store {
     return { items, paused: paused && items.length > 0 };
   }
 
+  /** Tous les tours terminés avec relevé d'usage depuis `since` (ms), pour l'analyse de consommation de jetons. */
+  turnUsageSince(since: number): { sessionId: string; provider: ProviderId; ts: number; payload: string }[] {
+    return this.db
+      .prepare(
+        "SELECT e.session_id AS sessionId, s.provider AS provider, e.ts AS ts, e.payload AS payload " +
+          "FROM events e JOIN sessions s ON s.id = e.session_id " +
+          "WHERE e.type = 'turn_complete' AND e.ts >= ? AND e.payload LIKE '%usage%'",
+      )
+      .all(since) as { sessionId: string; provider: ProviderId; ts: number; payload: string }[];
+  }
+
   /** Au démarrage : plus aucun tour ne tourne, les états « en cours » d'avant sont faux. */
   resetRunning(): number {
     const r = this.db.prepare("UPDATE sessions SET status = 'idle' WHERE status IN ('running', 'waiting_permission')").run();
     return Number(r.changes);
   }
+}
+
+const ARTIFACT_URL = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+/;
+
+/** Allège un événement d'outil dans un rejeu d'ouverture (sans toucher à la base). */
+function compactReplayEvent(ev: NormalizedEvent): NormalizedEvent {
+  if (ev.type !== "tool_use_start" && ev.type !== "tool_use_update") return ev;
+  const p = ev.payload as Record<string, any> | null;
+  if (!p || typeof p !== "object") return ev;
+  let changed = false;
+  const next: Record<string, any> = { ...p };
+  if (typeof next.output === "string" && next.output.length > 900) {
+    const url = next.output.match(ARTIFACT_URL)?.[0];
+    next.output = next.output.slice(0, 600) + "\n…" + (url ? `\n${url}` : "");
+    changed = true;
+  }
+  if (next.input && typeof next.input === "object") {
+    const raw = JSON.stringify(next.input);
+    if (raw.length > 800) {
+      const keep: Record<string, unknown> = {};
+      for (const k of ["file_path", "path", "title", "command", "pattern"]) {
+        if (k in next.input) keep[k] = next.input[k];
+      }
+      next.input = keep;
+      changed = true;
+    }
+  }
+  if (next.diff && typeof next.diff === "object") {
+    const oldT = typeof next.diff.oldText === "string" ? next.diff.oldText : "";
+    const newT = typeof next.diff.newText === "string" ? next.diff.newText : "";
+    if (oldT.length + newT.length > 1500) {
+      next.diff = { ...(next.diff.path ? { path: next.diff.path } : {}) };
+      changed = true;
+    }
+  }
+  return changed ? { ...ev, payload: next } : ev;
 }

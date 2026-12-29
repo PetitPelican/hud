@@ -20,8 +20,9 @@ const ICON = join(here, "..", "assets", "icon.png"); // les notifications
 // de 512 réduite à 20 points était floue).
 const WINDOW_ICON = process.platform === "win32" ? join(here, "..", "assets", "icon.ico") : ICON;
 const TRAY = join(here, "..", "assets", "tray.png"); // et tray@1.25x, @1.5x, @2x : le système prend celle de son échelle
+const MAC = process.platform === "darwin";
 const HIDDEN = process.argv.includes("--hidden"); // lancée à l'ouverture de session : pas de fenêtre, l'icône seule
-const FUSED = process.platform === "win32" && process.env.COCKPIT_TITLEBAR !== "system"; // barre de titre fondue dans l'écran
+const FUSED = (process.platform === "win32" || MAC) && process.env.COCKPIT_TITLEBAR !== "system"; // barre de titre fondue dans l'écran
 
 app.setName("HUD");
 if (process.env.COCKPIT_DESKTOP_HOME) app.setPath("userData", process.env.COCKPIT_DESKTOP_HOME);
@@ -86,6 +87,7 @@ if (DEBOGAGE) {
 } else {
   // Relancer l'application la remet devant ; la relancer avec « --quit » l'arrête proprement, service compris.
   app.on("second-instance", (_e, argv) => (argv.includes("--quit") ? void quit() : show()));
+  app.on("activate", () => show());
   app.on("window-all-closed", () => {
     /* fenêtre fermée, l'application reste dans la zone de notification */
   });
@@ -149,8 +151,10 @@ async function start(): Promise<void> {
   }
   guard();
   menu();
-  tray = new Tray(nativeImage.createFromPath(TRAY));
-  tray.on("click", () => show());
+  const trayImg = nativeImage.createFromPath(TRAY);
+  if (MAC) trayImg.setTemplateImage(true);
+  tray = new Tray(trayImg);
+  if (!MAC) tray.on("click", () => show());
   refresh();
   createWindow();
   watch();
@@ -245,15 +249,20 @@ function createWindow(): void {
     title: "HUD",
     icon: WINDOW_ICON,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#191918" : "#FAF9F5",
-    // Sous Windows, pas de barre de titre à part : ses trois boutons se posent sur le haut de l'écran.
-    ...(FUSED ? { titleBarStyle: "hidden" as const, titleBarOverlay: overlay(null, nativeTheme.shouldUseDarkColors) } : {}),
+    // Pas de barre de titre à part : sous Windows les trois boutons se posent en haut à droite,
+    // sous macOS les feux tricolores s'intègrent en haut à gauche comme dans l'app Claude.
+    ...(FUSED
+      ? MAC
+        ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 14 } }
+        : { titleBarStyle: "hidden" as const, titleBarOverlay: overlay(null, nativeTheme.shouldUseDarkColors) }
+      : {}),
     // L'écran apprend par là qu'il est dans l'application, et si le cockpit est celui de cette machine.
-    webPreferences: { preload: join(here, "preload.cjs"), additionalArguments: [...(FUSED ? ["--cockpit-fused"] : []), ...(token ? ["--cockpit-local"] : [])], contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, spellcheck: true },
+    webPreferences: { preload: join(here, "preload.cjs"), additionalArguments: [...(FUSED ? ["--cockpit-fused"] : []), ...(MAC ? ["--cockpit-mac"] : []), ...(token ? ["--cockpit-local"] : [])], contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, spellcheck: true },
   });
   win = w;
-  // L'écran annonce sa couleur de fond (thème clair, sombre, ou forcé) : les boutons de la fenêtre la suivent.
-  if (FUSED) w.webContents.on("did-change-theme-color", (_e, color) => w.setTitleBarOverlay(overlay(color, nativeTheme.shouldUseDarkColors)));
-  w.setMenuBarVisibility(false); // le menu ne sert qu'à porter les raccourcis ; Alt reste à l'écran
+  // L'écran annonce sa couleur de fond (thème clair, sombre, ou forcé) : les boutons de la fenêtre la suivent (Windows).
+  if (FUSED && !MAC) w.webContents.on("did-change-theme-color", (_e, color) => w.setTitleBarOverlay(overlay(color, nativeTheme.shouldUseDarkColors)));
+  if (!MAC) w.setMenuBarVisibility(false); // le menu ne sert qu'à porter les raccourcis ; Alt reste à l'écran
   if (place.maximized) w.maximize();
   w.once("ready-to-show", () => {
     if (!HIDDEN) w.show();
@@ -314,6 +323,40 @@ function show(sessionId?: string): void {
 
 function menu(): void {
   const dev: MenuItemConstructorOptions[] = app.isPackaged ? [] : [{ role: "toggleDevTools", label: "Outils de développement" }];
+  if (MAC) {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: "HUD",
+          submenu: [
+            { role: "about", label: "À propos de HUD" },
+            { type: "separator" },
+            { role: "hide", label: "Masquer HUD" },
+            { role: "hideOthers", label: "Masquer les autres" },
+            { role: "unhide", label: "Tout afficher" },
+            { type: "separator" },
+            { label: "Quitter HUD", accelerator: "CommandOrControl+Q", click: () => void quit() },
+          ],
+        },
+        { role: "editMenu", label: "Édition" },
+        {
+          label: "Affichage",
+          submenu: [
+            { role: "reload", label: "Recharger" },
+            { type: "separator" },
+            { role: "zoomIn", label: "Agrandir", accelerator: "CommandOrControl+=" },
+            { role: "zoomOut", label: "Réduire" },
+            { role: "resetZoom", label: "Taille normale" },
+            { type: "separator" },
+            { role: "togglefullscreen", label: "Plein écran" },
+            ...dev,
+          ],
+        },
+        { role: "windowMenu", label: "Fenêtre" },
+      ]),
+    );
+    return;
+  }
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
@@ -343,8 +386,9 @@ function refresh(): void {
       { label: "Quitter", click: () => void quit() },
     ]),
   );
-  // Sur l'icône de la barre des tâches : une pastille tant qu'une session attend.
+  // Sur l'icône de la barre des tâches / du Dock : une pastille tant qu'une session attend.
   if (process.platform === "win32" && win) win.setOverlayIcon(waiting.length ? (dot ??= pastille()) : null, waiting.length ? trayText(sessions.values()) : "");
+  if (MAC && app.dock) app.dock.setBadge(waiting.length ? String(waiting.length) : "");
 }
 
 /** Une pastille ronde, dessinée point par point : aucune image à embarquer. */
@@ -377,7 +421,10 @@ function note(s: SessionSummary): void {
   toasts.set(s.id, n);
   n.show();
   log(`notification : ${t.body} (session ${s.id.slice(0, 8)})`);
-  if (urgent(s.status)) win?.flashFrame(true);
+  if (urgent(s.status)) {
+    win?.flashFrame(true);
+    if (MAC && app.dock) app.dock.bounce("informational");
+  }
 }
 
 /** Le jeton à présenter au fil : le nôtre, ou celui que la fenêtre a reçu en se connectant à un cockpit distant. */

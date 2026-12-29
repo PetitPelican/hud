@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Store } from "../src/store.ts";
-import {
+import { agentKey,
+  antigravityContextEnv,
   claudeContextEnv,
   DEFAULT_CONTEXT_POLICY,
   detectProfileClass,
@@ -38,8 +39,9 @@ describe("profils d'agents, plafonds de contexte et auto-compactage", () => {
     const store = new Store(":memory:");
     try {
       const initial = loadContextPolicy(store);
-      assert.equal(initial.categories.conseiller.maxContextTokens, DEFAULT_CONTEXT_POLICY.categories.conseiller.maxContextTokens);
-      assert.equal(initial.categories.executant.maxContextTokens, 250_000);
+      assert.equal(initial.categories.conseiller.maxContextTokens, 300_000);
+      assert.equal(initial.categories.executant.maxContextTokens, 300_000);
+      assert.equal(initial.categories.autre.maxContextTokens, 300_000);
 
       const dirA = join(tmpdir(), "agent-cto");
       const dirB = join(tmpdir(), "agent-ops");
@@ -78,21 +80,22 @@ describe("profils d'agents, plafonds de contexte et auto-compactage", () => {
   });
 
   it("génère les bonnes variables d'environnement Claude sans modifier le disque", () => {
-    assert.deepEqual(claudeContextEnv({ maxContextTokens: 350_000, autoCompact: true }, "claude-opus-4-6-1m"), {
-      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "35",
-      DISABLE_AUTO_COMPACT: undefined,
+    const env = (maxContextTokens: number | null, autoCompact: boolean) => claudeContextEnv({ maxContextTokens, autoCompact }, "claude-opus-4-6-1m");
+    // La fenêtre dit le plafond ; aucun pourcentage ne s'y ajoute.
+    assert.deepEqual(env(300_000, true), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: undefined, DISABLE_AUTO_COMPACT: undefined, CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" });
+    assert.deepEqual(env(250_000, false), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: undefined, DISABLE_AUTO_COMPACT: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined });
+    assert.deepEqual(env(null, true), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: undefined, DISABLE_AUTO_COMPACT: undefined, CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined });
+  });
+
+  it("génère AGY_CLI_AUTO_COMPACT_OVERRIDE pour Antigravity selon le plafond actif", () => {
+    assert.deepEqual(antigravityContextEnv({ maxContextTokens: 300_000, autoCompact: true }), {
+      AGY_CLI_AUTO_COMPACT_OVERRIDE: "300000",
     });
-    assert.deepEqual(claudeContextEnv({ maxContextTokens: 250_000, autoCompact: false }, "claude-opus-4-6-1m"), {
-      DISABLE_AUTO_COMPACT: "1",
-      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: undefined,
+    assert.deepEqual(antigravityContextEnv({ maxContextTokens: 300_000, autoCompact: false }), {
+      AGY_CLI_AUTO_COMPACT_OVERRIDE: undefined,
     });
-    assert.deepEqual(claudeContextEnv({ maxContextTokens: null, autoCompact: true }, null), {
-      DISABLE_AUTO_COMPACT: undefined,
-    });
-    // Modèle 200k borné proprement à 95%
-    assert.deepEqual(claudeContextEnv({ maxContextTokens: 250_000, autoCompact: true }, "claude-sonnet-200k"), {
-      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "95",
-      DISABLE_AUTO_COMPACT: undefined,
+    assert.deepEqual(antigravityContextEnv({ maxContextTokens: null, autoCompact: true }), {
+      AGY_CLI_AUTO_COMPACT_OVERRIDE: undefined,
     });
   });
 
@@ -106,7 +109,7 @@ describe("profils d'agents, plafonds de contexte et auto-compactage", () => {
           autre: { maxContextTokens: null, autoCompact: true, idleCompactMinutes: null },
         },
         agents: {
-          [dir.toLowerCase().replace(/\\/g, "/")]: { profileClass: "executant" },
+          [agentKey(dir)]: { profileClass: "executant" },
         },
       },
       dir,

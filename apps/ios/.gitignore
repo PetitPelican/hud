@@ -1,0 +1,7 @@
+# Généré par xcodegen et les builds
+*.xcodeproj/
+.gen/
+build/
+.build/
+# Le compte développeur et l'identifiant de l'app restent sur la machine
+local.xcconfig

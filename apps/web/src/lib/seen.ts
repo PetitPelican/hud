@@ -26,7 +26,9 @@ export function see(seen: Seen, sessions: SessionSummary[], open: (string | null
   for (const s of sessions) {
     const was = seen[s.id];
     const now = busy(s) ? "busy" : "idle";
-    const mark = open.includes(s.id) || was === undefined || typeof was === "number" ? now : was === "busy" && now === "idle" ? "new" : was === "new" ? (now === "busy" ? "busy" : "new") : now;
+    const here = open.includes(s.id) || was === undefined || typeof was === "number" ? now : was === "busy" && now === "idle" ? "new" : was === "new" ? (now === "busy" ? "busy" : "new") : now;
+    // Lue sur un autre appareil : le point s'éteint ici aussi.
+    const mark = here === "new" && s.readSeq !== undefined && s.readSeq >= s.lastSeq ? "idle" : here;
     if (mark !== was) {
       next ??= { ...seen };
       next[s.id] = mark;

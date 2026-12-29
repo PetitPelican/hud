@@ -1465,6 +1465,25 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; hint: string }[] = [
   { id: "system", label: "Système", hint: "Service et notifications" },
 ];
 
+declare const __HUD_VERSION__: string;
+
+/** La version de cet écran, et celle du service qui tourne quand elles diffèrent (il attend alors sa relance). */
+function HudVersion() {
+  const [service, setService] = useState("");
+  useEffect(() => {
+    void fetch("/api/health")
+      .then((r) => r.json())
+      .then((h: { version?: string }) => setService(h.version ?? ""))
+      .catch(() => {});
+  }, []);
+  return (
+    <span className="truncate text-2xs text-muted">
+      Version {__HUD_VERSION__}
+      {service && service !== __HUD_VERSION__ ? ` · service ${service}, à relancer` : ""}
+    </span>
+  );
+}
+
 export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {}) {
   const {
     theme,
@@ -1516,6 +1535,7 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
           <div className="flex items-center gap-2.5">
             <h2 className="text-base font-semibold tracking-tight">Réglages</h2>
             <span className="hidden rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted md:inline">Ctrl+,</span>
+            <HudVersion />
           </div>
           <button onClick={() => set({ sheet: null })} aria-label="Fermer" className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>

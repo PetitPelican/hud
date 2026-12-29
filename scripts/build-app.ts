@@ -7,7 +7,8 @@
 // le programme de l'application les lit directement, comme Node le fait ici.
 import { FuseV1Options, FuseVersion, flipFuses } from "@electron/fuses";
 import { packager } from "@electron/packager";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { closure } from "./deps.ts";
 
@@ -41,6 +42,12 @@ for (const dir of paquets) {
   cpSync(dir, join(stage, rel), { recursive: true, filter: (src) => src === dir || !relative(dir, src).split(sep).includes("node_modules") });
 }
 
+// Sur macOS, node-pty a besoin du bit d'exécution sur spawn-helper pour ouvrir un terminal intégré.
+if (process.platform === "darwin") {
+  const helper = join(stage, "node_modules", "node-pty", "prebuilds", `darwin-${process.arch}`, "spawn-helper");
+  if (existsSync(helper)) chmodSync(helper, 0o755);
+}
+
 writeFileSync(
   join(stage, "package.json"),
   JSON.stringify({ name: "cockpit", productName: "HUD", version: desktop.version, private: true, type: "module", main: "apps/desktop/src/main.ts", description: "Piloter ses agents." }, null, 2) + "\n",
@@ -62,6 +69,7 @@ const [done] = await packager({
   electronVersion: electron,
   icon: iconPath,
   appCopyright: "",
+  ...(process.platform === "darwin" ? { appBundleId: "com.petitpelican.hud" } : {}),
   win32metadata: { CompanyName: "", FileDescription: "HUD", ProductName: "HUD", InternalName: "HUD" },
   quiet: true,
 });
@@ -79,6 +87,13 @@ await flipFuses(binaire, {
   [FuseV1Options.EnableCookieEncryption]: true,
   [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
 });
+if (process.platform === "darwin") {
+  const bundle = join(done, "HUD.app");
+  if (existsSync(bundle)) {
+    const res = spawnSync("codesign", ["--force", "--deep", "--sign", "-", bundle], { stdio: "inherit" });
+    if (res.status !== 0) throw new Error("échec de la signature ad-hoc macOS (codesign)");
+  }
+}
 console.log(`application fabriquée : ${done}`);
 console.log(`  Electron ${electron}, ${paquets.length} dépendances recopiées (${voulues.join(", ")})`);
 console.log(`  dossier d'assemblage : ${dirname(stage)}${sep}stage`);

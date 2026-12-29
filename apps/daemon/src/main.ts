@@ -1,12 +1,16 @@
 // Le point d'entrée du service : `node apps/daemon/src/main.ts`.
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
+import { ecouterReveil, priseReveil } from "./reveil.ts";
 import { join } from "node:path";
+import { discoverClaudeConfigDirs, AccountProfileStore, accountNames } from "./accountProfiles.ts";
 import { Awake } from "./awake.ts";
 import { fichierPort, loadConfig } from "./config.ts";
 import { garderLeService } from "./garde-service.ts";
 import { buildServer, providers } from "./server.ts";
 import { SessionManager } from "./sessions.ts";
 import { Store } from "./store.ts";
+import { Suivi } from "./suivi.ts";
 
 const config = loadConfig();
 // Le journal : celui du lanceur s'il en donne un, sinon `service.log` du dossier de données. Un service lancé
@@ -29,7 +33,10 @@ if (deferS !== undefined && !/^\d+$/.test(deferS)) throw new Error(`COCKPIT_QUES
 // COCKPIT_TURN_SILENCE_S : silence de l'agent pendant un tour avant que HUD l'interrompe (0 : jamais ; défaut 30 min).
 const silenceS = process.env.COCKPIT_TURN_SILENCE_S;
 if (silenceS !== undefined && !/^\d+$/.test(silenceS)) throw new Error(`COCKPIT_TURN_SILENCE_S doit être un nombre entier de secondes, pas « ${silenceS} »`);
-const manager = new SessionManager(store, { roots: config.roots, attachmentsDir: join(config.dataDir, "attachments"), worktreesDir: join(config.dataDir, "worktrees"), chatsDir: join(config.dataDir, "conversations"), ...(process.env.COCKPIT_BRANCH_PREFIX ? { branchPrefix: process.env.COCKPIT_BRANCH_PREFIX } : {}), ...(deferS !== undefined ? { questionDeferMs: Number(deferS) * 1000 } : {}), ...(silenceS !== undefined ? { turnSilenceMs: Number(silenceS) * 1000 } : {}) });
+const otherProjectsDirs = () => discoverClaudeConfigDirs().flatMap((p) => (p.configDir ? [join(p.configDir, "projects")] : []));
+const manager = new SessionManager(store, { accountName: accountNames(new AccountProfileStore(config.dataDir)), otherProjectsDirs, roots: config.roots, attachmentsDir: join(config.dataDir, "attachments"), queueDir: join(config.dataDir, "files"), worktreesDir: join(config.dataDir, "worktrees"), chatsDir: join(config.dataDir, "conversations"),
+  handoffDir: join(config.dataDir, "handoffs"),
+  liveFile: join(config.dataDir, "live.json"), ...(process.env.COCKPIT_BRANCH_PREFIX ? { branchPrefix: process.env.COCKPIT_BRANCH_PREFIX } : {}), ...(deferS !== undefined ? { questionDeferMs: Number(deferS) * 1000 } : {}), ...(silenceS !== undefined ? { turnSilenceMs: Number(silenceS) * 1000 } : {}) });
 // L'arrêt demandé par le lanceur passe par le même chemin que les autres.
 const app = await buildServer({ config, manager, onStop: () => void stop() });
 // La machine ne se met pas en veille au milieu d'un tour (COCKPIT_KEEP_AWAKE=0 pour s'en passer).
@@ -46,14 +53,21 @@ function oublierPort(): void {
   }
 }
 
+// Les agents ouverts dans un terminal, pilotés par l'app Claude : HUD les suit et leur écrit là-bas (COCKPIT_SUIVI=0 pour s'en passer).
+const suivi = process.env.COCKPIT_SUIVI === "0" ? null : new Suivi(manager, process.env.COCKPIT_SUIVI_DIR ? { configDirs: () => [process.env.COCKPIT_SUIVI_DIR!] } : {});
+
 let stopping = false;
+let reveil: Server | undefined;
 async function stop(code = 0): Promise<void> {
   if (stopping) return;
   stopping = true;
+  manager.garderActifs();
   // Un arrêt qui bloque ne retient pas le service indéfiniment (audit du CTO, 22/12).
   setTimeout(() => process.exit(code || 1), 20_000).unref();
   try {
     awake?.release();
+    suivi?.stop();
+    reveil?.close(); // sa prise s'efface avec lui
     oublierPort();
     await app.close();
     await manager.shutdown();
@@ -86,9 +100,20 @@ try {
 } catch (e) {
   log(`port non écrit : ${(e as Error).message}`);
 }
+// Avant de rouvrir quoi que ce soit : savoir quels agents sont déjà ouverts dans un terminal.
+suivi?.start();
 manager.preloadHistory();
 // Les messages restés en file au dernier arrêt repartent, maintenant que le relais est posé.
+// Ceux qui tournaient reviennent dans l'app Claude sans attendre un message (lu avant la reprise des files).
+void manager.relancerActifs();
 manager.resumeQueues();
+// La voie du harnais pour réveiller un agent Antigravity au repos. Sans elle, le reste du service marche.
+if (process.platform !== "win32") {
+  ecouterReveil(priseReveil(config.dataDir), (dossier, numero) => manager.reveiller(dossier, numero)).then(
+    (s) => (reveil = s),
+    (e) => log(`réveil non ouvert : ${(e as Error).message}`),
+  );
+}
 log(`agent-cockpit : http://${shown}:${config.port}`);
 log(`  écran      : ${config.webDir ?? "pas construit (npm run build)"}`);
 log(`  dossiers   : ${config.roots.join(", ")}`);

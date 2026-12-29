@@ -1,6 +1,6 @@
 // File d'attente complète façon Antigravity : modifier, réordonner, envoyer maintenant (interruption), pause/reprise, tout vider.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -186,6 +186,153 @@ test("file d'attente : un message d'une autre session garde son auteur, jusque d
     mgr.moveQueued(s.id, queued[1].queueId, 0);
     const lastQ = evs().filter((e) => e.type === "queue_updated").at(-1)!.payload as any;
     assert.deepEqual(lastQ.queued.map((q: any) => [q.text, q.from ?? null]), [["de l'humain", null], ["de l'agent", archi]]);
+  } finally {
+    await mgr.shutdown();
+    store.close();
+  }
+});
+
+test("file d'attente : modifier un message y ajoute et en retire des images, six au plus", async () => {
+  const store = new Store(":memory:");
+  const pieces = mkdtempSync(join(tmpdir(), "hud-file-images-"));
+  const mgr = new SessionManager(store, { roots: [dir], command: faux, attachmentsDir: pieces });
+  try {
+    const s = await mgr.create({ provider: "claude", cwd: dir, title: "File" });
+    mgr.pauseQueue(s.id, true);
+    const png = { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
+    await mgr.prompt(s.id, "avec une image", [png]);
+    const item = () => (store.eventsSince(s.id, 0, "claude").filter((e) => e.type === "queue_updated" || e.type === "message_queued").at(-1)!.payload as any).queued?.[0];
+    const q = store.eventsSince(s.id, 0, "claude").find((e) => e.type === "message_queued")!.payload as any;
+    const premiere = q.attachments[0].id as string;
+
+    mgr.editQueued(s.id, q.queueId, "deux images", [png]);
+    assert.equal(item().attachments.length, 2);
+
+    mgr.editQueued(s.id, q.queueId, "une seule", [], [premiere]);
+    assert.equal(item().attachments.length, 1);
+    assert.equal(mgr.attachmentPath(s.id, premiere), null, "l'image retirée quitte le disque");
+
+    // Refus : rien ne change, ni le texte ni les images.
+    assert.throws(() => mgr.editQueued(s.id, q.queueId, "trop", Array(6).fill(png)), /6 images/);
+    assert.throws(() => mgr.editQueued(s.id, q.queueId, "fausse", [{ mimeType: "image/png", data: "YWJj" }]), /image/);
+    assert.throws(() => mgr.editQueued(s.id, q.queueId, " ", [], [item().attachments[0].id]), /message vide/);
+    assert.equal(item().text, "une seule");
+    assert.equal(readdirSync(join(pieces, s.id)).length, 1);
+  } finally {
+    await mgr.shutdown();
+    store.close();
+    rmSync(pieces, { recursive: true, force: true });
+  }
+});
+
+test("après relance, un agent basculé sur Antigravity (ancien cli:) reprend sa file et aucun message neuf ne la double", async () => {
+  const dbPath = join(mkdtempSync(join(tmpdir(), "hud-queue-cli-")), "s.db");
+  const s1 = new Store(dbPath);
+  const row = s1.createSession({ id: "sess-agy", provider: "antigravity", title: "HUD", cwd: dir, origin: "cli:old-conv" });
+  s1.appendEvent(row.id, "antigravity", "message_queued", { queueId: "q1", text: "premier en file" });
+  s1.appendEvent(row.id, "antigravity", "message_queued", { queueId: "q2", text: "second en file" });
+  s1.close();
+
+  const store = new Store(dbPath);
+  const mgr = new SessionManager(store, { roots: [dir], command: faux });
+  const sent: string[] = [];
+  mgr.on("event", (e) => {
+    if (e.type === "user_message") sent.push((e.payload as { text: string }).text);
+  });
+  try {
+    // Un message neuf qui arrive avant resumeQueues ne passe jamais devant la file existante.
+    await mgr.prompt(row.id, "troisieme apres");
+    for (let i = 0; i < 80 && sent.length < 3; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.deepEqual(sent, ["premier en file", "second en file", "troisieme apres"]);
+  } finally {
+    await mgr.shutdown();
+    store.close();
+    rmSync(join(dbPath, ".."), { recursive: true, force: true });
+  }
+});
+
+test("resumeQueues relance la file d'un agent basculé sur Antigravity même avec une origine cli:", async () => {
+  const dbPath = join(mkdtempSync(join(tmpdir(), "hud-queue-resume-")), "s.db");
+  const s1 = new Store(dbPath);
+  const row = s1.createSession({ id: "sess-agy2", provider: "antigravity", title: "HUD", cwd: dir, origin: "cli:old-conv" });
+  s1.appendEvent(row.id, "antigravity", "message_queued", { queueId: "q1", text: "en attente au redemarrage" });
+  s1.close();
+
+  const store = new Store(dbPath);
+  const mgr = new SessionManager(store, { roots: [dir], command: faux });
+  const sent: string[] = [];
+  mgr.on("event", (e) => {
+    if (e.type === "user_message") sent.push((e.payload as { text: string }).text);
+  });
+  try {
+    mgr.resumeQueues();
+    for (let i = 0; i < 80 && sent.length < 1; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.deepEqual(sent, ["en attente au redemarrage"]);
+  } finally {
+    await mgr.shutdown();
+    store.close();
+    rmSync(join(dbPath, ".."), { recursive: true, force: true });
+  }
+});
+
+test("limite de quota : la file est préservée et mise en pause, puis resumeQuotaStopped la relance dans l'ordre", async () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [dir], command: faux });
+  try {
+    const s = await mgr.create({ provider: "antigravity", cwd: dir, title: "Quota" });
+    const sNoQueue = await mgr.create({ provider: "claude", cwd: dir, title: "QuotaSansFile" });
+
+    // Session 1 : un tour en cours qui échoue sur quota + deux messages déjà en file.
+    mgr.pauseQueue(s.id, true);
+    await mgr.prompt(s.id, "quota_once premier");
+    await mgr.prompt(s.id, "deuxieme en file");
+    await mgr.prompt(s.id, "troisieme en file");
+
+    const errEv = waitFor(mgr, s.id, (e) => e.type === "error");
+    mgr.pauseQueue(s.id, false);
+    await errEv;
+    await new Promise((r) => setTimeout(r, 150));
+
+    // La file n'a PAS été détruite : le message refusé est revenu en tête + les 2 suivants, et la file est en pause.
+    const state = store.queueState(s.id);
+    assert.equal(state.paused, true);
+    assert.deepEqual(
+      state.items.map((i) => i.text),
+      ["quota_once premier", "deuxieme en file", "troisieme en file"],
+    );
+    assert.equal(mgr.list().find((x) => x.id === s.id)?.halted, "limit");
+
+    // Session 2 : échoue sur quota sans rien en file.
+    const err2 = waitFor(mgr, sNoQueue.id, (e) => e.type === "error");
+    await mgr.prompt(sNoQueue.id, "quota_once seul");
+    await err2;
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(mgr.list().find((x) => x.id === sNoQueue.id)?.halted, "limit");
+
+    // Relance groupée de tous les agents arrêtés par quota : les 3 messages de s1 repartent dans l'ordre.
+    const completed: string[] = [];
+    const doneAll = new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("timeout resumeQuotaStopped")), 10_000);
+      let s1Turns = 0;
+      let s2Turns = 0;
+      const onEv = (ev: any) => {
+        if (ev.sessionId === s.id && ev.type === "user_message") completed.push(ev.payload.text);
+        if (ev.sessionId === s.id && ev.type === "turn_complete") s1Turns++;
+        if (ev.sessionId === sNoQueue.id && ev.type === "turn_complete") s2Turns++;
+        if (s1Turns >= 3 && s2Turns >= 1) {
+          clearTimeout(t);
+          mgr.off("event", onEv);
+          resolve();
+        }
+      };
+      mgr.on("event", onEv);
+    });
+
+    const res = await mgr.resumeQuotaStopped();
+    assert.equal(res.resumed.length, 2);
+    await doneAll;
+    assert.deepEqual(completed, ["quota_once premier", "deuxieme en file", "troisieme en file"]);
+    assert.equal(store.queueState(s.id).items.length, 0);
   } finally {
     await mgr.shutdown();
     store.close();

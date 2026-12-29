@@ -1,5 +1,6 @@
 // L'état de l'écran et son lien au service : une seule source pour tous les composants.
 // Le fil se rebranche seul après une coupure et redemande la suite par numéro.
+import { hold, load, save, type Envoi } from "./outbox.ts";
 import { create } from "zustand";
 import { pick, type How, type Pick as Choisies } from "./selection.ts";
 import type { FileView } from "./files.ts";
@@ -143,7 +144,8 @@ type State = {
   /** Relève la consommation ; `fresh` refait le relevé au lieu de prendre le dernier. */
   loadUsage: (fresh?: boolean) => Promise<void>;
   /** Bascule une session sur un autre agent (Claude ↔ Antigravity) en gardant le même fil. */
-  switchProvider: (id: string, provider: ProviderId) => Promise<string | null>;
+  switchProvider: (id: string, provider: ProviderId, force?: boolean) => Promise<string | null>;
+  resumeQuotaStopped: (ids?: string[]) => Promise<{ resumed: string[]; skipped: string[] } | null>;
   /** Analyse détaillée (Claude) ou synthèse (Antigravity) de la fenêtre de contexte d'une session. */
   loadContext: (id: string, fresh?: boolean) => Promise<ContextBreakdown | null>;
   /** Compacte la session via `/compact` (Claude et Antigravity) ; rend l'erreur éventuelle. */
@@ -200,6 +202,8 @@ type State = {
   openPage: (sessionId: string, path: string) => void;
   authed: boolean | null; // null : on ne sait pas encore
   connected: boolean;
+  /** Écrits et pas encore accusés par le service : ils partent dès que la liaison est là. */
+  envois: Envoi[];
   providers: ProviderInfo[];
   projects: Project[];
   sessions: Record<string, SessionSummary>;
@@ -243,6 +247,8 @@ type State = {
   panel: Panel;
   /** La question ouverte choisie dans le panneau « Questions en attente » : la carte la montre au lieu de la première. */
   askFocus: string | null;
+  /** Les questions dont la réponse est partie : leur carte s'efface sans attendre le Mac. */
+  sentAsks: string[];
   /** Les sessions choisies ensemble dans la liste (Ctrl, Maj) : un réglage vaut pour toutes. */
   picked: Choisies;
   /** Ajoute ou étend la sélection ; `order` : les lignes dans l'ordre de la liste. */
@@ -313,7 +319,7 @@ type State = {
   /** Retire un message en attente. */
   unqueue: (queueId: string) => void;
   /** Modifie le texte d'un message en attente. */
-  editQueued: (queueId: string, text: string) => void;
+  editQueued: (queueId: string, text: string, images?: ImageInput[], drop?: string[]) => boolean;
   /** Déplace un message dans la file d'attente. */
   moveQueued: (queueId: string, toIndex: number) => void;
   /** Passe un message en tête de file et l'envoie immédiatement (interrompt le tour en cours si besoin). */
@@ -452,8 +458,10 @@ function say(msg: ClientMessage): boolean {
 // Un message part avec un identifiant ; tant que le service ne l'a pas accusé, il est gardé ici et repart à la
 // reconnexion (le service ignore un doublon). Une liaison qui semble ouverte mais n'accuse rien en 10 s est
 // coupée pour se refaire (audit du CTO, 22/12 : un envoi sur une liaison morte se perdait en silence).
-type Envoi = Extract<ClientMessage, { type: "prompt" }> & { clientId: string };
-const unacked = new Map<string, Envoi>();
+const disk = typeof localStorage === "undefined" ? { getItem: () => null, setItem: () => {}, removeItem: () => {} } : localStorage;
+const unacked = load(disk);
+/** Accusés depuis peu : le service peut encore les refuser, on les rend alors. */
+const sent = new Map<string, Envoi>();
 const ACK_MS = 10_000;
 
 function newClientId(): string {
@@ -464,14 +472,35 @@ function newClientId(): string {
   return [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-function sendTracked(msg: Envoi): boolean {
-  unacked.set(msg.clientId, msg);
-  if (!say(msg)) {
-    unacked.delete(msg.clientId);
-    return false;
-  }
-  watchAck(msg.clientId);
-  return true;
+function publish(): void {
+  save(unacked, disk);
+  useStore.setState({ envois: [...unacked.values()] });
+}
+
+/** Le message est gardé d'abord, envoyé ensuite : sans liaison il attend, et part au retour. */
+function sendTracked(msg: Envoi): void {
+  hold(unacked, msg);
+  publish();
+  deliver(msg);
+}
+
+function deliver({ host, at, refused, ...msg }: Envoi): void {
+  if (refused || host !== useStore.getState().activeHostId) return;
+  if (say(msg)) watchAck(msg.clientId);
+}
+
+export function dropEnvoi(clientId: string): void {
+  unacked.delete(clientId);
+  publish();
+}
+
+export function retryEnvoi(clientId: string): void {
+  const envoi = unacked.get(clientId);
+  if (!envoi) return;
+  const { refused, ...again } = envoi;
+  unacked.set(clientId, again);
+  publish();
+  deliver(again);
 }
 
 function watchAck(clientId: string): void {
@@ -548,10 +577,11 @@ function connect(): void {
     clearInterval(ping);
     ping = setInterval(() => say({ type: "ping" }), 25000);
     // Ce qui n'a pas été accusé repart.
-    for (const m of unacked.values()) if (say(m)) watchAck(m.clientId);
+    for (const m of unacked.values()) deliver(m);
   };
   sock.onmessage = (e) => onMessage(JSON.parse(String(e.data)) as ServerMessage);
   sock.onclose = () => {
+    useStore.setState({ sentAsks: [] });
     if (ws !== sock) return;
     replaying.clear();
     useStore.setState({ connected: false, loading: {} });
@@ -563,8 +593,25 @@ function connect(): void {
   };
 }
 
+/** Déjà dit au service, pour ne pas le redire à chaque nouvelle. */
+const told = new Map<string, number>();
+
+/** Ce qu'on a vraiment sous les yeux est lu aussi sur les autres appareils : le service le retient. */
+function tellRead(): void {
+  if (typeof document === "undefined" || document.visibilityState !== "visible" || !document.hasFocus()) return;
+  const st = useStore.getState();
+  for (const id of [st.activeId, st.splitId]) {
+    const s = id ? st.sessions[id] : undefined;
+    if (!s || s.status !== "idle" || (s.readSeq ?? -1) >= s.lastSeq || told.get(s.id) === s.lastSeq) continue;
+    told.set(s.id, s.lastSeq);
+    void api(`/api/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ read: true }) }).catch(() => told.delete(s.id));
+  }
+}
+if (typeof window !== "undefined") window.addEventListener("focus", () => tellRead());
+
 /** Ce qu'on regarde est lu, ce qu'on n'avait jamais croisé aussi ; gardé sur l'appareil. */
 function look(): void {
+  tellRead();
   const st = useStore.getState();
   const next = see(st.seen, Object.values(st.sessions), [st.activeId, st.splitId]);
   if (next === st.seen) return;
@@ -595,6 +642,7 @@ function onMessage(m: ServerMessage): void {
       const id = m.event.sessionId;
       const tl = st.timelines[id] ?? emptyTimeline();
       const next = reduce(tl, m.event);
+      if (m.event.type === "error" && st.sentAsks.length) useStore.setState({ sentAsks: [] });
       if (next !== tl) useStore.setState({ timelines: { ...st.timelines, [id]: next } });
       break;
     }
@@ -604,15 +652,26 @@ function onMessage(m: ServerMessage): void {
       const tl = st.timelines[id] ?? emptyTimeline();
       const next = reduceAll(m.events, tl);
       if (next !== tl) useStore.setState({ timelines: { ...st.timelines, [id]: next } });
+      // Le Mac n'a pas pu passer une réponse : sa carte revient.
+      if (m.events.some((e) => e.type === "error")) useStore.setState({ sentAsks: [] });
       break;
     }
-    case "error":
-      if (m.clientId) unacked.delete(m.clientId);
+    case "error": {
+      useStore.setState({ sentAsks: [] });
+      const envoi = m.clientId ? (unacked.get(m.clientId) ?? sent.get(m.clientId)) : undefined;
+      if (envoi) {
+        unacked.set(envoi.clientId, { ...envoi, refused: m.message });
+        publish();
+      }
       useStore.setState({ notice: m.message });
       break;
-    case "ack":
-      unacked.delete(m.clientId);
+    }
+    case "ack": {
+      const envoi = unacked.get(m.clientId);
+      if (envoi) sent.set(m.clientId, envoi);
+      dropEnvoi(m.clientId);
       break;
+    }
     case "terminals":
       useStore.setState({ terminals: { ...st.terminals, [m.sessionId]: m.terminals } });
       break;
@@ -880,15 +939,26 @@ export const useStore = create<State>((set, get) => ({
       /* le service ne répond pas : la jauge garde son dernier relevé */
     }
   },
-  switchProvider: async (id, provider) => {
+  switchProvider: async (id, provider, force = false) => {
     try {
-      const s = await api<SessionSummary>(`/api/sessions/${id}/provider`, { method: "POST", body: JSON.stringify({ provider }) });
+      const s = await api<SessionSummary>(`/api/sessions/${id}/provider`, { method: "POST", body: JSON.stringify({ provider, ...(force ? { force: true } : {}) }) });
       set({ sessions: { ...get().sessions, [id]: s } });
       return null;
     } catch (e) {
       const msg = (e as Error).message;
       set({ notice: msg });
       return msg;
+    }
+  },
+  resumeQuotaStopped: async (ids) => {
+    try {
+      return await api<{ resumed: string[]; skipped: string[] }>("/api/sessions/resume-quota", {
+        method: "POST",
+        body: JSON.stringify(ids ? { ids } : {}),
+      });
+    } catch (e) {
+      set({ notice: (e as Error).message });
+      return null;
     }
   },
   listAntigravityImports: async () => {
@@ -948,6 +1018,7 @@ export const useStore = create<State>((set, get) => ({
     get().openFile(path);
   },
   authed: null,
+  envois: [...unacked.values()],
   connected: false,
   providers: [],
   projects: [],
@@ -964,6 +1035,7 @@ export const useStore = create<State>((set, get) => ({
   machine: null,
   panel: null,
   askFocus: null,
+  sentAsks: [],
   joindre: null,
   arbo: null,
   picked: { sel: [], anchor: null },
@@ -1102,9 +1174,12 @@ export const useStore = create<State>((set, get) => ({
     const id = get().activeId;
     if (id && !say({ type: "unqueue", sessionId: id, queueId })) set({ notice: "Le service ne répond pas : message toujours en attente." });
   },
-  editQueued: (queueId, text) => {
+  editQueued: (queueId, text, images = [], drop = []) => {
     const id = get().activeId;
-    if (id && !say({ type: "queue_edit", sessionId: id, queueId, text })) set({ notice: "Le service ne répond pas : modification non enregistrée." });
+    if (!id) return false;
+    const sent = say({ type: "queue_edit", sessionId: id, queueId, text, images, drop });
+    if (!sent) set({ notice: "Le service ne répond pas : modification non enregistrée." });
+    return sent;
   },
   moveQueued: (queueId, toIndex) => {
     const id = get().activeId;
@@ -1199,10 +1274,7 @@ export const useStore = create<State>((set, get) => ({
         return false;
       }
     }
-    if (!sendTracked({ type: "prompt", sessionId: id, text, images, clientId: newClientId() })) {
-      set({ notice: "Le service ne répond pas : message non envoyé, il reste dans la saisie." });
-      return false;
-    }
+    sendTracked({ type: "prompt", sessionId: id, text, images, clientId: newClientId(), host: get().activeHostId, at: Date.now() });
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
     return true;
   },
@@ -1216,6 +1288,11 @@ export const useStore = create<State>((set, get) => ({
     if (!id) return false;
     const ok = answers ? say({ type: "answer", sessionId: id, requestId, answers }) : say({ type: "dismiss", sessionId: id, requestId });
     if (!ok) set({ notice: "Le service ne répond pas : réponse non envoyée, elle reste sur la carte." });
+    else {
+      set({ sentAsks: [...get().sentAsks, requestId] });
+      // Ni confirmation ni refus au bout d'une demi-minute : mieux vaut la remontrer.
+      setTimeout(() => set({ sentAsks: get().sentAsks.filter((r) => r !== requestId) }), 30_000);
+    }
     return ok;
   },
   // « null » : revenir au rangement par défaut.

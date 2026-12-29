@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { groupPages, subProjectOf } from "../src/lib/pages.ts";
+import { groupPages } from "../src/lib/pages.ts";
 import type { PageEntry, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
 function sess(id: string, title: string, cwd: string): SessionSummary {
@@ -35,16 +35,8 @@ function page(sessionId: string, path: string, updatedAt: number, title?: string
   return { sessionId, path, name, title: title ?? null, updatedAt };
 }
 
-describe("regroupement de l'onglet Pages par projet / sous-projet", () => {
-  it("extrait le sous-projet dans livrables/ et ateliers/", () => {
-    assert.equal(subProjectOf("livrables/jeux/tour.html"), "jeux");
-    assert.equal(subProjectOf("ateliers/vitrine/lecteur.html"), "vitrine");
-    assert.equal(subProjectOf("docs/maquettes/hud/sidebar.html"), "hud");
-    assert.equal(subProjectOf("outils/outil-mot.html"), null);
-    assert.equal(subProjectOf("planche.html"), null);
-  });
-
-  it("regroupe par agent + sous-projet et trie par mise à jour décroissante", () => {
+describe("regroupement de l'onglet Pages par agent", () => {
+  it("réunit les pages d'un agent, quel que soit leur sous-dossier, la plus récente d'abord", () => {
     const sessions = {
       d: sess("d", "Designer", "C:/Atelier/Designer"),
       b: sess("b", "Outils", "C:/Atelier/Outils"),
@@ -60,15 +52,13 @@ describe("regroupement de l'onglet Pages par projet / sous-projet", () => {
     assert.deepEqual(
       groups.map((g) => [g.label, g.pages.length]),
       [
-        ["Designer · jeux", 2],
+        ["Designer", 4],
         ["Outils", 1],
-        ["Designer · vitrine", 1],
-        ["Designer", 1],
       ],
     );
     assert.deepEqual(
       groups[0]!.pages.map((p) => p.title),
-      ["Jeu 1", "Jeu 2"],
+      ["Jeu 1", "Jeu 2", "A", null],
     );
   });
 });

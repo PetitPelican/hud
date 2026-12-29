@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toMarkdown } from "../src/lib/comfort.ts";
-import { groupSessions, rowLabel, rowsState, sectionRows, sideWidth } from "../src/lib/groups.ts";
+import { followRows, groupSessions, rowLabel, rowsState, sectionRows, sideWidth } from "../src/lib/groups.ts";
 import { noticeLabel, readFrom, reduceAll } from "../src/lib/timeline.ts";
 import { noticeTag } from "../../../packages/protocol/src/notices.ts";
 import type { NormalizedEvent, Project, SessionSummary } from "../../../packages/protocol/src/index.ts";
@@ -55,6 +55,10 @@ test("rangée dans une section : elle quitte Récents, et se nomme par son titre
   );
   assert.equal(rowLabel(all[0]!, projects), "ALPHA-QA");
   assert.equal(rowLabel(all[1]!, projects), "Alpha");
+});
+
+test("un agent ouvert dans un terminal porte son nom, pas celui de son dossier", () => {
+  assert.equal(rowLabel(s("a", "ALPHA", { outside: true }), projects), "ALPHA");
 });
 
 test("dans Récents aussi, une fille se range sous sa mère quand elles partagent le dossier", () => {
@@ -144,4 +148,26 @@ test("la largeur de la liste tirée à la main reste entre ses bornes", () => {
   assert.equal(sideWidth(301.6), 302);
   assert.equal(sideWidth(Number("abc")), 288);
   assert.equal(sideWidth(Infinity), 288);
+});
+
+test("à suivre : qui attend, qui a fini sans être lu, ce qui est en pause, qui travaille, ce qui tourne en fond", () => {
+  const tache = [{ id: "b1", kind: "shell" as const, title: "Captures", since: 1 }];
+  const page = [{ id: "p1", kind: "serve" as const, title: "Page d'installation", since: 1 }];
+  const all = [
+    s("calme", "calme"),
+    s("page", "page", { tasks: page }),
+    s("fond", "fond", { tasks: tache }),
+    s("actif", "actif", { status: "running" }),
+    s("pause", "pause", { queuePaused: true }),
+    s("fini", "fini"),
+    s("demande", "demande", { status: "waiting_question" }),
+    s("rangee", "rangee", { tasks: tache, archived: true }),
+  ];
+  const ids = (held: string | null) => followRows(all, projects, (x) => x.id === "fini", held).map((r) => r.s.id);
+  // Une page servie seule ne fait pas remonter l'agent dans « À suivre ».
+  assert.deepEqual(ids(null), ["demande", "fini", "pause", "actif", "fond"]);
+  // Ouvrir celle qui a une tâche de fond ne la fait pas monter.
+  assert.deepEqual(ids("fond"), ["demande", "fini", "pause", "actif", "fond"]);
+  // Celle qu'on vient d'ouvrir ne saute pas sous le pointeur.
+  assert.deepEqual(followRows(all, projects, () => false, "fini").map((r) => r.s.id), ["demande", "fini", "pause", "actif", "fond"]);
 });

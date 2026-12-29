@@ -6,6 +6,7 @@
 // 5. Veilleur répétitions
 // 6. Mises à jour du parc
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { Abonnements } from "./Bascule.tsx";
 import { Select } from "./Select.tsx";
 import { type CommandItem, CommandList } from "./CommandList.tsx";
 import { HOOK_KIND_VISUAL, skillLabel, skillVisual, toolVisual } from "../lib/harnaisVisuals.ts";
@@ -19,9 +20,10 @@ import type {
   HarnaisToolRunResult,
 } from "../../../../packages/protocol/src/index.ts";
 
-type AtelierTab = "outils" | "hooks" | "consignes" | "parc" | "veilleur" | "maj";
+type AtelierTab = "abonnements" | "outils" | "hooks" | "consignes" | "parc" | "veilleur" | "maj";
 
 const TABS: { id: AtelierTab; label: string; color: string; icon: string }[] = [
+  { id: "abonnements", label: "Abonnements", color: "#f59e0b", icon: "M3 5.5h8M8.5 3l2.5 2.5L8.5 8M13 10.5H5M7.5 8 5 10.5 7.5 13" },
   { id: "outils", label: "Super-outils & Skills", color: "#f59e0b", icon: "M8.8 2.2 3.5 9h4.2l-.7 4.8L12.5 7H8.2l.6-4.8z" },
   { id: "hooks", label: "Hooks & Scripts", color: "#ef4444", icon: "M8 2.2 3 4.2v3.6c0 3 2.1 5.2 5 6 2.9-.8 5-3 5-6V4.2z" },
   { id: "consignes", label: "Consignes CLAUDE.md", color: "#a78bfa", icon: "M3.5 2.5h9v11h-9zM5.8 5.5h4.4M5.8 8h4.4M5.8 10.5h2.6" },
@@ -376,7 +378,8 @@ export function AtelierSheet() {
 
           {/* Contenu principal */}
           <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
-            {!harnais && loading && <p className="py-8 text-center text-sm text-muted">Lecture du harnais…</p>}
+            {tab === "abonnements" && <Abonnements />}
+            {!harnais && loading && tab !== "abonnements" && <p className="py-8 text-center text-sm text-muted">Lecture du harnais…</p>}
 
             {/* Liseuse intégrée pour CLAUDE.md ou script de hook */}
             {docViewer && (

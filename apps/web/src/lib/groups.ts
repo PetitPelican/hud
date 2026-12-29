@@ -148,8 +148,13 @@ export function place(cwd: string, projects: Project[]): { group: string; label:
 
 const waits = (s: SessionSummary) => s.status === "waiting_permission" || s.status === "waiting_question";
 
-/** Le nom d'une ligne : son dossier pour une session de code, son titre pour une conversation (son dossier ne dit rien). */
-export const rowLabel = (s: SessionSummary, projects: Project[]): string => (s.kind === "chat" || s.sectionId ? s.title : place(s.worktree?.origin ?? s.cwd, projects).label);
+/** Le nom d'une ligne : son titre quand il a été choisi (renommé, conversation, rangé ou suivi), sinon son dossier. */
+export const rowLabel = (s: SessionSummary, projects: Project[]): string => {
+  if (s.kind === "chat" || s.sectionId || s.outside || s.titleFixed) return s.title;
+  const folder = place(s.worktree?.origin ?? s.cwd, projects).label;
+  if (s.title && s.title !== "Nouvelle session" && s.title.toLowerCase() === folder.toLowerCase()) return s.title;
+  return folder;
+};
 
 const fr = (a: string, b: string) => a.localeCompare(b, "fr", { sensitivity: "base", numeric: true });
 
@@ -265,6 +270,26 @@ export function pinnedRows(sessions: SessionSummary[], projects: Project[]): Row
     .filter((s) => s.pinned && !s.archived)
     .map((s) => ({ s, label: rowLabel(s, projects) }))
     .sort((a, b) => fr(a.label, b.label) || b.s.updatedAt - a.s.updatedAt);
+}
+
+/**
+ * « À suivre », en tête de la liste, comme sur iPhone : qui demande, qui a fini sans qu'on l'ait lu, ce qui est en
+ * pause, qui travaille, ce qui tourne en fond. `held` : celle qu'on vient d'ouvrir de là, pour qu'elle ne saute pas.
+ */
+export function followRows(sessions: SessionSummary[], projects: Project[], unread: (s: SessionSummary) => boolean, held: string | null): Row[] {
+  const rank = (s: SessionSummary) =>
+    s.status === "waiting_question" || s.status === "waiting_permission" ? 0
+    : s.status === "running" ? 3
+    : unread(s) ? 1
+    : s.queuePaused ? 2
+    : s.tasks?.some((t) => t.kind !== "serve") ? 4
+    : s.id === held ? 1 // lue à l'instant : elle garde sa place
+    : 5;
+  return sessions
+    .filter((s) => !s.archived && rank(s) < 5)
+    .map((s) => ({ s, label: rowLabel(s, projects) }))
+    // Au travail, par nom : la date d'un agent actif bouge sans cesse, la ligne sauterait sous le pointeur.
+    .sort((a, b) => rank(a.s) - rank(b.s) || (rank(a.s) < 3 ? b.s.updatedAt - a.s.updatedAt : fr(a.label, b.label)));
 }
 
 /** Les conversations, comme les discussions de l'app Claude : la plus récente d'abord, nommées par leur titre. */

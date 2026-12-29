@@ -12,6 +12,7 @@
 //                    la forme du protocole), en la redisant à chaque geste
 //   « suggestion » → propose le message suivant, puis retire sa proposition
 //   « réglage »    → change de lui-même son niveau d'effort et l'annonce
+//   « récapitule » → écrit une page et répond avec un tableau, un fichier cité et une commande
 //   « page »       → écrit pour de bon une petite page (trois fichiers) dans son dossier
 //   « patiente »   → met un tiers de seconde à répondre (le temps d'écrire un autre message)
 //   une image      → dit combien il en a reçu, leur genre et leur poids
@@ -77,6 +78,7 @@ const ask = (method, params) =>
     out({ jsonrpc: "2.0", id, method, params });
   });
 const cancelled = new Set();
+const quotaFailed = new Set();
 /** Ce que le client a annoncé savoir faire. */
 let capacites = null;
 const sessions = new Set((process.env.FAKE_KNOWN || "").split(",").filter(Boolean));
@@ -162,24 +164,32 @@ async function pair(sid, text) {
   if (text.includes("retire")) update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [] });
 }
 
+let nom = "";
+
 async function prompt(id, params) {
   const sid = params.sessionId;
   const text = params.prompt.map((p) => p.text || "").join("");
   cancelled.delete(sid);
-  if (text.startsWith("pair")) {
+  // Les mots déclencheurs ne comptent pas dans le passé transmis à la bascule.
+  const dit = text.replace(/<reprise-conversation[\s\S]*<\/reprise-conversation>/g, "");
+  if (dit === "mon-nom") {
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `nom=${nom}` } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (dit.startsWith("pair")) {
     out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
     setTimeout(() => void pair(sid, text), Number(process.env.FAKE_PAIR_MS || 50));
     return;
   }
   // Un tour qui finit sans un mot.
-  if (text.includes("silence")) return void out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
-  if (text.includes("plante")) {
+  if (dit.includes("silence")) return void out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  if (dit.includes("plante")) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "je vais" } });
     setTimeout(() => process.exit(3), 20);
     return;
   }
-  if (text.includes("figé")) return void update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "je commence" } });
-  if (text.includes("lent")) {
+  if (dit.includes("figé")) return void update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "je commence" } });
+  if (dit.includes("lent")) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "j'attends…" } });
     const t = setInterval(() => {
       if (cancelled.has(sid)) {
@@ -190,7 +200,13 @@ async function prompt(id, params) {
     return;
   }
   // Un long tour qui parle sans arrêt (texte et outils, comme un vrai agent au travail), jusqu'à l'interruption.
-  if (text.includes("flot")) {
+  if (dit.includes("tirade")) {
+    // Une longue réponse qui arrive après coup, puis le tour se termine : le temps de regarder ailleurs.
+    await new Promise((r) => setTimeout(r, 5000));
+    for (let n = 1; n <= 60; n++) update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `ligne ${n} de la tirade\n\n` } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (dit.includes("flot")) {
     let n = 0;
     const t = setInterval(() => {
       if (cancelled.has(sid)) {
@@ -204,14 +220,35 @@ async function prompt(id, params) {
     }, 15);
     return;
   }
-  if (text.includes("patiente")) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_PAUSE || 300)));
+  if (dit.includes("patiente")) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_PAUSE || 300)));
   const images = params.prompt.filter((p) => p.type === "image");
   if (images.length) {
     const vues = images.map((i) => i.mimeType + " " + Buffer.from(i.data, "base64").length + " o").join(", ");
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: images.length + " image(s) reçue(s) : " + vues + (text ? " — avec : " + text : "") } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
-  if (text.startsWith("question")) return question(id, sid, text); // au début seulement : une réponse tardive cite le mot
+  if (dit.startsWith("question")) return question(id, sid, text); // au début seulement : une réponse tardive cite le mot
+  if (dit.startsWith("publie")) {
+    // Une page publiée en artefact : le fichier reste sur le disque, l'outil rend le lien claude.ai.
+    const page = join(process.cwd(), "maquette", "index.html");
+    mkdirSync(join(process.cwd(), "maquette"), { recursive: true });
+    writeFileSync(page, '<!doctype html><meta name="viewport" content="width=device-width"><title>Maquette iPad</title><h1>La passe iPad</h1>\n');
+    const lien = "https://claude.ai/artifact/AbC123xyz";
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "t-publie", name: "mcp__claude-artifacts__publish_files", title: "mcp__claude-artifacts__publish_files", kind: "other", status: "pending", rawInput: { files: [{ as: "index.html", path: page }] } });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-publie", status: "completed", content: [{ type: "content", content: { type: "text", text: "Publié : " + lien } }] });
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "La passe est prête : " + lien } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (dit.includes("récapitule")) {
+    const page = join(process.cwd(), "recap.html");
+    writeFileSync(page, "<!doctype html><title>Récapitulatif</title><h1>Récapitulatif</h1>\n");
+    writeFileSync(join(process.cwd(), "prix.js"), "export const prix = [12, 30];\n");
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "t-recap", title: "Write recap.html", kind: "edit", status: "pending", locations: [{ path: page }] });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-recap", status: "completed", content: [{ type: "diff", path: page, oldText: null, newText: "récapitulatif" }] });
+    const dit = ["Les prix viennent de `prix.js` :", "", "| Article | Prix | Stock |", "|---|--:|--:|", "| Tasse en grès | 12 € | 40 |", "| Théière | 30 € | 8 |", "", "Pour vérifier :", "", "```sh", "npm test -- prix", "```"].join("\n");
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: dit } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
   if (text.trim() === "/usage") {
     // Comme le connecteur de Claude : sa propre mise en forme, sur des chiffres d'essai ; sans compte, pas de limites.
     const { formatUsageResponse } = await import(new URL("../../../node_modules/@agentclientprotocol/claude-agent-acp/dist/usage-markdown.js", import.meta.url).href);
@@ -227,6 +264,10 @@ async function prompt(id, params) {
     });
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: texte } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  if (dit.includes("quota_once") && !quotaFailed.has(sid)) {
+    quotaFailed.add(sid);
+    return out({ jsonrpc: "2.0", id, error: { code: 429, message: "RESOURCE_EXHAUSTED: You've hit your quota limit" } });
   }
   if (text.trim() === "/context") {
     const md = [
@@ -264,7 +305,7 @@ async function prompt(id, params) {
     if (apres !== "aucun") update(sid, { sessionUpdate: "usage_update", used: Number(apres || 18000), size: 350000 });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
-  if (text.startsWith("planifie")) {
+  if (dit.startsWith("planifie")) {
     // Le mode plan de Claude Code, comme l'adaptateur 0.119.0 le montre (relevé le 22/12/2026) :
     // le plan écrit dans un fichier, puis soumis par ExitPlanMode avec son texte et son chemin.
     const plan = ["# Plan : créer bonjour.txt", "", "1. Écrire le fichier.", "2. Le relire.", ""].join("\n");
@@ -288,11 +329,11 @@ async function prompt(id, params) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: oui ? "plan approuvé" : "je continue à planifier" } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
-  if (text.startsWith("écris ") || text.startsWith("lance ")) {
+  if (dit.startsWith("écris ") || dit.startsWith("lance ")) {
     // « écris <chemin> » : demande d'écrire ce fichier, l'écrit si on l'y autorise ; « lance » : une commande.
     const cible = text.slice(6).trim();
     const tid = "t-w-" + ++gestes; // un identifiant par geste, comme les vrais agents
-    const toolCall = text.startsWith("écris ")
+    const toolCall = dit.startsWith("écris ")
       ? { toolCallId: tid, name: "Write", title: "Écrire " + cible, kind: "edit", status: "pending", locations: [{ path: cible }], rawInput: { file_path: cible } }
       : { toolCallId: tid, name: "Bash", title: cible, kind: "execute", status: "pending", rawInput: { command: cible } };
     update(sid, { sessionUpdate: "tool_call", ...toolCall });
@@ -307,14 +348,14 @@ async function prompt(id, params) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: oui ? "fait" : "refusé" } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
-  if (text.includes("permission")) {
+  if (dit.includes("permission")) {
     const toolCall = { toolCallId: "t-cmd", name: "run_command", title: "echo bonjour", kind: "execute", status: "pending", rawInput: { CommandLine: "echo bonjour" } };
     update(sid, { sessionUpdate: "tool_call", ...toolCall });
-    const trigger = text.includes("garde") ? { type: "force_ask_hook", detail: "GARDE : envoi vers la branche principale" } : text.includes("muette") ? null : { type: "default_fallback" };
+    const trigger = dit.includes("garde") ? { type: "force_ask_hook", detail: "GARDE : envoi vers la branche principale" } : dit.includes("muette") ? null : { type: "default_fallback" };
     const meta = trigger ? { _meta: { antigravity: { autoReview: { decision: "escalated", mode: "accept-edits", trigger } } } } : {};
     const r = await ask("session/request_permission", { sessionId: sid, toolCall, options: OPTIONS, ...meta });
     const o = r?.outcome;
-    if (o?.outcome === "selected" && o.optionId !== "deny" && text.includes("traîne")) {
+    if (o?.outcome === "selected" && o.optionId !== "deny" && dit.includes("traîne")) {
       // Un long geste muet, dans un tour que le client a lancé : rien jusqu'à l'interruption.
       const t = setInterval(() => {
         if (!cancelled.has(sid)) return;
@@ -333,7 +374,7 @@ async function prompt(id, params) {
     return;
   }
   update(sid, { sessionUpdate: "session_info_update", title: "Titre donné par l'agent" });
-  if (text.includes("tâches")) {
+  if (dit.includes("tâches")) {
     // Comme Antigravity (vu le 08/12/2026) : un appel d'outil par mise à jour, redit quand il s'achève ; « done » vaut fini.
     const pas = (toolCallId, steps) => {
       const appel = { toolCallId, name: "update_steps", title: "Run update_steps", kind: "other", args: { steps }, rawInput: { steps } };
@@ -344,11 +385,11 @@ async function prompt(id, params) {
     pas("t-s2", [{ status: "done", title: "Lire" }, { status: "in_progress", title: "Écrire" }, { status: "étrange", title: "Relire" }, { status: "pending", title: "  " }]);
     update(sid, { sessionUpdate: "tool_call", toolCallId: "t-s3", name: "update_steps", title: "Run update_steps", kind: "other", status: "in_progress", rawInput: { steps: "illisible" } });
   }
-  if (text.includes("plan")) {
+  if (dit.includes("plan")) {
     update(sid, { sessionUpdate: "plan", entries: [{ content: "Cadrer", status: "completed", priority: "high" }, { content: "Construire", status: "in_progress", priority: "medium" }] });
     update(sid, { sessionUpdate: "plan", entries: [] }); // l'agent retire sa liste
   }
-  if (text.includes("page")) {
+  if (dit.includes("page")) {
     // Une vraie page, écrite dans le dossier de la session : de quoi essayer l'aperçu sans modèle.
     const fichiers = {
       "site/index.html": '<!doctype html>\n<html lang="fr">\n<meta charset="utf-8">\n<title>Compteur</title>\n<link rel="stylesheet" href="style.css">\n<h1>Compteur</h1>\n<p id="n">0</p>\n<button id="plus">+1</button>\n<p id="etat">script non chargé</p>\n<script src="app.js"></script>\n</html>\n',
@@ -364,19 +405,19 @@ async function prompt(id, params) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "La page est écrite : site/index.html, avec sa feuille de style et son script." } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
-  if (text.includes("réglage")) {
+  if (dit.includes("réglage")) {
     // L'agent change un réglage de lui-même et le dit.
     reglages.effort = "bas";
     reglages.model = "grand";
     update(sid, { sessionUpdate: "config_option_update", configOptions: configOptions() });
   }
   // Comme l'adaptateur de Claude : pas de proposition au client qui n'a pas annoncé « session.promptSuggestions ».
-  if (text.includes("suggestion") && !capacites?.session?.promptSuggestions) update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "pas de proposition : le client ne les prend pas" } });
-  else if (text.includes("suggestion")) {
+  if (dit.includes("suggestion") && !capacites?.session?.promptSuggestions) update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "pas de proposition : le client ne les prend pas" } });
+  else if (dit.includes("suggestion")) {
     update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [{ prompt: [{ type: "text", text: "Lance les tests" }] }] });
     update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [] });
   }
-  if (text.includes("jauge")) {
+  if (dit.includes("jauge")) {
     update(sid, { sessionUpdate: "usage_update", used: 0, size: 1000 });
     update(sid, { sessionUpdate: "usage_update", used: 250, size: 1000 });
     update(sid, { sessionUpdate: "usage_update", used: 250, size: 1000 }); // redite : ne doit pas s'écrire deux fois
@@ -396,7 +437,7 @@ async function prompt(id, params) {
 
 let gestes = 0;
 const MODELS ={ availableModels: [{ modelId: "petit", name: "Petit" }, { modelId: "grand", name: "Grand" }], currentModelId: "petit" };
-const MODES = { availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }], currentModeId: process.env.FAKE_MODE || "default" };
+const MODES = { availableModes: [{ id: "default", name: "Default" }, ...(process.env.FAKE_GEMINI ? [{ id: "auto", name: "Auto" }] : []), { id: "plan", name: "Plan" }], currentModeId: process.env.FAKE_MODE || "default" };
 const COMMANDES = [
   { name: "goal", description: "Run until the goal is finished.", input: { hint: "le but" } },
   { name: "/compact", description: "Compact the conversation." },
@@ -405,12 +446,14 @@ const COMMANDES = [
   { description: "sans nom" },
 ];
 /** Les réglages de la session, à la façon des deux agents : le modèle (groupé), l'effort, un mode à bascule, un réglage à une seule valeur, le mode. */
-const reglages = { model: "petit", effort: "haut", fast: false };
+// FAKE_GEMINI : les noms d'Antigravity, qui part de lui-même sur Néon, réflexion « high », mode qui demande.
+const GEMINI = Boolean(process.env.FAKE_GEMINI);
+const reglages = GEMINI ? { model: "gemini-4-carbon", effort: "high", fast: false } : { model: "petit", effort: "haut", fast: false };
 const configOptions = () => [
-  { id: "effort", name: "Thinking Level", category: "thought_level", type: "select", currentValue: reglages.effort, options: [{ value: "bas", name: "Bas" }, { value: "haut", name: "Haut" }] },
+  { id: "effort", name: "Thinking Level", category: "thought_level", type: "select", currentValue: reglages.effort, options: (GEMINI ? ["low", "medium", "high"] : ["bas", "haut"]).map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1) })) },
   { id: "fast", name: "Fast mode", type: "boolean", currentValue: reglages.fast },
   { id: "seul", name: "Seul", type: "select", currentValue: "x", options: [{ value: "x", name: "X" }] },
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: reglages.model, options: [{ value: "petit", name: "Petit", description: "rapide" }, { group: "g", name: "Autres", options: [{ value: "grand", name: "Grand" }] }] },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: reglages.model, options: GEMINI ? [{ value: "gemini-4-neon", name: "Gemini Neon" }, { value: "gemini-4-carbon", name: "Gemini Carbon" }] : [{ value: "petit", name: "Petit", description: "rapide" }, { group: "g", name: "Autres", options: [{ value: "grand", name: "Grand" }] }] },
   { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] },
 ];
 
@@ -430,6 +473,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   const ok = (result) => out({ jsonrpc: "2.0", id: m.id, result });
+  // Le nom que HUD donne à la conversation en l'ouvrant : « mon-nom » le fait redire.
+  if (m.method === "session/new" || m.method === "session/load") nom = m.params?._meta?.claudeCode?.options?.extraArgs?.name ?? "";
   switch (m.method) {
     case "initialize":
       capacites = m.params?.clientCapabilities ?? null;
@@ -488,7 +533,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const { configId, value, type } = m.params;
       const refus = () => out({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "option inconnue" } });
       // Le grand modèle ne réfléchit qu'à plein : le choisir remonte l'effort, et la réponse le dit.
-      if (configId === "model" && ["petit", "grand"].includes(value)) (reglages.model = value), value === "grand" && (reglages.effort = "haut");
+      if (GEMINI && ((configId === "model" && value.startsWith("gemini-")) || (configId === "effort" && ["low", "medium", "high"].includes(value)))) reglages[configId] = value;
+      else if (configId === "model" && ["petit", "grand"].includes(value)) (reglages.model = value), value === "grand" && (reglages.effort = "haut");
       else if (configId === "effort" && ["bas", "haut"].includes(value)) reglages.effort = value;
       // Une bascule se règle en vrai ou faux, annoncée comme telle — jamais en texte.
       // Passer en rapide remonte l'effort : la liste rendue dit plus que la demande.

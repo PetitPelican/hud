@@ -3,12 +3,12 @@
 // exécutent sur la machine : y accéder, c'est avoir la main sur elle.
 import { spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { realpathSync, createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from "fastify";
 import { WebSocket as WsClient, type WebSocket } from "ws";
 import { providerCommand, type Config } from "./config.ts";
 import { AccountProfileStore } from "./accountProfiles.ts";
@@ -22,24 +22,32 @@ import { createAgentWithHarnais, findHarnaisRoot, getHarnaisOverview, inspectAge
 import { RemoteController, tunnelHostname } from "./remote.ts";
 import { declaredHosts, hostAllowed } from "./host-guard.ts";
 import { cibleOuvrable, describe, hidden, locate, MAX_RAW, mimeOf, previewPolicy, Previews } from "./files.ts";
+import { ARTIFACT_PREFIX, artifactSubpath } from "./pages.ts";
 import { trouverVsCode } from "./ouvrir.ts";
 import { gitState, listGitRepos, listProjects } from "./git.ts";
 import { checkSubscription, knownPushService, loadVapid, sendPush, worthTelling, type PushMessage, type SendDeps, type Vapid } from "./push.ts";
+import { apnsJwt, checkDevice, http2Transport, loadApns, seal, type ApnsTransport } from "./apns.ts";
 import type { SessionManager } from "./sessions.ts";
 import { AntigravityUsageProbe, readAllUsage, UsageProbe } from "./usage.ts";
 import { Accounts } from "./accounts.ts";
 import { findAntigravityDb, readAntigravityConversations, readAntigravityTranscript } from "./antigravityapp.ts";
 import { findClaudeAppDir, mergeClaudeCliSessions, readClaudeApp, readClaudeCliSessions } from "./claudeapp.ts";
 import { relayTokenOk } from "./relay.ts";
+
+// Lue au démarrage : c'est la version du service qui tourne, pas celle des fichiers posés depuis.
+const VERSION = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 import { Connexions } from "./connexions.ts";
 import { Terminals } from "./terminal.ts";
 import {
   AgentPrefs,
+  PageShelf,
   ClientMessage,
   ContextPolicy,
   CreateAgentRequest,
   CreateSession,
   HarnaisToolRunRequest,
+  ImageInput,
+  QuestionAnswer,
   ProviderId,
   UpdateAgentToolsRequest,
   type NormalizedEvent,
@@ -89,7 +97,7 @@ export type ServerDeps = {
   manager: SessionManager;
   providers?: () => ProviderInfo[];
   /** Pour les essais : la paire de clés, et par où partent les notifications. */
-  push?: SendDeps & { vapid?: Vapid };
+  push?: SendDeps & { vapid?: Vapid; apns?: ApnsTransport };
   /** Pour les essais : le relevé de consommation. */
   usage?: UsageProbe;
   /** Pour les essais : le relevé de consommation Antigravity. */
@@ -186,7 +194,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     }
   });
 
-  app.get("/api/health", async () => ({ ok: true, name: "agent-cockpit", version: "0.1.0" }));
+  app.get("/api/health", async () => ({ ok: true, name: "agent-cockpit", version: VERSION }));
 
   // Les sessions qu'un arrêt couperait, jugées par le service (une question mise de côté n'en est pas une).
   app.get("/api/service/repos", async (req, reply) => {
@@ -288,6 +296,13 @@ export async function buildServer({ config, manager, providers: listProviders = 
     });
   });
 
+  app.get<{ Querystring: { period?: string; provider?: string } }>("/api/harnais/token-stats", async (req) => {
+    const p = req.query.period;
+    const period = p === "1h" || p === "24h" || p === "7d" || p === "30d" ? p : "24h";
+    const prov = req.query.provider === "claude" || req.query.provider === "antigravity" ? req.query.provider : "all";
+    return manager.tokenStats(period, prov);
+  });
+
   app.get<{ Querystring: { path?: string } }>("/api/harnais/doc", async (req, reply) => {
     const p = req.query.path?.trim();
     if (!p) return reply.code(400).send({ ok: false, error: "chemin manquant" });
@@ -330,6 +345,16 @@ export async function buildServer({ config, manager, providers: listProviders = 
 
   app.get("/api/sessions", async () => manager.list());
 
+  app.post("/api/sessions/resume-quota", async (req, reply) => {
+    const body = (req.body ?? {}) as { ids?: unknown };
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === "string") : undefined;
+    try {
+      return await manager.resumeQuotaStopped(ids);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
   app.post("/api/sessions", async (req, reply) => {
     const parsed = CreateSession.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "demande mal formée" });
@@ -348,6 +373,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     try {
       if (typeof body.title === "string") manager.rename(id, body.title);
       if (typeof body.pinned === "boolean") manager.pin(id, body.pinned);
+      if ((body as { read?: unknown }).read === true) manager.read(id);
       const sectionId = idOrNull(body.sectionId);
       const parentId = idOrNull(body.parentId);
       if (sectionId !== undefined || parentId !== undefined) manager.place(id, { ...(sectionId !== undefined ? { sectionId } : {}), ...(parentId !== undefined ? { parentId } : {}) });
@@ -364,10 +390,11 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // Bascule d'agent (Claude ↔ Antigravity) en gardant la même session et le fil.
   app.post("/api/sessions/:id/provider", async (req, reply) => {
     const id = (req.params as any).id as string;
-    const p = ProviderId.safeParse((req.body as { provider?: unknown } | null)?.provider);
+    const body = req.body as { provider?: unknown; force?: unknown } | null;
+    const p = ProviderId.safeParse(body?.provider);
     if (!p.success) return reply.code(400).send({ error: `agent inconnu : ${ProviderId.options.join(" ou ")}` });
     try {
-      return await manager.switchProvider(id, p.data);
+      return await manager.switchProvider(id, p.data, body?.force === true);
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }
@@ -421,9 +448,20 @@ export async function buildServer({ config, manager, providers: listProviders = 
 
   // La consommation des forfaits (Claude + Antigravity) : « fresh » refait le relevé.
   app.get("/api/usage", async (req) => {
-    const cId = profileStore.activeProfile("claude").id;
+    const q = (req.query ?? {}) as { fresh?: string; session?: string };
+    // Un agent ouvert ailleurs dépense sur le compte de son dossier, pas sur celui que HUD a d'actif.
+    const dir = q.session ? manager.outsideConfigDir(q.session) : null;
+    const real = (d: string) => {
+      try {
+        return realpathSync(d);
+      } catch {
+        return d;
+      }
+    };
+    const own = dir ? (profileStore.state().profiles.find((p) => p.provider === "claude" && real(p.configDir ?? join(homedir(), ".claude")) === real(dir))?.id ?? null) : null;
+    const cId = own ?? profileStore.activeProfile("claude").id;
     const aId = profileStore.activeProfile("antigravity").id;
-    const res = await readAllUsage(claudeProbeFor(cId), agyProbeFor(aId), (req.query as { fresh?: string } | undefined)?.fresh === "1");
+    const res = await readAllUsage(claudeProbeFor(cId), agyProbeFor(aId), q.fresh === "1");
     if (res.providers?.claude) profileStore.setCachedUsage(cId, res.providers.claude);
     if (res.providers?.antigravity) profileStore.setCachedUsage(aId, res.providers.antigravity);
     return res;
@@ -719,6 +757,14 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // Les pages que les agents ont écrites, toutes sessions confondues : l'onglet « Pages ».
   app.get("/api/pages", async () => ({ pages: manager.pages() }));
 
+  app.get("/api/page-shelf", async () => manager.pageShelf());
+
+  app.put("/api/page-shelf", async (req, reply) => {
+    const parsed = PageShelf.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "rangement des pages invalide" });
+    return manager.setPageShelf(parsed.data);
+  });
+
   // Chercher dans ce qui s'est dit, toutes sessions confondues.
   app.get("/api/search", async (req) => {
     const q = ((req.query ?? {}) as { q?: unknown }).q;
@@ -736,6 +782,14 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const p = manager.attachmentPath(id, name);
     if (!p) return reply.code(404).send({ error: "image introuvable" });
     return reply.header("content-type", mimeOf(p)).header("x-content-type-options", "nosniff").header("cache-control", "private, max-age=31536000, immutable").send(createReadStream(p));
+  });
+
+  // Une image que l'agent a regardée pendant un geste, pour la mosaïque du fil.
+  app.get("/api/sessions/:id/tool-image/:call", async (req, reply) => {
+    const { id, call } = req.params as { id: string; call: string };
+    const image = await manager.toolImage(id, call);
+    if (!image) return reply.code(404).send({ error: "image introuvable" });
+    return reply.header("content-type", image.type).header("x-content-type-options", "nosniff").header("cache-control", "private, max-age=31536000, immutable").send(image.data);
   });
 
   // Les fichiers d'un projet qui répondent à une recherche, pour les citer dans un message (« @ »).
@@ -1009,6 +1063,13 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const path = (req.query as any)?.path;
     if (typeof path !== "string") return reply.code(400).send({ error: "chemin manquant" });
     try {
+      if (path.startsWith(ARTIFACT_PREFIX)) {
+        const sub = artifactSubpath(path);
+        const artDir = manager.artifactDir(s.id);
+        if (!sub || !artDir) return reply.code(400).send({ error: "artefact introuvable" });
+        const view = describe(artDir, sub, previews.grant(s.id, s.cwd) + ARTIFACT_PREFIX);
+        return { ...view, path: ARTIFACT_PREFIX + view.path };
+      }
       return describe(s.cwd, path, previews.grant(s.id, s.cwd), manager.writtenFiles(s.id));
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
@@ -1017,8 +1078,19 @@ export async function buildServer({ config, manager, providers: listProviders = 
 
   // Le fichier ou dossier visé par l'écran, sur le disque : dans le dossier de la session, écrit par
   // elle, ou dans le cerveau d'Antigravity ; jamais un secret ni un voisin au nom proche ; `null` sinon.
-  const cibleSurDisque = (s: { id: string; cwd: string }, raw: string): string | null =>
-    cibleOuvrable(s.cwd, raw, manager.writtenFiles(s.id), [resolve(homedir(), ".gemini", "antigravity-cli", "brain")]);
+  const cibleSurDisque = (s: { id: string; cwd: string }, raw: string): string | null => {
+    if (raw.startsWith(ARTIFACT_PREFIX)) {
+      const sub = artifactSubpath(raw);
+      const artDir = manager.artifactDir(s.id);
+      if (!sub || !artDir) return null;
+      try {
+        return locate(artDir, sub).abs;
+      } catch {
+        return null;
+      }
+    }
+    return cibleOuvrable(s.cwd, raw, manager.writtenFiles(s.id), [resolve(homedir(), ".gemini", "antigravity-cli", "brain")]);
+  };
 
   // Ouvre le fichier dans VS Code, sur le poste qui fait tourner le service.
   app.post("/api/sessions/:id/open-in", async (req, reply) => {
@@ -1062,11 +1134,19 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const absent = () => reply.code(404).type("text/plain; charset=utf-8").send("absent");
     const grant = previews.resolve(String((req.params as any).token ?? ""));
     const rel = String((req.params as any)["*"] ?? "");
-    if (!grant || !rel || hidden(rel.split(/[\\/]+/).join("/"))) return absent();
+    if (!grant || !rel) return absent();
     let found: ReturnType<typeof locate>;
     try {
-      // Hors du dossier, seuls les fichiers que la session a écrits : une page posée ailleurs garde ses feuilles et scripts.
-      found = locate(grant.cwd, rel, manager.writtenFiles(grant.sessionId));
+      if (rel.startsWith(ARTIFACT_PREFIX)) {
+        const sub = artifactSubpath(rel);
+        const artDir = manager.artifactDir(grant.sessionId);
+        if (!sub || !artDir) return absent();
+        found = locate(artDir, sub);
+      } else {
+        if (hidden(rel.split(/[\\/]+/).join("/"))) return absent();
+        // Hors du dossier, seuls les fichiers que la session a écrits : une page posée ailleurs garde ses feuilles et scripts.
+        found = locate(grant.cwd, rel, manager.writtenFiles(grant.sessionId));
+      }
     } catch {
       return absent();
     }
@@ -1181,7 +1261,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   const tell = async (msg: PushMessage, only?: string): Promise<number> => {
     let sent = 0;
     for (const sub of manager.devices()) {
-      if (only && sub.endpoint !== only) continue;
+      if (sub.endpoint.startsWith("apns:") || (only && sub.endpoint !== only)) continue;
       const r = await sendPush(sub, msg, keys(), push);
       if (r === "gone") manager.dropDevice(sub.endpoint);
       else if (r === "ok") sent++;
@@ -1214,12 +1294,108 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return sent ? { ok: true } : reply.code(502).send({ error: "le service de notification n'a pas accepté le message" });
   });
 
+  // ── l'app iPhone : ses alertes, et ses réponses sans fil ouvert ────────
+  const apnsSend = push.apns ?? http2Transport();
+  // Le jeton présenté à Apple se réutilise : en changer trop souvent est refusé.
+  let jwt: { value: string; at: number } | null = null;
+  /** La dernière demande restée ouverte de chaque session : de quoi répondre depuis la notification. */
+  const asked = new Map<string, { category: string; requestId: string; body: string; allow?: string; reject?: string; choices?: string[] }>();
+  const onAsk = (e: NormalizedEvent) => {
+    const p = e.payload as any;
+    if (e.type === "permission_request" && !p.refused) {
+      const id = (kind: string) => p.options.find((o: any) => o.kind === kind)?.optionId as string | undefined;
+      asked.set(e.sessionId, { category: "HUD_PERMISSION", requestId: p.requestId, body: [p.title, p.detail].filter(Boolean).join("\n"), allow: id("allow_once"), reject: id("reject_once") });
+    } else if (e.type === "question_request") {
+      // Plusieurs questions d'un coup ne se répondent pas d'une ligne : l'app s'ouvre.
+      // Une seule question à une seule réponse : ses choix deviennent les boutons de l'alerte (quatre au plus).
+      const q = p.questions.length === 1 ? p.questions[0] : undefined;
+      const choices = q && !q.multiSelect ? (q.options ?? []).slice(0, 4).map((o: any) => String(o.label).slice(0, 80)) : [];
+      asked.set(e.sessionId, { category: q ? "HUD_QUESTION" : "HUD_OPEN", requestId: p.requestId, body: p.questions.map((x: any) => x.question).join("\n"), ...(choices.length ? { choices } : {}) });
+    } else if ((e.type === "permission_resolved" || e.type === "question_resolved") && asked.get(e.sessionId)?.requestId === p.requestId) asked.delete(e.sessionId);
+  };
+  const tellPhones = async (s: SessionSummary, what: string) => {
+    const phones = manager.devices().filter((d) => d.endpoint.startsWith("apns:"));
+    const apns = phones.length ? loadApns(config.dataDir) : null;
+    if (!apns) return;
+    if (!jwt || Date.now() - jwt.at > 45 * 60_000) jwt = { value: apnsJwt(apns), at: Date.now() };
+    const waiting = s.status === "waiting_permission" || s.status === "waiting_question" ? asked.get(s.id) : undefined;
+    const category = waiting?.category ?? (s.status === "idle" ? "HUD_DONE" : "HUD_OPEN");
+    const content = {
+      title: s.title,
+      body: (waiting?.body || s.preview || `${NAMES[s.provider]} ${what}`).slice(0, 700),
+      sessionId: s.id,
+      ...(waiting ? { requestId: waiting.requestId, allow: waiting.allow, reject: waiting.reject, choices: waiting.choices } : {}),
+    };
+    for (const d of phones) {
+      const r = await apnsSend({
+        deviceToken: d.endpoint.slice(5),
+        sandbox: d.auth === "sandbox",
+        topic: apns.topic,
+        collapseId: s.id,
+        jwt: jwt.value,
+        payload: { aps: { alert: { title: "HUD", body: `Un agent ${what}` }, sound: "default", category, "thread-id": s.id, "mutable-content": 1 }, hud: seal(content, d.p256dh) },
+      });
+      if (r === "gone") manager.dropDevice(d.endpoint);
+    }
+  };
+
+  app.post("/api/push/apns", async (req, reply) => {
+    try {
+      manager.addDevice(checkDevice(req.body));
+      return { ok: true, ready: loadApns(config.dataDir) !== null };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+  app.post("/api/push/apns/remove", async (req) => {
+    const token = (req.body as any)?.token;
+    if (typeof token === "string") manager.dropDevice("apns:" + token.toLowerCase());
+    return { ok: true };
+  });
+
+  /** Un geste sur une session : 404 si elle n'existe pas, 409 si ce qu'on répond n'attend plus. */
+  const act = (id: string, reply: FastifyReply, f: () => void) => {
+    if (!manager.get(id)) return reply.code(404).send({ error: "session inconnue" });
+    try {
+      f();
+      return { ok: true };
+    } catch (e) {
+      return reply.code(409).send({ error: (e as Error).message });
+    }
+  };
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/permission", async (req, reply) => {
+    const { requestId, optionId } = (req.body ?? {}) as { requestId?: unknown; optionId?: unknown };
+    if (typeof requestId !== "string" || typeof optionId !== "string") return reply.code(400).send({ error: "demande incomplète" });
+    return act(req.params.id, reply, () => manager.resolvePermission(req.params.id, requestId, optionId));
+  });
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/answer", async (req, reply) => {
+    const { requestId, answers } = (req.body ?? {}) as { requestId?: unknown; answers?: unknown };
+    const parsed = answers === null ? { success: true as const, data: null } : QuestionAnswer.array().max(12).safeParse(answers);
+    if (typeof requestId !== "string" || !parsed.success) return reply.code(400).send({ error: "réponse illisible" });
+    return act(req.params.id, reply, () => manager.resolveQuestion(req.params.id, requestId, parsed.data));
+  });
+  // Un message envoyé sans fil ouvert (notification, menu Partager) : ses images pèsent plus que la limite commune.
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/prompt", { bodyLimit: 32 * 1024 * 1024 }, async (req, reply) => {
+    const { text, images = [], clientId } = (req.body ?? {}) as { text?: unknown; images?: unknown; clientId?: unknown };
+    const pics = ImageInput.array().max(6).safeParse(images);
+    if (typeof text !== "string" || text.length > 400_000 || !pics.success || (!text.trim() && !pics.data.length)) return reply.code(400).send({ error: "message illisible" });
+    return act(req.params.id, reply, () => {
+      void manager.prompt(req.params.id, text, pics.data, undefined, typeof clientId === "string" ? clientId : undefined).catch(() => {
+        /* dit au fil de la session par un événement d'erreur */
+      });
+    });
+  });
+
   // L'état d'avant, par session : on ne prévient qu'à un changement qui le mérite.
   const lastStatus = new Map<string, string>(manager.list().map((s) => [s.id, s.status]));
   const onStatus = (s: SessionSummary) => {
     const what = worthTelling(lastStatus.get(s.id), s.status);
     lastStatus.set(s.id, s.status);
-    if (what && manager.devices().length) void tell({ title: s.title, body: `${NAMES[s.provider]} ${what}`, tag: s.id, sessionId: s.id });
+    if (!what || !manager.devices().length) return;
+    void tell({ title: s.title, body: `${NAMES[s.provider]} ${what}`, tag: s.id, sessionId: s.id });
+    void tellPhones(s, what).catch(() => {
+      /* une alerte manquée ne doit rien casser d'autre */
+    });
   };
 
   // ── le fil ────────────────────────────────────────────────────────────
@@ -1241,6 +1417,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   manager.on("sessions", onSessions);
   manager.on("sections", onSections);
   manager.on("session", onStatus);
+  manager.on("event", onAsk);
   // La sortie d'un terminal va aux écrans qui s'y sont branchés ; sa fin se dit à tous.
   const attached = new Map<WebSocket, Set<string>>();
   const onTermData = (termId: string, data: string) => {
@@ -1261,6 +1438,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     manager.off("sessions", onSessions);
     manager.off("sections", onSections);
     manager.off("session", onStatus);
+    manager.off("event", onAsk);
     for (const ws of sockets.keys()) ws.close();
   });
 
@@ -1294,7 +1472,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
             manager.hydrate(msg.sessionId);
             // S'abonner d'abord, rejouer ensuite : tout est synchrone, aucun événement ne peut se glisser entre les deux.
             subs.add(msg.sessionId);
-            const missed = manager.eventsSince(msg.sessionId, msg.lastSeq);
+            const missed = msg.lastSeq === 0 && msg.tail ? manager.eventsTail(msg.sessionId, msg.tail) : manager.eventsSince(msg.sessionId, msg.lastSeq);
             if (msg.batch) {
               const CHUNK = 1000;
               for (let i = 0; i < missed.length; i += CHUNK) {
@@ -1317,7 +1495,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
           case "unqueue":
             return manager.unqueue(msg.sessionId, msg.queueId);
           case "queue_edit":
-            return manager.editQueued(msg.sessionId, msg.queueId, msg.text);
+            return manager.editQueued(msg.sessionId, msg.queueId, msg.text, msg.images, msg.drop);
           case "queue_move":
             return manager.moveQueued(msg.sessionId, msg.queueId, msg.toIndex);
           case "queue_send_now":

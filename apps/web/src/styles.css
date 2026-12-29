@@ -26,6 +26,7 @@
   --sel: #e4e4ec;
   --hover: color-mix(in srgb, var(--ink) 5%, transparent);
   --live: #2563eb;
+  --task: #7c3aed;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -52,6 +53,7 @@
     --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
     --hover: color-mix(in srgb, #ffffff 6%, transparent);
     --live: #60a5fa;
+    --task: #a78bfa;
     color-scheme: dark;
   }
 }
@@ -78,6 +80,7 @@
   --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
   --hover: color-mix(in srgb, #ffffff 6%, transparent);
   --live: #60a5fa;
+  --task: #a78bfa;
   color-scheme: dark;
 }
 
@@ -131,6 +134,7 @@
   --color-sel: var(--sel);
   --color-hover: var(--hover);
   --color-live: var(--live);
+  --color-task: var(--task);
   --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 }
@@ -383,6 +387,73 @@ button {
   color: transparent;
   animation: hud-shimmer 2.1s linear infinite;
 }
+/* Une animation par geste de l'agent (les mêmes que sur iPhone). */
+.act * {
+  transform-box: view-box;
+}
+.act-write circle {
+  animation: act-hop 1.05s ease-in-out infinite;
+}
+.act-write circle:nth-of-type(2) {
+  animation-delay: 0.15s;
+}
+.act-write circle:nth-of-type(3) {
+  animation-delay: 0.3s;
+}
+.act-execute .cursor {
+  animation: act-blink 1s steps(1) infinite;
+}
+.act-read path {
+  animation: act-line 1s steps(1) infinite;
+}
+.act-read path:nth-of-type(2) {
+  animation-delay: -0.66s;
+}
+.act-read path:nth-of-type(3) {
+  animation-delay: -0.33s;
+}
+.act-search g {
+  animation: act-sweep 1.6s linear infinite;
+}
+.act-edit .pen {
+  animation: act-write 0.9s linear infinite;
+}
+.act-task .moon {
+  transform-origin: 9px 9px;
+  animation: act-turn 1.6s linear infinite;
+}
+.act-serve .wave {
+  transform-origin: 9px 9px;
+  animation: act-beacon 2.2s ease-out infinite;
+}
+@keyframes act-beacon {
+  0% { transform: scale(0.42); opacity: 0.8; }
+  100% { transform: scale(1.15); opacity: 0; }
+}
+@keyframes act-hop {
+  0%, 60%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-3.5px); }
+}
+@keyframes act-blink {
+  55% { opacity: 0; }
+}
+@keyframes act-line {
+  0% { opacity: 1; }
+  33%, 100% { opacity: 0.3; }
+}
+@keyframes act-sweep {
+  0%, 100% { transform: translate(1.8px, 0); }
+  25% { transform: translate(0, 1.8px); }
+  50% { transform: translate(-1.8px, 0); }
+  75% { transform: translate(0, -1.8px); }
+}
+@keyframes act-write {
+  from { transform: translateX(0); }
+  to { transform: translateX(6px); }
+}
+@keyframes act-turn {
+  to { transform: rotate(360deg); }
+}
 .thinking-orb {
   animation: hud-breathe 1.8s ease-in-out infinite;
 }
@@ -401,8 +472,9 @@ button {
   .dot-live,
   .thinking-orb,
   .shimmer-text,
-  .stream-live .prose-msg > :last-child::after {
-    animation: none;
+  .stream-live .prose-msg > :last-child::after,
+  .act * {
+    animation: none !important;
   }
   .shimmer-text {
     background: none;
@@ -449,6 +521,25 @@ button {
 @media (width < 48rem) {
   .desktop-fused nav > .bar {
     padding-top: 56px;
+  }
+}
+/* Sous macOS, les feux tricolores sont en haut à gauche (comme dans l'app Claude) : pas de marge à droite,
+   un espace en haut de la barre latérale, et à gauche de la barre principale quand la barre latérale est repliée. */
+.desktop-fused.desktop-mac {
+  --win-buttons: 0px;
+}
+.desktop-fused.desktop-mac nav {
+  padding-top: 34px;
+}
+.desktop-fused.desktop-mac .app-root > main:first-child > .bar {
+  padding-left: 82px;
+}
+@media (width < 48rem) {
+  .desktop-fused.desktop-mac nav > .bar {
+    padding-top: 8px;
+  }
+  .desktop-fused.desktop-mac .app-root > main > .bar {
+    padding-left: 82px;
   }
 }
 /* Le cockpit de cette machine : l'application y est connectée d'office, se déconnecter n'y a pas de sens. */
@@ -500,12 +591,11 @@ button {
 .hud-btn-neon {
   background: var(--ink);
   border: 1px solid var(--ink);
-  color: #0a0a0b;
+  color: var(--bg);
   transition: background 150ms ease, border-color 150ms ease, opacity 150ms ease;
 }
 .hud-btn-neon:hover:not(:disabled) {
-  background: #ffffff;
-  border-color: #ffffff;
+  background: color-mix(in srgb, var(--ink) 88%, var(--bg));
 }
 .hud-btn-neon:disabled {
   opacity: 0.3;

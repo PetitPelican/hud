@@ -22,6 +22,18 @@ test("finie pendant qu'on ne la regarde pas : point bleu, éteint à l'ouverture
   assert.equal(unread(s("a"), seen, false), false);
 });
 
+test("lue sur un autre appareil : le point s'éteint ici aussi", () => {
+  let seen: Seen = see({}, [s("a", "running")], none);
+  seen = see(seen, [s("a", "idle", 4)], none);
+  assert.equal(unread(s("a", "idle", 4), seen, false), true);
+  seen = see(seen, [{ ...s("a", "idle", 4), readSeq: 4 }], none);
+  assert.equal(unread(s("a", "idle", 4), seen, false), false);
+  // Du travail neuf depuis cette lecture : le point revient.
+  seen = see(seen, [{ ...s("a", "running", 5), readSeq: 4 }], none);
+  seen = see(seen, [{ ...s("a", "idle", 9), readSeq: 4 }], none);
+  assert.equal(unread(s("a", "idle", 9), seen, false), true);
+});
+
 test("finie sous les yeux : pas de point", () => {
   let seen: Seen = see({}, [s("a", "running")], ["a", null]);
   seen = see(seen, [s("a")], ["a", null]);

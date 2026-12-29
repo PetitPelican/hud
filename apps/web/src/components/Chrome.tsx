@@ -7,12 +7,13 @@ import { MoreMenu } from "./Menu.tsx";
 import { when } from "../lib/comfort.ts";
 import { ICONES_V } from "../lib/logo.ts";
 import { how } from "../lib/selection.ts";
-import { archivedRows, chatRows, compare, computeTree, foldRows, groupSessions, groupState, isDefault, pinnedRows, reorderIds, rowLabel, rowsState, sectionRows, sessionDot, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, sideWidth, type Row, type TreeMeta } from "../lib/groups.ts";
+import { archivedRows, chatRows, compare, computeTree, foldRows, followRows, groupSessions, groupState, isDefault, pinnedRows, reorderIds, rowLabel, rowsState, sectionRows, sessionDot, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, sideWidth, type Row, type TreeMeta } from "../lib/groups.ts";
 import { groupPages } from "../lib/pages.ts";
 import { RangementMenu } from "./Rangement.tsx";
 import { DRAG_SECTION, DRAG_SESSION, dropPatch, swap, type Target } from "../lib/glisser.ts";
 import { railByDefault, useStore, type Tab } from "../lib/store.ts";
 import { unread } from "../lib/seen.ts";
+import { ActivityGlyph } from "./ActivityGlyph.tsx";
 import { UsageGauge } from "./Sheets.tsx";
 import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.tsx";
 import { commitHint, nextStep, standingText } from "../lib/worktree.ts";
@@ -113,6 +114,11 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [more, setMore] = useState<string[]>([]);
   const [hoverFamily, setHoverFamily] = useState<string | null>(null);
   const fresh = (s: SessionSummary) => unread(s, seen, s.id === activeId || s.id === splitId);
+  // La ligne ouverte depuis « À suivre » y reste tant qu'on la regarde.
+  const [held, setHeld] = useState<string | null>(null);
+  const follow = chat ? [] : followRows(list, projects, fresh, held === activeId ? held : null);
+  const followed = new Set(follow.map((r) => r.s.id));
+  const elsewhere = (r: Row) => !followed.has(r.s.id);
   const needsEye = (r: Row) => r.s.id === activeId || r.s.id === splitId || r.s.status !== "idle" || fresh(r.s);
   const folded = (key: string, rows: Row[]) => {
     const all = more.includes(key);
@@ -229,6 +235,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           const h = e ? how(e) : "one";
           if (h === "one") {
             if (picked.sel.length) clearPick();
+            setHeld(followed.has(r.s.id) ? r.s.id : null);
             select(r.s.id);
           } else pickRow(r.s.id, h, order());
         }}
@@ -430,13 +437,20 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         <Pages />
       ) : (
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-48">
+        <QuotaResumeBanner />
         {groups.length === 0 && chats.length === 0 && pinned.length === 0 && shelved.length === 0 && ranged.every((x) => x.rows.length === 0) && (
           <p className="px-3 py-6 text-sm text-muted">{chat ? "Aucune conversation pour l'instant. Une conversation ne touche à aucun projet : l'agent répond, et n'écrit que ses propres pages." : "Aucune session pour l'instant."}</p>
         )}
-        {pinned.length > 0 && (
+        {follow.length > 0 && (
+          <section className="mb-3">
+            <h2 className={SECTION}>À suivre</h2>
+            {follow.map((r) => row(r))}
+          </section>
+        )}
+        {pinned.filter(elsewhere).length > 0 && (
           <section className="mb-3">
             <h2 className={SECTION}>Épinglées</h2>
-            {pinned.map((r) => row(r))}
+            {pinned.filter(elsewhere).map((r) => row(r))}
           </section>
         )}
         {chats.length > 0 && (
@@ -446,7 +460,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           </section>
         )}
         {/* Les sections, en blocs étagés subtils quand elles sont ouvertes, compactes quand repliées. */}
-        {ranged.map(({ sec, rows }) => {
+        {ranged.map(({ sec, rows: all }) => {
+          const rows = all.filter(elsewhere);
           if (rows.length === 0) return null; // une section vide ne prend pas de place (elle se gère dans les réglages)
           const state = rowsState(rows);
           return (
@@ -483,7 +498,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         })}
         <div className={over === "recents" ? LIT : ""} {...zone("recents", DRAG_SESSION, dropSession({ kind: "recents" }))}>
         {ranged.some((x) => x.rows.length > 0) && (groups.length > 0 || dragging) && <h2 className={SECTION}>Récents{dragging && groups.length === 0 ? " — lâcher ici pour sortir de la section" : ""}</h2>}
-        {groups.map((g) => {
+        {groups.map((all) => {
+          const g = { ...all, rows: all.rows.filter(elsewhere) };
+          if (g.rows.length === 0) return null;
           // Sans groupes : une seule liste, sans en-tête.
           if (!g.name) return <section key="tout" className="mb-3">{folded("g:", g.rows)}</section>;
           const closed = collapsed.includes(g.name);
@@ -632,7 +649,7 @@ function Pages() {
   if (pages === null) return <p className="px-5 py-6 text-sm text-muted">Lecture…</p>;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-24">
-      {pages.length === 0 && <p className="px-3 py-6 text-sm text-muted">Aucune page pour l'instant. Quand un agent écrit une page HTML, elle apparaît ici, et s'ouvre sans quitter HUD.</p>}
+      {pages.length === 0 && <p className="px-3 py-6 text-sm text-muted">Aucune page pour l'instant. Quand un agent écrit une page HTML ou un artefact, elle apparaît ici, et s'ouvre sans quitter HUD.</p>}
       {groups.map((g) => {
         const isClosed = Boolean(closed[g.id]);
         return (
@@ -744,18 +761,20 @@ function Glyph({ d, size = 16, plain = false }: { d: string; size?: number; plai
  */
 function StatusDot({ s, fresh = false }: { s: SessionSummary; fresh?: boolean }) {
   const kind = sessionDot(s, fresh);
+  const bgKind = s.tasks?.some((t) => t.kind !== "serve") ? "task" : s.tasks?.length ? "serve" : null;
+  if (bgKind && kind !== "waiting")
+    return (
+      <span className="flex shrink-0 items-center gap-1">
+        <ActivityGlyph kind={bgKind} />
+        {kind === "running" && <ActivityGlyph kind={s.doing ?? "think"} />}
+        {kind === "done" && <span className="h-2 w-2 rounded-full bg-live" role="img" aria-label="terminé, non lu" title="Terminé · pas encore lu" />}
+      </span>
+    );
   if (!kind) return null;
   if (kind === "waiting") {
     return <span className="h-2 w-2 shrink-0 rounded-full bg-accent" role="img" aria-label={STATUS[s.status] || "attend une réponse"} title={STATUS[s.status] || "Attend une réponse"} />;
   }
-  if (kind === "running") {
-    return (
-      <svg width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="en cours de travail" className="shrink-0 animate-spin text-muted">
-        <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.8" />
-        <path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      </svg>
-    );
-  }
+  if (kind === "running") return <ActivityGlyph kind={s.doing ?? "think"} />;
   if (kind === "done") {
     return <span className="h-2 w-2 shrink-0 rounded-full bg-live" role="img" aria-label="terminé, non lu" title="Terminé · pas encore lu" />;
   }
@@ -1315,5 +1334,37 @@ export function Login() {
         </button>
       </form>
     </main>
+  );
+}
+
+function QuotaResumeBanner() {
+  const sessions = useStore((s) => s.sessions);
+  const resumeQuotaStopped = useStore((s) => s.resumeQuotaStopped);
+  const [busy, setBusy] = useState(false);
+  const stopped = Object.values(sessions).filter((s) => !s.archived && s.halted === "limit");
+  if (stopped.length === 0) return null;
+  const count = stopped.length;
+  const title = count > 1 ? `${count} agents arrêtés par quota` : "1 agent arrêté par quota";
+  return (
+    <div className="mb-2.5 rounded-xl border border-accent/25 bg-accent/10 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-xs font-semibold text-accent-text">{title}</div>
+          <div className="truncate text-[11px] text-muted">{busy ? "Relance en cours…" : "Relancer sur leurs sujets"}</div>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await resumeQuotaStopped();
+            setBusy(false);
+          }}
+          className="shrink-0 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-bg transition hover:opacity-85 disabled:opacity-40"
+        >
+          {busy ? "…" : "Relancer"}
+        </button>
+      </div>
+    </div>
   );
 }

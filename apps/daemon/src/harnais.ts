@@ -229,7 +229,7 @@ const BUILTIN_PROFILES: HarnaisProfileSheet[] = [
     summary: "Conçoit, développe et vérifie une application complète avec tests et mémoire structurée.",
     profileClass: "executant",
     harnaisProfil: "developpeur",
-    contextWindow: 250_000,
+    contextWindow: 300_000,
     skillsCount: 9,
     recommendedTools: ["navigateur", "recherche web", "sous-agents", "envoi de fichiers"],
   },
@@ -241,7 +241,7 @@ const BUILTIN_PROFILES: HarnaisProfileSheet[] = [
     summary: "Conseiller transverse (juridique, finance, stratégie, CTO) avec fiches métier libres et garde de mémorisation.",
     profileClass: "conseiller",
     harnaisProfil: "expert",
-    contextWindow: 400_000,
+    contextWindow: 300_000,
     skillsCount: 3,
     recommendedTools: ["recherche web", "envoi de fichiers"],
   },
@@ -253,7 +253,7 @@ const BUILTIN_PROFILES: HarnaisProfileSheet[] = [
     summary: "Vérifie les livrables, audite les risques et centralise les questions pour éviter le bruit.",
     profileClass: "conseiller",
     harnaisProfil: "developpeur",
-    contextWindow: 400_000,
+    contextWindow: 300_000,
     skillsCount: 7,
     recommendedTools: ["recherche web", "navigateur", "sous-agents", "envoi de fichiers"],
   },
@@ -265,7 +265,7 @@ const BUILTIN_PROFILES: HarnaisProfileSheet[] = [
     summary: "Gère le code serveur, la CI/CD et les déploiements encadrés par la garde de Production.",
     profileClass: "executant",
     harnaisProfil: "developpeur",
-    contextWindow: 250_000,
+    contextWindow: 300_000,
     skillsCount: 9,
     recommendedTools: ["recherche web", "sous-agents"],
   },
@@ -277,7 +277,7 @@ const BUILTIN_PROFILES: HarnaisProfileSheet[] = [
     summary: "Construit les rapports décisionnels, valide les données et documente chaque chiffre.",
     profileClass: "executant",
     harnaisProfil: "developpeur",
-    contextWindow: 250_000,
+    contextWindow: 300_000,
     skillsCount: 3,
     recommendedTools: ["recherche web", "envoi de fichiers"],
   },
@@ -595,7 +595,7 @@ function readProfileSheets(profilsDir: string | null): HarnaisProfileSheet[] {
               : detectProfileClass(id, profilsDir);
       const winRaw = (fm["fenetre-compactage"] ?? "").split(" #")[0]!.trim();
       const winNum = Number(winRaw);
-      const contextWindow = Number.isFinite(winNum) && winNum > 0 ? winNum : profileClass === "conseiller" ? 400_000 : 250_000;
+      const contextWindow = Number.isFinite(winNum) && winNum > 0 ? winNum : 300_000;
       const skillsMatches = fmRaw.match(/^\s+-\s+\S+/gm);
       const skillsCount = skillsMatches ? skillsMatches.length : 0;
       const tools = parseOutilsFromFrontmatter(text);

@@ -2,7 +2,7 @@
 // Chaque compte garde son identifiant et sa configuration isolée sans jamais lire ni stocker
 // de jeton OAuth : seuls les répertoires/noms de profils sont persistés dans account-profiles.json.
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ProviderId, Usage } from "../../../packages/protocol/src/index.ts";
@@ -16,12 +16,87 @@ export type AccountProfile = {
   /** Pour Antigravity : null = compte par défaut ; sinon nom/email passé dans AGY_ACCOUNT. */
   agyAccount: string | null;
   createdAt: number;
+  /** Profil trouvé tout seul sur la machine (dossier Claude déjà connecté, ex. ~/.claude-pro). */
+  discovered?: boolean;
+  /** L'adresse connectée, quand la machine la dit. */
+  email?: string;
 };
 
 export type AccountProfilesState = {
   active: Record<ProviderId, string>;
   profiles: AccountProfile[];
+  /** Profils découverts que l'humain a retirés : on ne les remontre pas. */
+  hidden?: string[];
 };
+
+/** Le compte connecté dans un dossier de configuration Claude Code (lu dans `.claude.json`, jamais de jeton). */
+function claudeAccountIn(dir: string): { email: string; org: string | null; uuid: string | null } | null {
+  try {
+    const j = JSON.parse(readFileSync(join(dir, ".claude.json"), "utf8"));
+    const a = j?.oauthAccount;
+    const email = typeof a?.emailAddress === "string" && a.emailAddress ? a.emailAddress : null;
+    if (!email) return null;
+    return { email, org: typeof a?.organizationName === "string" && a.organizationName ? a.organizationName : null, uuid: typeof a?.accountUuid === "string" ? a.accountUuid : null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Les autres comptes Claude Code déjà connectés sur la machine : dossiers `~/.claude-*` (le profil
+ * qu'on lance avec `CLAUDE_CONFIG_DIR=~/.claude-pro claude`) dont `.claude.json` porte un compte
+ * différent de celui de `~/.claude`. Un dossier par adresse, le plus récemment utilisé.
+ */
+export function discoverClaudeConfigDirs(home: string = homedir()): AccountProfile[] {
+  const main = claudeAccountIn(home) ?? claudeAccountIn(join(home, ".claude"));
+  let names: string[];
+  try {
+    names = readdirSync(home);
+  } catch {
+    return [];
+  }
+  const found = new Map<string, { dir: string; at: number; acct: { email: string; org: string | null } }>();
+  for (const name of names) {
+    if (!/^\.claude-[\w.-]+$/.test(name)) continue;
+    const dir = join(home, name);
+    try {
+      if (lstatSync(dir).isSymbolicLink() || !statSync(dir).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    const acct = claudeAccountIn(dir);
+    if (!acct) continue;
+    if (main && acct.email.toLowerCase() === main.email.toLowerCase() && acct.org === main.org) continue;
+    let at = 0;
+    try {
+      at = statSync(join(dir, ".claude.json")).mtimeMs;
+    } catch {
+      /* garde 0 */
+    }
+    const key = `${acct.email.toLowerCase()}|${acct.org ?? ""}`;
+    const prev = found.get(key);
+    if (!prev || at > prev.at) found.set(key, { dir, at, acct });
+  }
+  return [...found.values()]
+    .sort((a, b) => a.dir.localeCompare(b.dir))
+    .map(({ dir, acct }) => ({
+      id: `claude-dir-${dir.split(/[\\/]/).pop()!.replace(/^\.claude-/, "").replace(/[^\w-]/g, "-")}`,
+      provider: "claude" as const,
+      label: acct.org ? `${acct.org} · ${acct.email}` : acct.email,
+      configDir: dir,
+      agyAccount: null,
+      createdAt: 0,
+      discovered: true,
+      email: acct.email,
+    }));
+}
+
+/** Le nom du compte principal : « Perso », ou son organisation quand c'est une vraie (Claude en donne une à chacun, « … 's Organization »). */
+export function mainClaudeAccount(home: string = homedir()): { label: string; email: string } | null {
+  const a = claudeAccountIn(home) ?? claudeAccountIn(join(home, ".claude"));
+  if (!a) return null;
+  return { label: `${!a.org || /['’]s Organization$/i.test(a.org) ? "Perso" : a.org} · ${a.email}`, email: a.email };
+}
 
 const DEFAULT_CLAUDE: AccountProfile = {
   id: "claude-default",
@@ -45,10 +120,36 @@ export class AccountProfileStore {
   private readonly file: string;
   private readonly baseDir: string;
   private readonly usageCache = new Map<string, Usage>();
+  private readonly discover: () => AccountProfile[];
 
-  constructor(dataDir: string) {
+  private readonly main: () => { label: string; email: string } | null;
+
+  constructor(dataDir: string, discover: () => AccountProfile[] = () => discoverClaudeConfigDirs(), main = () => mainClaudeAccount()) {
+    this.main = main;
     this.baseDir = dataDir;
     this.file = join(dataDir, "account-profiles.json");
+    this.discover = discover;
+  }
+
+  /** Ajoute les comptes Claude déjà connectés sur la machine que la liste ne connaît pas encore. */
+  private withDiscovered(state: AccountProfilesState): AccountProfilesState {
+    const hidden = new Set(state.hidden ?? []);
+    const real = (p: string) => {
+      try {
+        return realpathSync(p);
+      } catch {
+        return p;
+      }
+    };
+    const knownDirs = new Set(state.profiles.map((p) => p.configDir).filter((d): d is string => Boolean(d)).map(real));
+    let found: AccountProfile[] = [];
+    try {
+      found = this.discover();
+    } catch {
+      found = [];
+    }
+    const extra = found.filter((p) => !hidden.has(p.id) && !state.profiles.some((q) => q.id === p.id) && !knownDirs.has(real(p.configDir ?? "")));
+    return extra.length ? { ...state, profiles: [...state.profiles, ...extra] } : state;
   }
 
   private readState(): AccountProfilesState {
@@ -56,12 +157,16 @@ export class AccountProfileStore {
       active: { claude: DEFAULT_CLAUDE.id, antigravity: DEFAULT_AGY.id },
       profiles: [DEFAULT_CLAUDE, DEFAULT_AGY],
     };
-    if (!existsSync(this.file)) return fallback;
+    if (!existsSync(this.file)) return this.withDiscovered(fallback);
     try {
       const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AccountProfilesState>;
-      const list = Array.isArray(parsed.profiles) ? parsed.profiles.filter((p): p is AccountProfile => Boolean(p && p.id && p.provider && p.label)) : [];
+      const hidden = Array.isArray(parsed.hidden) ? parsed.hidden.filter((h): h is string => typeof h === "string") : [];
+      // Les profils découverts ne sont pas gardés dans le fichier : on les retrouve à chaque lecture.
+      const list = Array.isArray(parsed.profiles) ? parsed.profiles.filter((p): p is AccountProfile => Boolean(p && p.id && p.provider && p.label && !p.discovered)) : [];
       if (!list.some((p) => p.id === DEFAULT_CLAUDE.id)) list.unshift(DEFAULT_CLAUDE);
       if (!list.some((p) => p.id === DEFAULT_AGY.id)) list.push(DEFAULT_AGY);
+      const merged = this.withDiscovered({ active: { claude: DEFAULT_CLAUDE.id, antigravity: DEFAULT_AGY.id }, profiles: list, hidden });
+      list.splice(0, list.length, ...merged.profiles);
       const claudeActive =
         typeof parsed.active?.claude === "string" && list.some((p) => p.id === parsed.active!.claude && p.provider === "claude")
           ? parsed.active.claude
@@ -70,19 +175,24 @@ export class AccountProfileStore {
         typeof parsed.active?.antigravity === "string" && list.some((p) => p.id === parsed.active!.antigravity && p.provider === "antigravity")
           ? parsed.active.antigravity
           : DEFAULT_AGY.id;
-      return { active: { claude: claudeActive, antigravity: agyActive }, profiles: list };
+      return { active: { claude: claudeActive, antigravity: agyActive }, profiles: list, ...(hidden.length ? { hidden } : {}) };
     } catch {
-      return fallback;
+      return this.withDiscovered(fallback);
     }
   }
 
   private writeState(state: AccountProfilesState): void {
     mkdirSync(this.baseDir, { recursive: true });
-    writeFileSync(this.file, JSON.stringify(state, null, 2) + "\n", "utf8");
+    const toSave: AccountProfilesState = { ...state, profiles: state.profiles.filter((p) => !p.discovered) };
+    writeFileSync(this.file, JSON.stringify(toSave, null, 2) + "\n", "utf8");
   }
 
   state(): AccountProfilesState {
-    return this.readState();
+    const st = this.readState();
+    const main = this.main();
+    if (!main) return st;
+    // « Compte principal » ne dit pas lequel : son vrai nom, sauf si l'humain lui en a donné un.
+    return { ...st, profiles: st.profiles.map((p) => (p.id === DEFAULT_CLAUDE.id ? { ...p, label: p.label === DEFAULT_CLAUDE.label ? main.label : p.label, email: main.email } : p)) };
   }
 
   get(id: string): AccountProfile | null {
@@ -160,6 +270,8 @@ export class AccountProfileStore {
     const found = st.profiles.find((p) => p.id === id);
     if (!found) return false;
     st.profiles = st.profiles.filter((p) => p.id !== id);
+    // Un compte découvert sur la machine n'est jamais effacé du disque : on cesse seulement de le montrer.
+    if (found.discovered) st.hidden = [...new Set([...(st.hidden ?? []), id])];
     if (st.active[found.provider] === id) {
       st.active[found.provider] = found.provider === "claude" ? DEFAULT_CLAUDE.id : DEFAULT_AGY.id;
     }
@@ -175,4 +287,35 @@ export class AccountProfileStore {
   cachedUsages(): Record<string, Usage> {
     return Object.fromEntries(this.usageCache.entries());
   }
+}
+
+/**
+ * Le nom court de l'abonnement d'un agent. `dir` : le compte Claude relevé sur lui (« » : celui de la
+ * machine) ; sans relevé, le compte actif. Gardé une minute : la liste des agents le demande sans arrêt.
+ */
+export function accountNames(store: AccountProfileStore, home: string = homedir(), now: () => number = Date.now) {
+  const kept = new Map<string, { at: number; name: string | undefined }>();
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const read = (provider: ProviderId, dir: string | undefined) => {
+    const main = join(home, ".claude");
+    const profile =
+      provider === "claude" && dir !== undefined
+        ? store.state().profiles.find((p) => p.provider === "claude" && real(p.configDir ?? main) === real(dir || main))
+        : store.state().profiles.find((p) => p.id === store.activeProfile(provider).id);
+    return profile?.label.split(" · ")[0];
+  };
+  return (provider: ProviderId, dir: string | undefined): string | undefined => {
+    const key = `${provider}|${dir ?? "?"}`;
+    const hit = kept.get(key);
+    if (hit && now() - hit.at < 60_000) return hit.name;
+    const name = read(provider, dir);
+    kept.set(key, { at: now(), name });
+    return name;
+  };
 }

@@ -17,6 +17,8 @@ let store: Store;
 let mgr: SessionManager | undefined;
 let events: NormalizedEvent[];
 
+const AUTRE = { id: "pair", title: "autre session", kind: "message" as const };
+
 function manager(o: { questionDeferMs?: number; outsideTurnIdleMs?: number }): SessionManager {
   const m = new SessionManager(store, {
     roots: [dir],
@@ -108,7 +110,7 @@ test("la fin de tour que l'agent annonce (proposition du message suivant) remet 
   await mgr.prompt(s.id, "pair question suggère");
   await until(of("turn_complete"));
   await until(of("question_request"));
-  await mgr.prompt(s.id, "message de l'humain"); // la question tient l'agent : le message attend
+  await mgr.prompt(s.id, "message d'un pair", [], AUTRE); // la question tient l'agent : le message attend
   const file = (await until(of("message_queued"))) as any;
   const t0 = Date.now();
   const sugg = (await until(of("suggestion"))) as any;
@@ -119,7 +121,7 @@ test("la fin de tour que l'agent annonce (proposition du message suivant) remet 
   assert.match(avis.payload.text, /a fini/);
   await until((e) => e.type === "message_unqueued" && (e.payload as any).queueId === file.payload.queueId && (e.payload as any).reason === "sent");
   await until((e) => e.type === "turn_complete" && e.seq > avis.seq);
-  assert.match(texts(), /reçu : message de l'humain/);
+  assert.match(texts(), /message d'un pair/);
 });
 
 test("TÉMOIN : une liste de propositions vide n'est pas une fin de tour (l'ACP la demande aussi quand un travail commence)", async () => {
@@ -140,7 +142,7 @@ test("une autorisation demandée hors HUD attend l'humain sans limite ; après s
   await until(of("turn_complete"));
   const p = (await until(of("permission_request"))) as any;
   assert.equal(mgr.get(s.id)!.status, "waiting_permission");
-  await mgr.prompt(s.id, "message de l'humain");
+  await mgr.prompt(s.id, "message d'un pair", [], AUTRE);
   const file = (await until(of("message_queued"))) as any;
   await pause(700);
   assert.equal(mgr.get(s.id)!.status, "waiting_permission", "une demande ouverte n'est jamais balayée");
@@ -187,4 +189,14 @@ test("TÉMOIN : un travail hors HUD sans question ni autorisation laisse la sess
 test("le délai par défaut du chien de garde est de 3 minutes", async () => {
   const mod = (await import("../src/sessions.ts")) as Record<string, unknown>;
   assert.equal(mod.OUTSIDE_TURN_IDLE_MS, 3 * 60_000);
+});
+
+test("pendant un tour hors de HUD, le message de l'humain n'attend pas la question : elle est retirée et il part", async () => {
+  mgr = manager({ questionDeferMs: 60_000, outsideTurnIdleMs: 60_000 });
+  const s = await mgr.create({ provider: "claude", cwd: dir });
+  await mgr.prompt(s.id, "pair question");
+  await until(of("question_request"));
+  await mgr.prompt(s.id, "plus urgent");
+  await until(of("question_resolved"));
+  await until((e) => e.type === "message_unqueued" && (e.payload as any).reason === "sent", 3000);
 });

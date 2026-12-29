@@ -2,6 +2,8 @@
 // le lancer en processus fils, attendre qu'il réponde, l'arrêter proprement.
 import { fork, type ChildProcess } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { SERVICE, type Probe } from "./plan.ts";
 
 type Get = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
@@ -54,7 +56,13 @@ export type Launched = {
  * le canal se ferme et le service s'arrête de lui-même.
  */
 export function launch(opts: { entry: string; port: number; env?: NodeJS.ProcessEnv; log?: (line: string) => void; start?: typeof fork }): Launched {
-  const env = { ...(opts.env ?? process.env), COCKPIT_PORT: String(opts.port) };
+  const baseEnv: NodeJS.ProcessEnv = { ...(opts.env ?? process.env), COCKPIT_PORT: String(opts.port) };
+  if (process.platform === "darwin") {
+    const extra = ["/opt/homebrew/bin", join(homedir(), ".local", "bin"), "/usr/local/bin"];
+    const current = (baseEnv.PATH ?? "").split(":").filter(Boolean);
+    baseEnv.PATH = [...new Set([...extra, ...current])].join(":");
+  }
+  const env = baseEnv;
   const child = (opts.start ?? fork)(opts.entry, [], { env, stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true });
   const log = opts.log;
   for (const out of [child.stdout, child.stderr]) {

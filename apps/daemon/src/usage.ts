@@ -28,12 +28,12 @@ function zoneOffset(zone: string, at: number): number | null {
 
 /**
  * Le moment d'une remise à zéro tel que le connecteur l'écrit (« Dec 9, 9:00 PM
- * GMT+1 »), ou Claude Code lui-même (« Dec 11, 2:19pm (Europe/Paris) », et « Dec 27, 6am » pour une heure ronde) : en
+ * GMT+1 »), ou Claude Code lui-même (« Dec 11, 2:19pm (Europe/Paris) », « Dec 27, 6am » pour une heure ronde, « Dec 29 at 11am » depuis la 2.1.355) : en
  * anglais, sans année ; `null` s'il ne se lit pas. L'année est celle qui met ce
  * moment dans les jours qui viennent. Sans fuseau lisible : l'heure de la machine.
  */
 export function readReset(text: string, now = Date.now()): number | null {
-  const m = /^([A-Z][a-z]{2}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?\s?(AM|PM|am|pm)(?:\s+(?:GMT|UTC)(?:([+-])(\d{1,2})(?::?(\d{2}))?)?)?/.exec(text.trim());
+  const m = /^([A-Z][a-z]{2}) (\d{1,2})(?:,| at) (\d{1,2})(?::(\d{2}))?\s?(AM|PM|am|pm)(?:\s+(?:GMT|UTC)(?:([+-])(\d{1,2})(?::?(\d{2}))?)?)?/.exec(text.trim());
   if (!m) return null;
   const month = MONTHS.indexOf(m[1]!);
   if (month < 0) return null;
@@ -67,7 +67,7 @@ const unescape = (s: string) => s.replace(/\\(.)/g, "$1");
  * Relit le texte de `/usage` : le forfait, et chaque limite avec sa part utilisée
  * et sa remise à zéro. Deux écritures : celle du connecteur (Markdown, son relevé
  * structuré), et celle de Claude Code qu'il passe telle quelle quand ce relevé lui
- * manque (« Current session: 27% used · resets … »).
+ * manque (« Current session: 27% used · 16m of 5h · resets … »).
  */
 export function parseUsage(markdown: string, now = Date.now()): { plan: string | null; limits: UsageLimit[] } {
   const plan = /^> Claude (.+?) subscription usage\s*$/m.exec(markdown)?.[1];
@@ -286,6 +286,8 @@ export function parseAntigravityUsage(raw: string, now = Date.now()): { plan: st
           if (!g || typeof g !== "object") continue;
           const go = g as Record<string, unknown>;
           const gLabel = typeof go.name === "string" && go.name.trim() ? agyGroupLabel(go.name) : null;
+          // Sous Antigravity, seuls les quotas Google / Gemini comptent (26/12) : Claude & GPT écarté.
+          if (gLabel === "Claude & GPT") continue;
           const buckets = Array.isArray(go.buckets) ? go.buckets : Array.isArray(go.limits) ? go.limits : [];
           for (const b of buckets) {
             if (b && typeof b === "object") pushBucket(b, gLabel);

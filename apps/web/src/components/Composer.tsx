@@ -2,10 +2,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { completeCommand, matchCommands, shortDescription, slashQuery } from "../lib/commands.ts";
 import { modeKey, resolvePermissionShortcut } from "../lib/comfort.ts";
-import { applyMention, MAX_IMAGES, mentionQuery, splitPath, stillMatching } from "../lib/compose.ts";
+import { applyMention, attachmentUrl, MAX_IMAGES, mentionQuery, splitPath, stillMatching } from "../lib/compose.ts";
 import { imageFiles, prepareImage, type Draft } from "../lib/images.ts";
 import { formatBytes, MAX_TEXT_FILES, packTextFiles, prepareTextFile, type TextDraft } from "../lib/textfiles.ts";
-import { useStore } from "../lib/store.ts";
+import { remoteUrl, useStore } from "../lib/store.ts";
 import { ecrireTexte, lireTexte, piecesDe, rangerPieces, type Pieces } from "../lib/brouillons.ts";
 import { ecart, placeAuLacher } from "../lib/reordonner.ts";
 import { PlusMenu } from "./PlusMenu.tsx";
@@ -156,8 +156,11 @@ function AskCard({ p, active }: { p: Permission; active: boolean }) {
           const allow = o.kind === "allow_once";
           const deny = o.kind.startsWith("reject");
           const isPrimaryAllow = active && o.optionId === primaryAllowId;
-          const badge = isPrimaryAllow ? "Ctrl+↵" : KEYS[o.kind];
-          const hintTitle = isPrimaryAllow ? `${LABEL[o.kind] ?? o.name} (Ctrl+Entrée ou ${KEYS[o.kind] ?? "Y"})` : undefined;
+          // Lue à l'écran d'un terminal, chaque choix « toujours » fait autre chose : son vrai nom, et la touche au premier seul.
+          const onScreen = p.requestId.startsWith("tty_");
+          const label = onScreen ? o.name : (LABEL[o.kind] ?? o.name);
+          const badge = isPrimaryAllow ? "Ctrl+↵" : onScreen && p.options.find((x) => x.kind === o.kind) !== o ? undefined : KEYS[o.kind];
+          const hintTitle = isPrimaryAllow ? `${label} (Ctrl+Entrée ou ${KEYS[o.kind] ?? "Y"})` : undefined;
           return (
             <button
               key={o.optionId}
@@ -167,7 +170,7 @@ function AskCard({ p, active }: { p: Permission; active: boolean }) {
                 allow ? "hud-btn-neon" : deny ? "border border-line hover:bg-surface" : "border border-line hover:bg-surface"
               }`}
             >
-              {LABEL[o.kind] ?? o.name}
+              {label}
               {badge && (
                 <kbd className={`hidden rounded px-1.5 py-0.5 font-mono text-2xs sm:inline ${allow ? "border border-transparent bg-sel text-accent-text" : "bg-surface text-muted"}`}>{badge}</kbd>
               )}
@@ -266,6 +269,24 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
   const [expanded, setExpanded] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const editRef = useRef<HTMLTextAreaElement>(null);
+  // La correction en cours : les images qu'on ajoute, et celles qu'on retire.
+  const [added, setAdded] = useState<Draft[]>([]);
+  const [dropped, setDropped] = useState<string[]>([]);
+  const [preview, setPreview] = useState<{ images: { src: string; name: string }[]; at: number } | null>(null);
+  const ajout = useRef<HTMLInputElement>(null);
+  const sessionId = useStore((s) => s.activeId);
+  const vues = (q: Queued) => (q.attachments ?? []).map((a) => ({ id: a.id, src: remoteUrl(attachmentUrl(sessionId ?? "", a.id)), name: a.name ?? "image.png" }));
+  const joindre = async (files: File[], already: number) => {
+    for (const [n, f] of files.entries()) {
+      try {
+        const d = await prepareImage(f, already + n);
+        setAdded((now) => [...now, d]);
+      } catch (e) {
+        useStore.getState().set({ notice: (e as Error).message });
+        break;
+      }
+    }
+  };
 
   useEffect(() => {
     const el = editRef.current;
@@ -277,6 +298,8 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
   const startEdit = (q: Queued) => {
     setEditing(q.queueId);
     setDraft(q.text);
+    setAdded([]);
+    setDropped([]);
     requestAnimationFrame(() => {
       const el = editRef.current;
       if (!el) return;
@@ -286,7 +309,9 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
   };
   const saveEdit = (q: Queued) => {
     const next = draft.trim();
-    if (next || (q.attachments?.length ?? 0) > 0) editQueued(q.queueId, next);
+    const kept = (q.attachments ?? []).filter((a) => !dropped.includes(a.id)).length;
+    // Non parti (service muet) : la correction reste ouverte, rien n'est perdu.
+    if ((next || kept + added.length > 0) && !editQueued(q.queueId, next, added.map((d) => ({ mimeType: d.mimeType, data: d.data, ...(d.name ? { name: d.name } : {}) })), dropped)) return;
     setEditing(null);
   };
 
@@ -309,6 +334,19 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
     if (geste && geste.arrivee !== geste.depart) moveQueued(geste.id, geste.arrivee);
     setGeste(null);
   };
+
+  const vignette = (src: string, name: string, open: () => void, remove?: () => void, key: string = src) => (
+    <span key={key} className="relative shrink-0">
+      <button type="button" onClick={open} title="Cliquer pour agrandir" className="block cursor-zoom-in overflow-hidden rounded-lg border border-line hover:border-muted/50">
+        <img src={src} alt={name} className="block h-12 w-12 object-cover" />
+      </button>
+      {remove && (
+        <button type="button" onClick={remove} aria-label="Retirer l'image" title="Retirer l'image" className="absolute -top-1.5 -right-1.5 grid h-5 w-5 place-items-center rounded-full border border-line bg-raised text-muted hover:text-ink">
+          <Cross />
+        </button>
+      )}
+    </span>
+  );
 
   return (
     <div aria-label="File d'attente des messages" className="overflow-hidden rounded-2xl border border-line bg-raised">
@@ -380,8 +418,41 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
                       saveEdit(q);
                     }}
                   >
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                      {vues(q)
+                        .filter((v) => !dropped.includes(v.id))
+                        .map((v, k, all) => vignette(v.src, v.name, () => setPreview({ images: all, at: k }), () => setDropped((now) => [...now, v.id])))}
+                      {added.map((d, k) => vignette(d.url, d.name ?? "image.png", () => setPreview({ images: added.map((x) => ({ src: x.url, name: x.name ?? "image.png" })), at: k }), () => setAdded((now) => now.filter((x) => x.key !== d.key)), d.key))}
+                      <button
+                        type="button"
+                        onClick={() => ajout.current?.click()}
+                        aria-label="Ajouter une image"
+                        title="Ajouter une image (ou la coller dans le texte)"
+                        className="grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-dashed border-line text-lg text-muted hover:bg-hover hover:text-ink"
+                      >
+                        +
+                      </button>
+                      <input
+                        ref={ajout}
+                        type="file"
+                        accept="image/png,image/jpeg,image/gif,image/webp"
+                        multiple
+                        hidden
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files ?? []);
+                          e.target.value = "";
+                          void joindre(files, vues(q).length - dropped.length + added.length);
+                        }}
+                      />
+                    </div>
                     <textarea
                       ref={editRef}
+                      onPaste={(e) => {
+                        const files = imageFiles(e.clipboardData);
+                        if (!files.length) return;
+                        e.preventDefault();
+                        void joindre(files, vues(q).length - dropped.length + added.length);
+                      }}
                       rows={2}
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
@@ -416,21 +487,22 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
                         <EtiquetteAuteur from={q.from} info={Boolean(q.info)} />
                       </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(isExp ? null : q.queueId)}
-                      onDoubleClick={() => startEdit(q)}
-                      title={q.info && q.from ? titreInformation(q.from.title) : isExp ? "Replier" : "Cliquer pour déplier tout le message (double-clic pour modifier)"}
-                      className={`min-w-0 flex-1 text-left ${q.info ? "text-muted" : ""} ${isExp ? "py-1 whitespace-pre-wrap break-words leading-relaxed" : "truncate"}`}
-                    >
-                      {q.text}
-                      {n > 0 && (
-                        <span className="text-muted">
-                          {q.text ? " · " : ""}
-                          {n} image{n > 1 ? "s" : ""}
-                        </span>
-                      )}
-                    </button>
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => setExpanded(isExp ? null : q.queueId)}
+                        onDoubleClick={() => startEdit(q)}
+                        title={q.info && q.from ? titreInformation(q.from.title) : isExp ? "Replier" : "Cliquer pour déplier tout le message (double-clic pour modifier)"}
+                        className={`block w-full text-left ${q.info ? "text-muted" : ""} ${isExp ? "py-1 whitespace-pre-wrap break-words leading-relaxed" : "truncate"}`}
+                      >
+                        {q.text || (
+                          <span className="text-muted">
+                            {n} image{n > 1 ? "s" : ""}
+                          </span>
+                        )}
+                      </button>
+                      {n > 0 && <div className="flex flex-wrap gap-1.5 py-1">{vues(q).map((v, k, all) => vignette(v.src, v.name, () => setPreview({ images: all, at: k })))}</div>}
+                    </div>
                     <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
                       <button
                         type="button"
@@ -507,6 +579,7 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
           })}
         </ul>
       )}
+      {preview && <ImageLightbox images={preview.images} startIndex={preview.at} onClose={() => setPreview(null)} />}
     </div>
   );
 }
@@ -515,7 +588,9 @@ export function Composer({ session, running, pending, asks, agents = 0, suggesti
   const { modes, forgetMode } = useStore();
   // La question choisie dans le panneau de droite passe devant ; sinon, la première posée.
   const askFocus = useStore((s) => s.askFocus);
-  const shownAsk = asks.find((a) => a.requestId === askFocus) ?? asks[0];
+  const sentAsks = useStore((s) => s.sentAsks);
+  const open = asks.filter((a) => !sentAsks.includes(a.requestId));
+  const shownAsk = open.find((a) => a.requestId === askFocus) ?? open[0];
   const { providers, projects, draftProvider, draftCwd, draftIsolate, draftChat, ctrlEnter, agentPrefs, send, cancel, set, connected, files } = useStore();
   const draftKey = session?.id ?? "__new__";
   // Le message en cours appartient à SA session : l'état porte la session à laquelle il est
@@ -732,7 +807,7 @@ export function Composer({ session, running, pending, asks, agents = 0, suggesti
           <PermissionCard key={p.requestId} p={p} active={idx === 0} />
         ))}
         {/* Une autorisation en attente passe devant : la question vient après elle. */}
-        {pending.length === 0 && shownAsk && <QuestionCard key={shownAsk.requestId} a={shownAsk} more={asks.length - 1} />}
+        {pending.length === 0 && shownAsk && <QuestionCard key={shownAsk.requestId} a={shownAsk} more={open.length - 1} />}
         {(queued.length > 0 || queuePaused) && <Waiting queued={queued} paused={queuePaused} running={running} />}
         {/* Les sous-agents lancés par l'agent, en gris au-dessus de la saisie, comme dans l'app Claude. */}
         {running && agents > 0 && (
@@ -946,9 +1021,9 @@ export function Composer({ session, running, pending, asks, agents = 0, suggesti
             {(!running || ready) && (
               <button
                 onClick={() => void submit()}
-                disabled={!ready || busy || !connected}
+                disabled={!ready || busy || (!connected && !session)}
                 aria-label={running || queuePaused ? "Ajouter à la file d'attente" : "Envoyer"}
-                title={!connected ? "Service injoignable" : queuePaused ? "Empiler dans la file en pause" : running ? "Ajouter à la file d'attente : partira dès la fin du tour" : "Envoyer"}
+                title={!connected ? "Service injoignable : partira au retour du réseau" : queuePaused ? "Empiler dans la file en pause" : running ? "Ajouter à la file d'attente : partira dès la fin du tour" : "Envoyer"}
                 className={`hud-btn-neon-round grid h-9 w-9 shrink-0 place-items-center rounded-full ${ready ? "" : "invisible"}`}
               >
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>

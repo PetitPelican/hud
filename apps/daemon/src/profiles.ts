@@ -9,9 +9,9 @@ const SETTING_KEY = "context_policy_v1";
 
 export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
   categories: {
-    conseiller: { maxContextTokens: 400_000, autoCompact: true, idleCompactMinutes: null },
-    executant: { maxContextTokens: 250_000, autoCompact: true, idleCompactMinutes: null },
-    autre: { maxContextTokens: null, autoCompact: true, idleCompactMinutes: null },
+    conseiller: { maxContextTokens: 300_000, autoCompact: true, idleCompactMinutes: null },
+    executant: { maxContextTokens: 300_000, autoCompact: true, idleCompactMinutes: null },
+    autre: { maxContextTokens: 300_000, autoCompact: true, idleCompactMinutes: null },
   },
   agents: {},
 };
@@ -174,13 +174,17 @@ export function listAgentProfiles(policy: ContextPolicy, projects: Project[]): A
 
 /** Variables d'environnement à appliquer au processus Claude Code (sans toucher aux fichiers du projet). */
 export function claudeContextEnv(resolved: Pick<ResolvedAgentPolicy, "maxContextTokens" | "autoCompact">, model?: string | null): Record<string, string | undefined> {
-  if (!resolved.autoCompact) {
-    return { DISABLE_AUTO_COMPACT: "1", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: undefined };
+  const clear = { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: undefined };
+  if (!resolved.autoCompact) return { ...clear, DISABLE_AUTO_COMPACT: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined };
+  // La fenêtre seule : un pourcentage en plus s'y appliquerait encore (30 % de 300 k, mesuré le 29/12).
+  const window = resolved.maxContextTokens === null ? undefined : String(Math.max(100_000, resolved.maxContextTokens));
+  return { ...clear, DISABLE_AUTO_COMPACT: undefined, CLAUDE_CODE_AUTO_COMPACT_WINDOW: window };
+}
+
+/** Variables d'environnement à appliquer au processus Antigravity (`agy acp`). */
+export function antigravityContextEnv(resolved: Pick<ResolvedAgentPolicy, "maxContextTokens" | "autoCompact">): Record<string, string | undefined> {
+  if (!resolved.autoCompact || resolved.maxContextTokens === null) {
+    return { AGY_CLI_AUTO_COMPACT_OVERRIDE: undefined };
   }
-  if (resolved.maxContextTokens === null) {
-    return { DISABLE_AUTO_COMPACT: undefined };
-  }
-  const nominal = model && /\b200k\b/i.test(model) ? 200_000 : 1_000_000;
-  const pct = Math.max(5, Math.min(95, Math.round((resolved.maxContextTokens / nominal) * 100)));
-  return { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(pct), DISABLE_AUTO_COMPACT: undefined };
+  return { AGY_CLI_AUTO_COMPACT_OVERRIDE: String(resolved.maxContextTokens) };
 }

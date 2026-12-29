@@ -108,6 +108,30 @@ Current week (Fable): 0% used · resets Dec 27, 6am (Europe/Paris)
   assert.deepEqual(parseUsage("Current week (all models): 13% used · day 3 of 7", now).limits, [{ name: "Tous les modèles", window: "week", used: 13, resetsAt: null }]);
 });
 
+// Depuis Claude Code 2.1.355 (relevé le 23/12/2026), chaque ligne dit aussi où en est la fenêtre, et la date s'écrit « at ».
+test("le texte brut de Claude Code 2.1.355 : l'avancée de la fenêtre et « at » ne cachent plus les limites", () => {
+  const now = Date.UTC(2026, 11, 23, 16, 40);
+  const u = parseUsage(
+    `You are currently using your subscription to power your Claude Code usage
+
+Current session: 14% used · 16m of 5h · resets Dec 23 at 10:20pm (Europe/Paris)
+Current week (all models): 2% used · day 2 of 7 · resets Dec 29 at 11am (Europe/Paris)
+Current week (Fable): 0% used · resets Dec 27 at 6am (Europe/Paris)
+Last 24h · 3974 requests · 42 sessions
+`,
+    now,
+  );
+  assert.deepEqual(
+    u.limits.map((l) => [l.name, l.window, l.used, l.resetsAt]),
+    [
+      ["Session en cours", "session", 14, Date.UTC(2026, 11, 23, 21, 20)],
+      ["Tous les modèles", "week", 2, Date.UTC(2026, 11, 29, 10, 0)],
+      ["Fable", "week", 0, Date.UTC(2026, 11, 27, 5, 0)],
+    ],
+  );
+  assert.deepEqual(parseUsage("Current session: 3% used · 16m of 5h", now).limits, [{ name: "Session en cours", window: "session", used: 3, resetsAt: null }]);
+});
+
 test("le relevé par le connecteur : gardé un moment, refait à la demande, la même session reprise", async () => {
   let t = Date.now();
   const p = new UsageProbe({ command: faux({ FAKE_LOAD_ANY: "1" }), dir: join(dir, "a"), now: () => t, ttlMs: 60_000 });
@@ -229,8 +253,6 @@ test("consommation Antigravity : JSON (usedPercent, utilization, remainingFracti
     [
       ["Gemini · Semaine", "week", 27, Date.UTC(2026, 11, 24, 14, 8, 10)],
       ["Gemini · Session 5 h", "session", 44.2, Date.UTC(2026, 11, 18, 12, 55, 5)],
-      ["Claude & GPT · Semaine", "week", 0, null],
-      ["Claude & GPT · Session 5 h", "session", 100, null],
     ],
   );
 

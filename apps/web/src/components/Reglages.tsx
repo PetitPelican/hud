@@ -2,6 +2,7 @@
 // mode et la jauge du forfait. Chacun est un mot simple qui ouvre son menu
 // au-dessus de lui ; l'effort a son bouton à lui, séparé du modèle.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { basculer } from "./Bascule.tsx";
 import { useStore } from "../lib/store.ts";
 import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels, toggle } from "../lib/reglages.ts";
 import { ContextPop } from "./ContextPop.tsx";
@@ -362,7 +363,7 @@ function ModePicker({ session, disabled }: { session: SessionSummary; disabled: 
 
 /** Basculer la conversation vers l'autre agent (Claude ↔ Antigravity) en gardant le même fil. */
 function ProviderSwitcher({ session, running }: { session: SessionSummary; running: boolean }) {
-  const { providers, switchProvider } = useStore();
+  const { providers } = useStore();
   const [busy, setBusy] = useState(false);
   const available = providers.filter((p) => p.available);
   if (available.length < 2) return null;
@@ -408,7 +409,7 @@ function ProviderSwitcher({ session, running }: { session: SessionSummary; runni
                 close();
                 if (p.id === session.provider || !p.available || running) return;
                 setBusy(true);
-                void switchProvider(session.id, p.id).finally(() => setBusy(false));
+                void basculer(session, p.id).finally(() => setBusy(false));
               }}
             >
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.id === "claude" ? "var(--accent)" : "#4a8fd6" }} aria-hidden />

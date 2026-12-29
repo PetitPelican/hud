@@ -1,0 +1,111 @@
+name: HUD
+options:
+  deploymentTarget: { iOS: "26.0" }
+  developmentLanguage: fr
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+packages:
+  HudKit: { path: HudKit }
+  SwiftTerm: { url: "https://github.com/migueldeicaza/SwiftTerm", exactVersion: "1.11.2" }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  HUD:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: HudKit
+      - package: SwiftTerm
+      - target: HUDShare
+      - target: HUDNotif
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HUD_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconInline
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: .gen/App-Info.plist
+      properties:
+        CFBundleDisplayName: HUD
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: HUD écoute quand tu dictes un message.
+        NSSpeechRecognitionUsageDescription: HUD transforme ta dictée en texte.
+        NSCameraUsageDescription: HUD prend la photo que tu envoies à un agent.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        HUDApsEnvironment: $(APS_ENVIRONMENT)
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+    entitlements:
+      path: .gen/App.entitlements
+      properties:
+        aps-environment: $(APS_ENVIRONMENT)
+        keychain-access-groups: ["$(AppIdentifierPrefix)$(HUD_BUNDLE_ID)"]
+  HUDShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share]
+    dependencies: [{ package: HudKit }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HUD_BUNDLE_ID).share
+    info:
+      path: .gen/Share-Info.plist
+      properties:
+        CFBundleDisplayName: HUD
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 6
+              NSExtensionActivationSupportsFileWithMaxCount: 4
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+    entitlements:
+      path: .gen/Share.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)$(HUD_BUNDLE_ID)"]
+  HUDNotif:
+    type: app-extension
+    platform: iOS
+    sources: [Notif]
+    dependencies: [{ package: HudKit }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HUD_BUNDLE_ID).notif
+    info:
+      path: .gen/Notif-Info.plist
+      properties:
+        CFBundleDisplayName: HUD
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: .gen/Notif.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)$(HUD_BUNDLE_ID)"]
+  HUDUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: HUD }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HUD_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: HUD
+schemes:
+  HUD:
+    build: { targets: { HUD: all, HUDUITests: [test] } }
+    test: { targets: [HUDUITests] }

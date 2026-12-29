@@ -5,10 +5,11 @@ import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { attachmentUrl } from "../lib/compose.ts";
-import { remoteUrl, useStore } from "../lib/store.ts";
+import { dropEnvoi, remoteUrl, retryEnvoi, useStore } from "../lib/store.ts";
 import { nextRevealLength } from "../lib/stream.ts";
 import { commandFamily } from "../lib/term.ts";
 import { Tasks } from "./Composer.tsx";
+import { ActivityGlyph, VERB } from "./ActivityGlyph.tsx";
 import { HudLoader } from "./HudLoader.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { IconeAuteur, libelleAuteur } from "./Auteur.tsx";
@@ -286,13 +287,29 @@ function ToolRow({ t }: { t: Tool }) {
   );
 }
 
+function isAntigravityArtifact(path: string, input: unknown): boolean {
+  const norm = path.replace(/\\/g, "/");
+  const meta = input && typeof input === "object" ? (input as Record<string, any>).ArtifactMetadata : null;
+  if (meta && typeof meta === "object") return meta.UserFacing !== false;
+  const marker = "/.gemini/antigravity-cli/brain/";
+  const idx = norm.indexOf(marker);
+  if (idx < 0) return false;
+  const rest = norm.slice(idx + marker.length);
+  const slash = rest.indexOf("/");
+  if (slash < 0) return false;
+  const rel = rest.slice(slash + 1);
+  if (!rel || rel.startsWith(".system_generated/") || rel.startsWith("scratch/") || rel.includes("/.system_generated/") || rel.includes("/scratch/")) return false;
+  return /\.(?:md|markdown)$/i.test(rel);
+}
+
 function htmlPagesInTools(tools: Tool[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const t of tools) {
     if (t.kind !== "edit" || t.status !== "completed") continue;
-    const p = t.diff?.path ?? t.paths[0];
-    if (!p || !/\.html?$/i.test(p)) continue;
+    const inp = t.input && typeof t.input === "object" ? (t.input as Record<string, any>) : null;
+    const p = t.diff?.path ?? t.paths[0] ?? (typeof inp?.Path === "string" ? inp.Path : typeof inp?.path === "string" ? inp.path : undefined);
+    if (!p || (!/\.html?$/i.test(p) && !isAntigravityArtifact(p, t.input))) continue;
     const key = p.replace(/\\/g, "/").toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -604,6 +621,9 @@ export function Thread({ tl, sessionId, side = false }: { tl: Timeline; sessionI
   const where = useMemo(() => ({ id: sessionId, side }), [sessionId, side]);
   const isLoading = useStore((s) => Boolean(sessionId && s.loading[sessionId]));
   const autoOpenFiles = useStore((s) => s.agentPrefs.autoOpenFiles);
+  const busy = useStore((s) => Boolean(sessionId && s.sessions[sessionId]?.status === "running"));
+  const doing = useStore((s) => (sessionId ? s.sessions[sessionId]?.doing : undefined));
+  const tasks = useStore((s) => (sessionId ? s.sessions[sessionId]?.tasks : undefined));
   const lastOpenedWrite = useRef<{ sid: string | null; id: string | null }>({ sid: null, id: null });
   useEffect(() => {
     // Trouver le dernier fichier écrit terminé dans la session ; au changement de session, mémoriser sans ouvrir.
@@ -714,15 +734,90 @@ export function Thread({ tl, sessionId, side = false }: { tl: Timeline; sessionI
           ))}
           {/* La liste de tâches de l'agent, sous son dernier message. */}
           {tl.plan && <Tasks plan={tl.plan} />}
-          {waiting && (
-            <div className="flex items-center gap-2.5 pt-1 text-sm" role="status" aria-label="L'agent réfléchit">
-              <HudLoader size={20} />
-              <span className="shimmer-text">Réfléchit…</span>
+          {(waiting || (busy && tl.pending.length === 0 && tl.asks.length === 0)) && (
+            <div className="flex items-center gap-2.5 pt-1 text-sm" role="status">
+              <ActivityGlyph kind={doing ?? "think"} size={20} />
+              <span className="shimmer-text">{VERB[doing ?? "think"]}…</span>
             </div>
           )}
+          {tasks?.length ? <TasksLine tasks={tasks} /> : null}
+          {sessionId && <Waiting sessionId={sessionId} />}
         </div>
       </div>
     </Where.Provider>
+  );
+}
+
+/** Écrit et pas encore reçu par le service : affiché jusqu'au retour du réseau. */
+function Waiting({ sessionId }: { sessionId: string }) {
+  const envois = useStore((s) => s.envois);
+  const host = useStore((s) => s.activeHostId);
+  const connected = useStore((s) => s.connected);
+  const mine = envois.filter((e) => e.sessionId === sessionId && e.host === host);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!mine.length) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [mine.length]);
+  // Parti à l'instant et la liaison est là : pas encore la peine de le dire en attente.
+  const shown = mine.filter((e) => !connected || e.refused || now - e.at > 3000);
+  if (!shown.length) return null;
+  return (
+    <div className="ml-auto w-full max-w-md rounded-2xl border border-line bg-raised/55 text-sm" role="status">
+      <p className="px-3.5 py-2 text-xs font-medium text-muted">{shown.length === 1 ? "1 message en attente du réseau" : `${shown.length} messages en attente du réseau`}</p>
+      {shown.map((e) => (
+        <div key={e.clientId} className="flex items-center gap-2.5 border-t border-line/70 py-1.5 pl-3.5 pr-2">
+          <span className="min-w-0 flex-1">
+            <span className="line-clamp-2">{e.text || `${e.images?.length ?? 0} image(s)`}</span>
+            {e.refused && <span className="block text-xs text-accent">Refusé : {e.refused}</span>}
+          </span>
+          {e.refused && <button onClick={() => retryEnvoi(e.clientId)} className="text-xs font-medium hover:text-ink">Renvoyer</button>}
+          <button onClick={() => dropEnvoi(e.clientId)} aria-label="Retirer" className="px-2 text-muted hover:text-ink">✕</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Le programme que l'agent a laissé tourner : une ligne sous le fil, qui se déplie sur son nom et sa durée. */
+function TasksLine({ tasks }: { tasks: NonNullable<SessionSummary["tasks"]> }) {
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [open]);
+  const spent = (since: number) => {
+    const s = Math.max(0, Math.floor((now - since) / 1000));
+    if (s < 60) return `${s} s`;
+    return s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)} h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}`;
+  };
+  const onlyServe = tasks.every((t) => t.kind === "serve");
+  const label = onlyServe
+    ? tasks.length === 1 ? "1 page servie" : `${tasks.length} pages servies`
+    : tasks.length === 1 ? "1 tâche de fond" : `${tasks.length} tâches de fond`;
+  return (
+    <div className="pt-1 text-sm text-muted">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2.5 hover:text-ink">
+        <ActivityGlyph kind={onlyServe ? "serve" : "task"} size={20} />
+        <span>{label}</span>
+        <Caret open={open} />
+      </button>
+      {open && (
+        <ul className="mt-1.5 space-y-1.5 pl-[30px]">
+          {tasks.map((t) => (
+            <li key={t.id}>
+              <span className="block text-ink/90">{t.title}</span>
+              <span className="text-2xs tabular-nums">{t.kind === "agent" ? "Sous-agent" : t.kind === "serve" ? "Page servie" : "Programme"} · {spent(t.since)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

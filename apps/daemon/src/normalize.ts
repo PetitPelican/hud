@@ -333,3 +333,8 @@ export function humanError(provider: string, message: string): string {
   }
   return message;
 }
+
+/** Reconnaît une erreur ou un refus de quota / limite de consommation (Claude ou Antigravity / Gemini). */
+export function isQuotaLimitMessage(message: string): boolean {
+  return /\b(rate[\s_-]*limit|usage[\s_-]*limit|quota|resource[\s_-]*exhausted|capacity[\s_-]*exhausted|too many requests|hit your limit|credit balance|overloaded|429)\b/i.test(message);
+}

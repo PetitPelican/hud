@@ -1,5 +1,5 @@
 // Lire les conversations locales d'Antigravity (App + CLI) depuis sa base
-// SQLite `conversation_summaries.db` en lecture seule, sans rien y modifier.
+// SQLite `conversation_summaries.db` en lecture seule. Seule écriture : le titre (`nameAntigravityConversation`).
 // Permet à HUD de lister les conversations existantes dans les dossiers
 // autorisés, de les importer sans doublon (avec leur `conversation_id` natif
 // pour `session/load`), et de relire leur historique depuis `conversations_fts`.
@@ -126,5 +126,24 @@ export function readAntigravityTranscript(dbPath: string, conversationId: string
     return [];
   } finally {
     db.close();
+  }
+}
+
+/**
+ * Donne à une conversation le nom de l'agent. CONTOURNEMENT assumé (accord de l'humain, 29/12/2026) : Antigravity
+ * n'offre pas de renommer par le protocole, HUD écrit donc le titre dans sa base interne. Si Google en change la
+ * forme, rien ne casse : le titre choisi par Antigravity reste.
+ */
+export function nameAntigravityConversation(dbPath: string, conversationId: string, title: string): boolean {
+  if (!existsSync(dbPath)) return false;
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { timeout: 500 });
+    return Number(db.prepare("UPDATE conversation_summaries SET title = ? WHERE conversation_id = ? AND title IS NOT ?").run(title, conversationId, title).changes) > 0;
+  } catch (e) {
+    console.error("titre Antigravity non écrit :", (e as Error).message);
+    return false;
+  } finally {
+    db?.close();
   }
 }

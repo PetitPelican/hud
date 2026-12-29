@@ -34,7 +34,8 @@ after(() => rmSync(base, { recursive: true, force: true }));
 test("un chemin dit par l'agent se retrouve dans le dossier, quelle que soit sa façon de l'écrire", () => {
   assert.equal(locate(cwd, "notes.md").rel, "notes.md");
   assert.equal(locate(cwd, "site/index.html").rel, "site/index.html");
-  assert.equal(locate(cwd, "site\\index.html").rel, "site/index.html");
+  // La barre inverse ne sépare les dossiers que sous Windows ; ailleurs elle fait partie du nom.
+  if (process.platform === "win32") assert.equal(locate(cwd, "site\\index.html").rel, "site/index.html");
   assert.equal(locate(cwd, join(cwd, "site", "index.html")).rel, "site/index.html");
   assert.equal(locate(cwd, " ./site/../notes.md ").rel, "notes.md");
   assert.equal(locate(cwd, "notes.md").size, 8);

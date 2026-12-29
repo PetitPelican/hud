@@ -1,5 +1,6 @@
 // L'assemblage : barre latérale, conversation, barre de saisie, panneau latéral.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BoutonBascule } from "./components/Bascule.tsx";
 import { GitPanel, Login, Palette, Sidebar } from "./components/Chrome.tsx";
 import { CenterFilePane } from "./components/CenterFilePane.tsx";
 import { Composer, PROVIDER } from "./components/Composer.tsx";
@@ -185,6 +186,7 @@ export function App() {
                 />
               )}
               <span className="ml-auto flex shrink-0 items-center">
+                <BoutonBascule session={session} />
                 {/* Au téléphone, la consommation reste à portée dans une session aussi. */}
                 <UsageGauge className="md:hidden" />
               </span>

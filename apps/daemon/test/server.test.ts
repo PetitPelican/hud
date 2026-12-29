@@ -451,3 +451,31 @@ test("un envoi renvoyé après une coupure (même identifiant) n'écrit qu'un me
   const bonjours = store.eventsSince(s.id, 0, "claude").filter((e) => e.type === "user_message" && (e.payload as any).text === "bonjour");
   assert.equal(bonjours.length, 1);
 });
+
+test("subscribe avec tail ne renvoie que la fin allégée tout en gardant les demandes encore ouvertes", async () => {
+  const s = store.createSession({ id: "tail-test", provider: "claude", title: "Tail", cwd: join(dir, "Projet") });
+  store.appendEvent(s.id, "claude", "question_request", { requestId: "q-open", questions: [{ question: "On continue ?", options: [] }] });
+  // Un message mis en file, réordonné (queue_updated), puis envoyé avant la fenêtre : ne doit PAS réapparaître.
+  store.appendEvent(s.id, "claude", "message_queued", { queueId: "q-old", text: "déjà fait" });
+  store.appendEvent(s.id, "claude", "queue_updated", { queued: [{ queueId: "q-old", text: "déjà fait" }], paused: false });
+  store.appendEvent(s.id, "claude", "message_unqueued", { queueId: "q-old", reason: "sent" });
+  for (let i = 0; i < 10; i++) {
+    store.appendEvent(s.id, "claude", "tool_use_update", {
+      toolCallId: `t-${i}`,
+      status: "completed",
+      output: "x".repeat(3000) + "\nhttps://claude.ai/artifact/abc123",
+    });
+  }
+  const c = open();
+  await c.ready;
+  c.say({ type: "subscribe", sessionId: s.id, lastSeq: 0, batch: true, tail: 3 });
+  await c.until((m) => m.type === "replay_done");
+  const all = c.got.filter((m) => m.type === "events").flatMap((m: any) => m.events);
+  // 1 question ouverte d'avant la fenêtre + 3 derniers événements (zéro fantôme de file).
+  assert.equal(all.length, 4);
+  assert.equal(all[0].type, "question_request");
+  assert.equal(all[0].payload.requestId, "q-open");
+  assert.ok(all[1].payload.output.length < 1000, "la sortie d'outil ancienne est allégée");
+  assert.ok(all[1].payload.output.includes("https://claude.ai/artifact/abc123"), "le lien d'artefact est conservé");
+  c.ws.close();
+});

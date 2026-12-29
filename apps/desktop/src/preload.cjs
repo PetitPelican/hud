@@ -12,6 +12,7 @@ ipcRenderer.on("open-session", (_event, sessionId) => {
 
 const marks = ["desktop"];
 if (process.argv.includes("--cockpit-fused")) marks.push("desktop-fused");
+if (process.argv.includes("--cockpit-mac")) marks.push("desktop-mac");
 if (process.argv.includes("--cockpit-local")) marks.push("desktop-local");
 const mark = () => document.documentElement.classList.add(...marks);
 if (document.documentElement) mark();

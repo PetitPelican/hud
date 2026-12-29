@@ -226,6 +226,7 @@ export const SessionSummary = z.object({
   provider: ProviderId,
   kind: SessionKind.default("code"),
   title: z.string(),
+  titleFixed: z.boolean().optional(),
   cwd: z.string(),
   model: z.string().nullable(),
   mode: z.string().nullable(),
@@ -253,6 +254,20 @@ export const SessionSummary = z.object({
   origin: z.string().nullable().default(null),
   /** L'effort que l'agent a vraiment pris au dernier tour, lu dans son journal ; `null` avant le premier tour ou s'il ne le dit pas. */
   effortSeen: z.string().nullable().default(null),
+  /** L'agent tourne hors de HUD, dans un terminal : HUD le suit et lui écrit là-bas. */
+  outside: z.boolean().optional(),
+  /** L'abonnement qui paie cet agent (« Perso »…). */
+  account: z.string().optional(),
+  /** Des messages attendent dans sa file, et la file est en pause : rien ne partira sans toi. */
+  queuePaused: z.boolean().optional(),
+  /** Son dernier tour s'est arrêté : une erreur, ou la limite du forfait. Effacé au message suivant. */
+  halted: z.enum(["error", "limit"]).optional(),
+  /** Pendant qu'il travaille : ce qu'il est en train de faire, pour l'animer. */
+  doing: z.enum(["think", "write", "execute", "read", "search", "edit", "fetch"]).optional(),
+  /** Ce qu'il laisse tourner en fond, même son tour fini ("serve" : une page servie, calme). */
+  tasks: z.array(z.object({ id: z.string(), kind: z.enum(["shell", "agent", "serve"]), title: z.string(), since: z.number() })).optional(),
+  /** Le dernier événement que l'humain a lu, sur n'importe lequel de ses écrans. */
+  readSeq: z.number().int().optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 
@@ -293,6 +308,8 @@ export const PageEntry = z.object({
   title: z.string().nullable(),
   /** La dernière écriture du fichier sur le disque. */
   updatedAt: z.number(),
+  /** Le lien claude.ai de la page, quand un agent l'a publiée en artefact. */
+  url: z.string().optional(),
 });
 export type PageEntry = z.infer<typeof PageEntry>;
 
@@ -822,12 +839,13 @@ export type TermInfo = z.infer<typeof TermInfo>;
 // ── le fil WebSocket ────────────────────────────────────────────────────
 
 export const ClientMessage = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("subscribe"), sessionId: z.string(), lastSeq: z.number().int().default(0), batch: z.boolean().optional() }),
+  z.object({ type: z.literal("subscribe"), sessionId: z.string(), lastSeq: z.number().int().default(0), batch: z.boolean().optional(), tail: z.number().int().positive().max(2000).optional() }),
   z.object({ type: z.literal("unsubscribe"), sessionId: z.string() }),
   /** `clientId` : l'identifiant de cet envoi ; le service en accuse réception (`ack`) et ignore un renvoi. */
   z.object({ type: z.literal("prompt"), sessionId: z.string(), text: z.string().max(400_000), images: z.array(ImageInput).max(6).default([]), clientId: z.string().min(8).max(64).optional() }),
   z.object({ type: z.literal("unqueue"), sessionId: z.string(), queueId: z.string() }),
-  z.object({ type: z.literal("queue_edit"), sessionId: z.string(), queueId: z.string(), text: z.string().max(400_000) }),
+  /** `images` s'ajoutent au message en attente ; `drop` : les pièces déjà jointes qu'on en retire. */
+  z.object({ type: z.literal("queue_edit"), sessionId: z.string(), queueId: z.string(), text: z.string().max(400_000), images: z.array(ImageInput).max(6).default([]), drop: z.array(z.string()).max(6).default([]) }),
   z.object({ type: z.literal("queue_move"), sessionId: z.string(), queueId: z.string(), toIndex: z.number().int().min(0).max(19) }),
   z.object({ type: z.literal("queue_send_now"), sessionId: z.string(), queueId: z.string() }),
   z.object({ type: z.literal("queue_pause"), sessionId: z.string(), paused: z.boolean() }),
@@ -884,3 +902,13 @@ export const GitState = z.object({
     .default(null),
 });
 export type GitState = z.infer<typeof GitState>;
+
+/** Le rangement des pages par la main : dossiers, pages ouvertes et masquées. Le même sur l'iPhone et l'iPad. */
+const PageKey = z.string().max(2000);
+export const PageShelf = z.object({
+  folders: z.array(z.object({ id: z.string().min(1).max(64), name: z.string().min(1).max(80) })).max(100).default([]),
+  filed: z.record(PageKey, z.string().max(64)).default({}),
+  opened: z.record(PageKey, z.number()).default({}),
+  hidden: z.array(PageKey).max(2000).default([]),
+});
+export type PageShelf = z.infer<typeof PageShelf>;

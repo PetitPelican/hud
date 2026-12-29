@@ -1,0 +1,115 @@
+# Versions de HUD
+
+Un seul numéro pour tout HUD : iPhone, iPad, écran web, app Mac et service. Chaque livraison en prend un nouveau.
+Le numéro se lit dans les réglages ; celui du service ne change qu'à sa relance.
+
+## 0.4.32 — 29/12/2026
+
+- Après une relance de HUD, les agents Claude qui tournaient reviennent seuls dans l'app Claude, sans attendre un message.
+- Un agent qui passe sur Claude garde son nom dans l'app Claude, même sur une conversation neuve.
+- Sur Antigravity aussi, la conversation porte le nom de l'agent.
+
+## 0.4.31 — 29/12/2026
+
+- Bascule d'un agent entre Claude et Antigravity : le nouveau moteur reçoit aussitôt un résumé de la conversation et peut relire tout l'historique, y compris ce qui a été écrit hors de HUD. Vous pouvez ensuite lui écrire depuis HUD ou depuis l'app du moteur.
+- Les agents lancés par HUD ne compactent plus leur conversation trop tôt.
+- Les livraisons 0.4.12 à 0.4.30 n'ont pas été notées dans ce journal.
+
+## 0.4.11 — 26/12/2026
+
+- iPhone (page Agents) : la section « Postes » est retirée de la liste et remplacée par un bouton **Remote Control** en haut à droite qui ouvre directement **Accès distant** (Remote Control Antigravity, Claude et Postes).
+
+## 0.4.10 — 26/12/2026
+
+- iPhone et iPad (passe complète de fluidité et qualité Swift) :
+  - Fil de conversation : mise en cache mémoire du Markdown et des blocs mis en forme, suppression des redessins déclenchés à chaque pas de défilement et des recalculs inutiles de taille des blocs de texte, isolement des lignes inchangées, et suppression de deux valeurs d'environnement qui invalidaient tout le fil à chaque mise à jour.
+  - Images du fil : décodage et réduction à la taille vignette hors du fil principal avec cache mémoire.
+  - Onglet Pages : capture en image cachée des miniatures web une fois chargées, pour ne plus garder plusieurs moteurs web vivants pendant le défilement.
+  - Qualité Swift (contrôles compilateur + SwiftLint) : 0 avertissement sur le code Swift de l'app et suppression des 3 conversions forcées réseau dans HudKit.
+
+## 0.4.9 — 26/12/2026
+
+- Onglet Pages (iPhone, iPad, web, Mac et service) : les artefacts Markdown des agents Antigravity remontent maintenant dans le même groupe d'agent que leurs pages HTML Claude/Gemini, avec aperçu et lecture mise en forme.
+
+## 0.4.8 — 26/12/2026
+
+- iPhone et iPad : sur la carte d'une question, la croix est remplacée par un chevron vers le bas pour montrer qu'on la replie sans la supprimer.
+
+## 0.4.7 — 26/12/2026
+
+- iPhone et iPad : un appui long sur un agent ouvre son menu d'actions (Épingler, Renommer, Section, Archiver, Supprimer), comme dans l'app Claude ; ligne « Archives » espacée et alignée avec son compteur.
+- iPhone et iPad : la bulle de file d'attente a exactement la même largeur que la bulle de saisie en dessous.
+- iPhone et iPad : une question mise de côté après 5 min affiche son bandeau directement sur la carte de question.
+- Bascule avec tâches de fond (iPhone, iPad, web, Mac et service) : au lieu de bloquer, la confirmation propose de couper les tâches en fond et de basculer.
+- Quotas Antigravity : les limites « Claude & GPT » ne sont plus comptées ni affichées ; seuls les quotas Google / Gemini apparaissent.
+- File d'attente : après bascule vers Antigravity et relance du service, la file repart d'elle-même et aucun nouveau message ne passe devant elle.
+
+## 0.4.6 — 26/12/2026
+
+- Atelier → Abonnements (iPhone, iPad, web et Mac) : agents rangés par section, sélection d'une section entière en un toucher, filtres par abonnement en haut, pastille d'abonnement par agent, et boutons « Sur Antigravity » / « Sur Claude » clairement grisés tant qu'aucun agent éligible n'est coché.
+- Plafond d'auto-compactage aligné à 300 000 jetons par défaut pour tous les agents (Claude et Antigravity).
+
+## 0.4.5 — 26/12/2026
+
+- iPhone et iPad : sélection de texte du système dans les conversations (poignées, « Copier », « Copier le message ») et bouton de copie sur les citations.
+- Les pages servies (page d'installation, aperçu ou serveur local) ont leur propre animation (balise verte qui rayonne doucement) et ne font plus remonter l'agent dans « À suivre ».
+
+## 0.4.4 — 26/12/2026
+
+- iPhone et iPad : toucher un message en file l'ouvre en pleine page, lisible sur toute la largeur et corrigeable sur place.
+- La file ne recouvre plus la saisie : clavier ouvert, elle se réduit à son titre ; la toucher range le clavier et la déplie. Plus de vides après avoir replié.
+
+## 0.4.3 — 26/12/2026
+
+- Les images d'un message en file d'attente se voient en miniature ; en le corrigeant, on en ajoute ou on en retire (iPhone, iPad, web et Mac).
+- En thème clair, le bouton « Enregistrer » redevient lisible.
+
+## 0.4.2 — 26/12/2026
+
+- Un agent Antigravity, à son lancement ou à la bascule depuis Claude, part sur Gemini Neon en réflexion moyenne et en « tout autoriser » : il agit sans demander de confirmation, sauf quand une garde du harnais l'exige. Un modèle ou un mode choisi à la main se garde.
+
+## 0.4.1 — 25/12/2026
+
+- Quand un agent attend ta réponse, ou ton autorisation, tu peux quand même lui écrire : ton message passe devant, sa demande est mise de côté et il lui est rappelé de la reposer. Ce qui s'écrit dans la saisie du bas est toujours un message ; la réponse libre se tape sur la carte de la question.
+- Après une relance du service, une demande d'autorisation que plus personne n'attend quitte l'écran, et la conversation le dit.
+
+## 0.4.0 — 25/12/2026
+
+- Un bouton en haut de la conversation fait passer l'agent de Claude à Antigravity, et retour, après confirmation.
+- Dans l'Atelier, « Abonnements » montre qui est sur quel abonnement et en bascule plusieurs d'un coup.
+- Un agent ouvert dans l'app Claude y est fermé pour la bascule, seulement au repos et sans programme en fond ; HUD le mène ensuite, et il garde son abonnement en revenant sur Claude.
+- Un agent garde son nom quand il change de moteur, et son ancienne conversation ne se reprend plus à côté.
+- Un harnais installé sur la machine peut signaler à un agent Antigravity au repos qu'un message l'attend.
+- Le service doit être relancé pour que la bascule des agents de l'app Claude marche.
+
+## 0.3.1 — 25/12/2026
+
+- iPhone et iPad : « Message précédent » ne s'affiche que pour une réponse pas encore lue.
+- La flèche du bas ramène tout en bas d'un seul toucher, même pendant que le fil défile encore.
+
+## 0.3.0 — 25/12/2026
+
+- iPhone et iPad sans réseau : arrêter un agent, gérer sa file d'attente, répondre à ses questions et à ses autorisations. Les gestes attendent, affichés, et partent au retour.
+- Une réponse à une question s'affiche tout de suite.
+- Une conversation s'ouvre tout en bas, même avec des images ou une file d'attente.
+- Atelier redessiné.
+- La recherche web est animée par un globe bleu qui tourne.
+- Une tâche de fond est animée par un point violet en orbite.
+- Consommation refaite : une barre et un chiffre par limite, le détail de la conversation au toucher.
+- Changer d'agent (Claude ou Antigravity) depuis l'iPhone.
+- Pages : un dossier par agent.
+- Onglets Conversations et Agents intervertis.
+- Un long message tient dans la saisie, et sélectionner du texte ne ferme plus le clavier.
+
+## 0.2.0 — 25/12/2026
+
+- Première app iPhone et iPad.
+- Quotas de tous les comptes, d'un bouton sur l'accueil.
+- Pages rangées par agent, en grille ou en liste, avec dossiers, filtre, tri et sélection.
+- Un message écrit sans réseau attend et part tout seul au retour.
+- Les tâches de fond sont visibles, l'agent remonte dans « À suivre », et chaque geste a son animation.
+- Le numéro de version est affiché dans les réglages.
+
+## 0.1.0
+
+- Service, écran web et app Mac.

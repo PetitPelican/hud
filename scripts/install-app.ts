@@ -20,15 +20,34 @@ import { basename, dirname, join } from "node:path";
 import { dataDir, portDuService } from "../apps/daemon/src/config.ts";
 import { verifierRepos } from "../apps/desktop/src/garde-install.ts";
 
-if (process.platform !== "win32") throw new Error("cette installation est celle de Windows");
+const NOM = "HUD";
+const retirer = process.argv.includes("--remove");
+const forcer = process.argv.includes("--force");
+
+if (process.platform === "darwin") {
+  const sourceApp = join(import.meta.dirname, "..", "dist", "app", `${NOM}-darwin-${process.arch}`, `${NOM}.app`);
+  const cibleApp = join("/Applications", `${NOM}.app`);
+  // Ferme l'app si elle tourne (sans arrêter le service launchd, auquel elle était simplement branchée).
+  spawnSync("osascript", ["-e", `tell application "${NOM}" to quit`], { stdio: "ignore", timeout: 10000 });
+  await new Promise((r) => setTimeout(r, 800));
+  if (existsSync(cibleApp)) rmSync(cibleApp, { recursive: true, force: true });
+  if (retirer) {
+    console.log(`application retirée de ${cibleApp} (les données du service sont gardées)`);
+  } else {
+    if (!existsSync(sourceApp)) throw new Error("l'application n'est pas fabriquée : npm run app:build");
+    const res = spawnSync("ditto", [sourceApp, cibleApp], { stdio: "inherit" });
+    if (res.status !== 0) throw new Error(`échec de la copie vers ${cibleApp}`);
+    console.log(`application installée dans ${cibleApp}`);
+  }
+  process.exit(0);
+}
+
+if (process.platform !== "win32") throw new Error("cette installation est prévue pour Windows et macOS");
 const local = process.env.LOCALAPPDATA;
 if (!local) throw new Error("dossier de l'utilisateur introuvable");
-const NOM = "HUD";
 const ANCIEN = "Cockpit";
 const source = join(import.meta.dirname, "..", "dist", "app", `${NOM}-win32-x64`);
 const cible = join(local, "Programs", NOM);
-const retirer = process.argv.includes("--remove");
-const forcer = process.argv.includes("--force");
 const menu = join(process.env.APPDATA ?? "", "Microsoft", "Windows", "Start Menu", "Programs");
 const raccourcis = (nom: string) => [
   { nom, args: [] as string[], aide: "Piloter ses agents" },

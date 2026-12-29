@@ -1,11 +1,12 @@
+import { DatabaseSync } from "node:sqlite";
 // Le chef d'orchestre, éprouvé avec le faux agent : un tour complet, une
 // autorisation donnée, refusée, « toujours », une interruption, une panne, une reprise.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { ALWAYS, buildHandoffContext, SessionManager } from "../src/sessions.ts";
+import { ALWAYS, buildHandoffContext, REDEMANDE, SessionManager } from "../src/sessions.ts";
 import { Store } from "../src/store.ts";
 import type { NormalizedEvent, SessionSummary } from "../../../packages/protocol/src/index.ts";
 
@@ -16,11 +17,15 @@ let mgr: SessionManager;
 let events: NormalizedEvent[];
 let extraEnv: Record<string, string> = {};
 
-function manager(): SessionManager {
+function manager(over: Record<string, unknown> = {}): SessionManager {
   const m = new SessionManager(store, {
     roots: [dir],
+    claudeProjectsDir: null,
+    antigravityBrainDir: null, antigravitySummaries: null,
     initTimeoutMs: 10000,
+    queueDir: join(dir, "files"),
     command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, ...extraEnv } } }),
+    ...over,
   });
   m.on("event", (e: NormalizedEvent) => events.push(e));
   return m;
@@ -253,6 +258,71 @@ test("un agent qui meurt au milieu du tour laisse une erreur lisible et une sess
   await until((e) => e.type === "turn_complete");
 });
 
+test("la liste dit qu'un agent s'est arrêté sur une erreur, puis l'oublie au message suivant", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "plante");
+  await until((e) => e.type === "error");
+  assert.equal(mgr.get(s.id)!.halted, "error");
+  events.length = 0;
+  await mgr.prompt(s.id, "salut");
+  await until((e) => e.type === "turn_complete");
+  assert.equal(mgr.get(s.id)!.halted, undefined);
+});
+
+test("la liste dit qu'un message attend dans une file en pause", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  const told: (boolean | undefined)[] = [];
+  mgr.on("session", (x: { queuePaused?: boolean }) => told.push(x.queuePaused));
+  await mgr.prompt(s.id, "lent");
+  await until((e) => e.type === "assistant_text_delta");
+  await mgr.prompt(s.id, "ensuite");
+  assert.equal(mgr.get(s.id)!.queuePaused, undefined);
+  mgr.pauseQueue(s.id, true);
+  assert.equal(mgr.get(s.id)!.queuePaused, true);
+  assert.equal(told.at(-1), true, "la liste ouverte l'apprend sans qu'on la recharge");
+  mgr.pauseQueue(s.id, false);
+  assert.equal(mgr.get(s.id)!.queuePaused, undefined);
+  assert.equal(told.at(-1), undefined);
+});
+
+test("lue sur un appareil, une session l'est pour les autres, sans remonter dans la liste", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "salut");
+  await until((e) => e.type === "turn_complete");
+  const before = mgr.get(s.id)!;
+  assert.equal(before.readSeq, undefined);
+  const told: (number | undefined)[] = [];
+  mgr.on("session", (x: { readSeq?: number }) => told.push(x.readSeq));
+  mgr.read(s.id);
+  mgr.read(s.id);
+  assert.deepEqual(told, [before.lastSeq], "les autres écrans l'apprennent, une fois");
+  assert.equal(mgr.get(s.id)!.readSeq, before.lastSeq);
+  assert.equal(mgr.get(s.id)!.updatedAt, before.updatedAt);
+  assert.throws(() => mgr.read("inconnue"), /inconnue/);
+});
+
+test("ce qui attend en file s'écrit pour le harnais, au nom de la conversation, et s'efface avec la file", async () => {
+  const s = await mgr.create({ provider: "claude", cwd: dir });
+  await mgr.prompt(s.id, "lent");
+  await until((e) => e.type === "assistant_text_delta");
+  const file = join(dir, "files", `${store.getSession(s.id)!.providerSessionId}.json`);
+  assert.equal(existsSync(file), false, "rien n'attend");
+  await mgr.prompt(s.id, "x".repeat(300));
+  await mgr.prompt(s.id, "ensuite");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { paused: false, messages: ["x".repeat(200), "ensuite"] });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  mgr.pauseQueue(s.id, true);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).paused, true);
+  // Le service relancé la réécrit : le fichier d'avant a pu se perdre.
+  await mgr.shutdown();
+  rmSync(file, { force: true });
+  mgr = manager();
+  mgr.resumeQueues();
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).messages.length, 2);
+  mgr.clearQueue(s.id);
+  assert.equal(existsSync(file), false);
+});
+
 test("après un redémarrage du service, la conversation reprend chez le fournisseur sans rejouer l'historique", async () => {
   const file = join(dir, "reprise.db");
   await mgr.shutdown();
@@ -443,13 +513,10 @@ test("bascule d'agent (Claude ↔ Antigravity) sur le même fil : contexte repri
   assert.equal(switched.id, s.id);
   assert.equal(switched.provider, "antigravity");
   assert.equal(switched.title, "FilCommun");
-  assert.equal(store.getSession(s.id)!.handoffPending, true);
   assert.equal(store.getSession(s.id)!.providerSessions.claude, claudeSid);
   assert.ok(events.some((e) => e.type === "history" && String((e.payload as any).text).includes("handoff-agent")));
 
-  // Au premier tour chez Antigravity, le paquet de reprise part avec le message (et une seule fois).
-  events.length = 0;
-  await mgr.prompt(s.id, "continue sur antigravity");
+  // La reprise part à la bascule même, sans attendre qu'on écrive.
   await until((e) => e.type === "turn_complete");
   const reply1 = events.filter((e) => e.type === "assistant_text_delta").map((e) => (e.payload as any).text).join("");
   assert.match(reply1, /reprise-conversation vers="Antigravity"/);
@@ -476,4 +543,151 @@ test("bascule d'agent (Claude ↔ Antigravity) sur le même fil : contexte repri
   const back = await mgr.switchProvider(s.id, "claude");
   assert.equal(back.provider, "claude");
   assert.equal(store.getSession(s.id)!.providerSessionId, claudeSid);
+  await until(() => events.filter((e) => e.type === "turn_complete").length >= 2);
+});
+
+test("la reprise garde tout : ce qui s'est écrit hors de HUD, et rien n'est perdu si le tour échoue", async () => {
+  const brain = join(dir, "brain");
+  const projects = join(dir, "projects");
+  mgr = manager({ claudeProjectsDir: projects, antigravityBrainDir: brain, handoffDir: join(dir, "handoffs") });
+  const s = await mgr.create({ provider: "claude", cwd: dir });
+  await mgr.prompt(s.id, "depuis HUD");
+  await until((e) => e.type === "turn_complete");
+  const sid = store.getSession(s.id)!.providerSessionId!;
+  const slug = join(projects, store.getSession(s.id)!.cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(slug, { recursive: true });
+  writeFileSync(join(slug, `${sid}.jsonl`), JSON.stringify({ type: "user", timestamp: "2026-12-29T10:00:00Z", message: { content: "ecrit depuis l'app Claude" } }) + "\n");
+  events.length = 0;
+  extraEnv = {};
+  await mgr.switchProvider(s.id, "antigravity");
+  await until((e) => e.type === "turn_complete");
+  const reply = events.filter((e) => e.type === "assistant_text_delta").map((e) => (e.payload as any).text).join("");
+  assert.match(reply, /ecrit depuis l'app Claude/);
+  assert.match(readFileSync(join(dir, "handoffs", `${s.id}.md`), "utf8"), /ecrit depuis l'app Claude/);
+
+  // Un tour de reprise qui échoue : la reprise reste due.
+  events.length = 0;
+  store.updateSession(s.id, { handoffPending: true });
+  await mgr.prompt(s.id, "quota_once");
+  await until((e) => e.type === "error");
+  await until(() => store.getSession(s.id)!.status === "idle");
+  assert.equal(store.getSession(s.id)!.handoffPending, true);
+});
+
+test("après une relance, les agents qui tournaient reviennent sans message", async () => {
+  const liveFile = join(dir, "live.json");
+  mgr = manager({ liveFile });
+  const s = await mgr.create({ provider: "claude", cwd: dir });
+  assert.deepEqual(JSON.parse(readFileSync(liveFile, "utf8")), [s.id]);
+  mgr.garderActifs();
+  await mgr.shutdown();
+  mgr = manager({ liveFile });
+  events.length = 0;
+  assert.deepEqual(await mgr.relancerActifs(), [s.id]);
+  assert.ok(!events.some((e) => e.type === "user_message" || e.type === "turn_complete"));
+  assert.deepEqual(JSON.parse(readFileSync(liveFile, "utf8")), [s.id]);
+});
+
+test("une conversation Claude neuve, ouverte par une bascule, porte le nom de l'agent", async () => {
+  mgr = manager();
+  const s = await mgr.create({ provider: "antigravity", cwd: dir, title: "DA" });
+  await mgr.switchProvider(s.id, "claude");
+  await until(() => store.getSession(s.id)!.status === "idle");
+  events.length = 0;
+  await mgr.prompt(s.id, "mon-nom");
+  await until((e) => e.type === "turn_complete");
+  const reply = events.filter((e) => e.type === "assistant_text_delta").map((e) => (e.payload as any).text).join("");
+  assert.match(reply, /nom=DA/);
+});
+
+test("le nom de l'agent est posé sur sa conversation Antigravity, et reposé après chaque tour", async () => {
+  const file = join(dir, "resumes.db");
+  const agy = new DatabaseSync(file);
+  agy.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT)");
+  mgr = manager({ antigravitySummaries: file });
+  const s = await mgr.create({ provider: "antigravity", cwd: dir, title: "DA" });
+  const sid = store.getSession(s.id)!.providerSessionId!;
+  const titre = () => (agy.prepare("SELECT title FROM conversation_summaries WHERE conversation_id = ?").get(sid) as any).title;
+  agy.prepare("INSERT INTO conversation_summaries VALUES (?, ?)").run(sid, "Titre inventé");
+  await mgr.prompt(s.id, "bonjour");
+  await until((e) => e.type === "turn_complete");
+  assert.equal(titre(), "DA");
+  agy.close();
+});
+
+test("mode sans aucune demande : refusé dès la création tant que le réglage l'interdit", async () => {
+  await assert.rejects(() => mgr.create({ provider: "claude", cwd: dir, mode: "bypassPermissions" }), /contournement des autorisations est désactivé/);
+});
+
+test("devant une autorisation en attente, le message de l'humain passe devant : la demande est retirée", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "permission");
+  await until((e) => e.type === "permission_request");
+  await mgr.prompt(s.id, "plus urgent");
+  await until((e) => e.type === "message_unqueued" && (e.payload as any).reason === "sent");
+  await until(() => events.filter((e) => e.type === "turn_complete").length >= 2);
+  const dits = events.filter((e) => e.type === "user_message").map((e) => (e.payload as any).text);
+  assert.deepEqual(dits, ["permission", "plus urgent"]);
+  assert.ok(events.some((e) => e.type === "permission_resolved"));
+});
+
+test("devant une question en attente, le message de l'humain passe devant, avec la consigne de la redemander", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "question");
+  await until((e) => e.type === "question_request");
+  await mgr.prompt(s.id, "plus urgent");
+  await until((e) => e.type === "question_resolved");
+  await until(() => events.filter((e) => e.type === "turn_complete").length >= 2);
+  assert.equal(mgr.get(s.id)!.status, "idle");
+  assert.ok(events.some((e) => e.type === "assistant_text_delta" && JSON.stringify(e.payload).includes(REDEMANDE.slice(0, 20))), "l'agent a reçu la consigne");
+});
+
+test("après une relance du service, une autorisation que plus personne n'attend quitte l'écran, et c'est dit", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "permission");
+  await until((e) => e.type === "permission_request");
+  await mgr.shutdown();
+  mgr = manager();
+  assert.deepEqual(store.openPermissions(s.id), []);
+  assert.match(JSON.stringify(store.eventsSince(s.id, 0, "antigravity")), /demande d'autorisation est tombée/);
+});
+
+test("un agent Antigravity part sur Néon moyen, tout autorisé, au lancement comme à la bascule ; un choix fait se garde", async () => {
+  extraEnv = { FAKE_CONFIG: "1", FAKE_GEMINI: "1" };
+  const reglage = (id: string) => {
+    const s = mgr.get(id)!;
+    return [s.model, s.options.find((o) => o.id === "effort")?.value, s.mode];
+  };
+  const neuf = await mgr.create({ provider: "antigravity", cwd: dir });
+  assert.deepEqual(reglage(neuf.id), ["gemini-4-neon", "medium", "bypassPermissions"]);
+  const choisi = await mgr.create({ provider: "antigravity", cwd: dir, model: "gemini-4-carbon", mode: "plan" });
+  assert.deepEqual(reglage(choisi.id), ["gemini-4-carbon", "high", "plan"]);
+  const passe = await mgr.create({ provider: "claude", cwd: dir });
+  await mgr.switchProvider(passe.id, "antigravity");
+  assert.deepEqual(reglage(passe.id), ["gemini-4-neon", "medium", "bypassPermissions"]);
+});
+
+test("tout autorisé : le geste normal d'un agent Antigravity passe sans carte à valider ; un mode qui demande le remet", async () => {
+  extraEnv = { FAKE_CONFIG: "1", FAKE_GEMINI: "1" };
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "permission");
+  await until((e) => e.type === "turn_complete");
+  assert.equal((events.find((e) => e.type === "permission_resolved")!.payload as any).outcome, "selected");
+  assert.equal(events.some((e) => e.type === "session_info" && (e.payload as any).mode === "auto"), false);
+  assert.equal(mgr.get(s.id)!.mode, "bypassPermissions");
+  await mgr.setMode(s.id, "default");
+  events.length = 0;
+  await mgr.prompt(s.id, "permission");
+  await until((e) => e.type === "permission_request");
+  assert.equal(mgr.get(s.id)!.status, "waiting_permission");
+});
+
+test("tout autorisé : ce qu'une garde du harnais force reste posé à l'humain", async () => {
+  extraEnv = { FAKE_CONFIG: "1", FAKE_GEMINI: "1" };
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "permission garde");
+  const p = (await until((e) => e.type === "permission_request")) as any;
+  assert.match(p.payload.guard, /GARDE/);
+  assert.equal(mgr.get(s.id)!.status, "waiting_permission");
+  assert.equal(events.some((e) => e.type === "permission_resolved"), false);
 });
