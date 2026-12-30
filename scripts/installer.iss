@@ -111,6 +111,37 @@ begin
   Result := (Pos('"running"', Texte) > 0) or (Pos('"waiting_permission"', Texte) > 0) or (Pos('"waiting_question"', Texte) > 0);
 end;
 
+// Le service sorti, l'app ferme ses fenêtres et sort à son tour. Tant qu'elle vit, Windows refuse d'ouvrir son programme en
+// écriture : on attend qu'il se libère, plutôt qu'un délai. Copier plus tôt tomberait sur des fichiers tenus (code 5).
+function ProgrammeLibre(): Boolean;
+var
+  Programme: String;
+  F: TFileStream;
+begin
+  Result := True;
+  Programme := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(Programme) then Exit;
+  try
+    F := TFileStream.Create(Programme, fmOpenReadWrite or fmShareExclusive);
+    F.Free;
+  except
+    Result := False;
+  end;
+end;
+
+function AttendreFermeture(): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to 120 do
+  begin
+    if ProgrammeLibre() then Exit;
+    Sleep(250);
+  end;
+  Result := 'HUD ne s''est pas fermé à temps : quitte HUD (menu « Quitter »), puis recommence.';
+end;
+
 // Arrête HUD s'il tourne et qu'il est au repos ; rend la raison de ne pas continuer, vide si la voie est libre.
 function ArreterHud(): String;
 var
@@ -146,10 +177,14 @@ begin
     Result := 'HUD n''a pas accepté de s''arrêter (code ' + IntToStr(Statut) + ') : quitte HUD (menu « Quitter »), puis recommence.';
     Exit;
   end;
-  // Le service éteint ses agents, puis sort : on attend qu'il ne réponde plus.
+  // Le service éteint ses agents, puis sort : on attend qu'il ne réponde plus, puis que l'app soit partie.
   for I := 1 to 160 do
   begin
-    if not Appel('GET', Base + '/api/health', '', '', Statut, Texte) then Exit;
+    if not Appel('GET', Base + '/api/health', '', '', Statut, Texte) then
+    begin
+      Result := AttendreFermeture();
+      Exit;
+    end;
     Sleep(250);
   end;
   Result := 'HUD ne s''est pas arrêté à temps : quitte HUD (menu « Quitter »), puis recommence.';
@@ -168,9 +203,7 @@ var
 begin
   Raison := ArreterHud();
   Result := Raison = '';
-  if Result then
-    Sleep(3000) // la fenêtre s'en va juste après son service
-  else
+  if not Result then
   begin
     Log(Raison);
     if not UninstallSilent() then MsgBox(Raison, mbError, MB_OK);
