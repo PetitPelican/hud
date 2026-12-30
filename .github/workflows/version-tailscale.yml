@@ -1,0 +1,25 @@
+name: Version du réseau privé
+
+# La version de Tailscale épinglée dans HUD a-t-elle pris trop de retard ? Chaque semaine, et à la publication
+# (release.yml l'appelle). Pas à chaque envoi : une sortie de Tailscale ne doit pas rougir un envoi sans rapport.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+      - run: node scripts/version-tailscale.ts

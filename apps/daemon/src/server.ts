@@ -9,43 +9,62 @@ import { basename, dirname, join, resolve } from "node:path";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from "fastify";
-import { WebSocket as WsClient, type WebSocket } from "ws";
-import { providerCommand, type Config } from "./config.ts";
+import type { WebSocket } from "ws";
+import { Ailleurs } from "./ailleurs.ts";
+import { monterAide } from "./aide-routes.ts";
+import { Envoi } from "./envoi.ts";
+import { claudeCli, providerCommand, type Config } from "./config.ts";
 import { AccountProfileStore } from "./accountProfiles.ts";
-import { AaKeyStore, BenchmarkStore } from "./benchmarks.ts";
-import { hostAuthHeaders, HostStore, hostWsUrl } from "./hosts.ts";
+import { estLogo, garderLogo, logoGarde } from "./apparence.ts";
+import { AaKeyStore, BenchmarkStore, catalogueGo } from "./benchmarks.ts";
+import { HostStore } from "./hosts.ts";
+import { causeDe, monterRelais } from "./relais-distant.ts";
+import { monterReseauPrive } from "./reseau-routes.ts";
+import { ReseauPrive } from "./reseau-prive.ts";
 
 import { listDirs, listFiles, listTree } from "./filelist.ts";
 import { readExtras, togglePlugin } from "./extras.ts";
 import { listAgentProfiles } from "./profiles.ts";
-import { createAgentWithHarnais, findHarnaisRoot, getHarnaisOverview, inspectAgentHarnais, isInsideRoots, readAgentMemory, readHarnaisDoc, runHarnaisTool, runRepetitionsReport, updateAgentTools } from "./harnais.ts";
+import { profilALaCreation, routesProfil } from "./profil.ts";
+import { ecrisChoix, etatAvecFenetre, inventaireSauvegarde, ouvrirEnvoi, preparerSauvegarde } from "./sauvegarde.ts";
+import { routesMentions } from "./mentions.ts";
+import { createAgentWithHarnais, findHarnaisRoot, inspectAgentHarnais, isInsideRoots, readAgentMemory, readHarnaisDoc, readHarnaisVersion, runHarnaisTool, runHealthReport, runRepetitionsReport, updateAgentTools } from "./harnais.ts";
 import { RemoteController, tunnelHostname } from "./remote.ts";
+import { avecRedemarrages, mettreAJourAgent } from "./maj-agents.ts";
+import { cibleEcart, EnvoisVerif, envoyerEcart, lancerVerification, lireMonitoring, resultatCourant } from "./verifications.ts";
 import { declaredHosts, hostAllowed } from "./host-guard.ts";
-import { cibleOuvrable, describe, hidden, locate, MAX_RAW, mimeOf, previewPolicy, Previews } from "./files.ts";
+import { cibleOuvrable, describe, hidden, locate, MAX_RAW, mimeOf, ecranPolicy, fenetreApercu, previewPolicy, Previews } from "./files.ts";
 import { ARTIFACT_PREFIX, artifactSubpath } from "./pages.ts";
-import { trouverVsCode } from "./ouvrir.ts";
-import { gitState, listGitRepos, listProjects } from "./git.ts";
+import { montrerSurDisque, trouverVsCode } from "./ouvrir.ts";
+import { listProjects } from "./git.ts";
+import { routesDepot } from "./depot-routes.ts";
+import { monterReglages } from "./reglages-routes.ts";
 import { checkSubscription, knownPushService, loadVapid, sendPush, worthTelling, type PushMessage, type SendDeps, type Vapid } from "./push.ts";
 import { apnsJwt, checkDevice, http2Transport, loadApns, seal, type ApnsTransport } from "./apns.ts";
 import type { SessionManager } from "./sessions.ts";
-import { AntigravityUsageProbe, readAllUsage, UsageProbe } from "./usage.ts";
+import { routesTodo } from "./todo-routes.ts";
+import { AntigravityUsageProbe, OpencodeUsageProbe, readAllUsage, UsageProbe } from "./usage.ts";
 import { Accounts } from "./accounts.ts";
+import { monterModeles } from "./modeles.ts";
 import { findAntigravityDb, readAntigravityConversations, readAntigravityTranscript } from "./antigravityapp.ts";
 import { findClaudeAppDir, mergeClaudeCliSessions, readClaudeApp, readClaudeCliSessions } from "./claudeapp.ts";
-import { relayTokenOk } from "./relay.ts";
+import { PAS_D_INFORMATION, relayTokenOk } from "./relay.ts";
 
 // Lue au démarrage : c'est la version du service qui tourne, pas celle des fichiers posés depuis.
 const VERSION = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 import { Connexions } from "./connexions.ts";
 import { Terminals } from "./terminal.ts";
-import {
+import { ChangerPoste,
   AgentPrefs,
+  SauvegardeChoixRequest,
+  SauvegardePreparerRequest,
   PageShelf,
   ClientMessage,
   ContextPolicy,
   CreateAgentRequest,
   CreateSession,
   HarnaisToolRunRequest,
+  MajAgentRequest,
   ImageInput,
   QuestionAnswer,
   ProviderId,
@@ -55,10 +74,11 @@ import {
   type ServerMessage,
   type Section,
   type SessionSummary,
+  type DetailsCoupes,
 } from "../../../packages/protocol/src/index.ts";
 
 const COOKIE = "cockpit_token";
-const NAMES = { claude: "Claude", antigravity: "Antigravity" } as const;
+const NAMES = { claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" } as const;
 
 function same(a: string, b: string): boolean {
   const ha = createHash("sha256").update(a).digest();
@@ -71,13 +91,18 @@ function cookie(req: FastifyRequest, name: string): string | null {
   if (!raw) return null;
   for (const part of raw.split(";")) {
     const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0 || part.slice(0, i).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      return null; // un témoin mal écrit n'en est pas un
+    }
   }
   return null;
 }
 
 export function providers(): ProviderInfo[] {
-  return (["claude", "antigravity"] as const).map((id) => {
+  return (["claude", "antigravity", "opencode"] as const).map((id) => {
     const c = providerCommand(id);
     return { id, name: NAMES[id], available: c.ok, ...(c.ok ? {} : { reason: c.reason }) };
   });
@@ -102,6 +127,8 @@ export type ServerDeps = {
   usage?: UsageProbe;
   /** Pour les essais : le relevé de consommation Antigravity. */
   antigravityUsage?: AntigravityUsageProbe;
+  /** Pour les essais : le relevé de consommation d'OpenCode. */
+  opencodeUsage?: OpencodeUsageProbe;
   /** Pour les essais : les comptes des agents. */
   accounts?: Accounts;
   /** Pour les essais : où lire l'app Claude. */
@@ -118,9 +145,11 @@ export type ServerDeps = {
   onStop?: () => void;
   /** Pour les essais : les connexions des navigateurs. */
   connexions?: Connexions;
+  /** Le réseau privé ; les essais en donnent un faux. */
+  reseauPrive?: ReseauPrive;
 };
 
-export async function buildServer({ config, manager, providers: listProviders = providers, push = {}, usage, antigravityUsage, accounts, claudeAppDir = findClaudeAppDir, antigravityDb = findAntigravityDb, terminals = new Terminals(), remote, homeDir, onStop, connexions = new Connexions(join(config.dataDir, "connexions")) }: ServerDeps): Promise<FastifyInstance> {
+export async function buildServer({ config, manager, providers: listProviders = providers, push = {}, usage, antigravityUsage, opencodeUsage, accounts, claudeAppDir = findClaudeAppDir, antigravityDb = findAntigravityDb, terminals = new Terminals(), remote, homeDir, onStop, connexions = new Connexions(join(config.dataDir, "connexions")), reseauPrive }: ServerDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   // Un message peut porter quatre images de cinq mégaoctets, écrites en texte : d'où la taille admise sur le fil.
   await app.register(fastifyWebsocket, { options: { maxPayload: 32 * 1024 * 1024 } });
@@ -164,6 +193,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     "/api/login",
     "/api/health",
     "/preview/:token/*", // le jeton de l'adresse suffit, et ne vaut que pour son dossier
+    "/fenetre/*", // un cadre vide autour d'une adresse d'aperçu : il ne lit rien, le jeton reste dans l'adresse
     "/*", // l'écran lui-même (fichiers construits) : il ne contient rien
     "/", // l'avis « écran pas construit »
   ]);
@@ -235,14 +265,40 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return { ok: true, reste: v && !same(v, config.token) ? connexions.reste(v) : null };
   });
 
+  // Un fil ouvert vit de la connexion qui l'a ouvert : fermée ou expirée, il se ferme aussi. Il continuait sinon de
+  // tout recevoir après une déconnexion (audit d'Archi, 28/12, M3). Le jeton maître (l'app du poste) n'expire pas.
+  const fils = new Map<WebSocket, string>();
+  const suivreFil = (ws: WebSocket, req: FastifyRequest) => {
+    const cle = bearerOf(req) ?? cookie(req, COOKIE);
+    if (!cle || same(cle, config.token)) return;
+    fils.set(ws, cle);
+    ws.on("close", () => fils.delete(ws));
+  };
+  const fermerFilsFinis = () => {
+    for (const [ws, cle] of fils) if (connexions.reste(cle) === null) ws.close(4401, "connexion fermée");
+  };
+  const ronde = setInterval(fermerFilsFinis, 60_000);
+  ronde.unref();
+  app.addHook("onClose", async () => clearInterval(ronde));
+
   app.post("/api/logout", async (req, reply) => {
     const c = cookie(req, COOKIE);
     const b = bearerOf(req);
     if (c) connexions.fermer(c);
     if (b && !same(b, config.token)) connexions.fermer(b);
+    fermerFilsFinis();
     reply.header("set-cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
     return { ok: true };
   });
+
+  routesTodo(app, manager, config.roots);
+
+  // Deux fils : l'état git d'un fil ne doit pas attendre le parcours de tout l'atelier.
+  const atelier = new Ailleurs();
+  const depots = new Ailleurs();
+  app.addHook("onClose", async () => void (await Promise.all([atelier.fermer(), depots.fermer()])));
+
+  routesDepot(app, manager, depots);
 
   const contextPolicyState = () => {
     const policy = manager.contextPolicy();
@@ -261,6 +317,8 @@ export async function buildServer({ config, manager, providers: listProviders = 
     machine: hostname(),
   }));
 
+  monterModeles(app, manager.modeles);
+
   app.get("/api/agent-prefs", async () => manager.agentPrefs());
 
   app.put("/api/agent-prefs", async (req, reply) => {
@@ -268,6 +326,20 @@ export async function buildServer({ config, manager, providers: listProviders = 
     if (!parsed.success) return reply.code(400).send({ error: "préférences d'agents invalides" });
     return manager.setAgentPrefs(parsed.data);
   });
+
+  // Le logo choisi : la page le garde ici pour que la fenêtre, la barre des tâches et les raccourcis le suivent.
+  app.get("/api/apparence", async () => ({ logo: logoGarde(config.dataDir) }));
+
+  app.put("/api/apparence", async (req, reply) => {
+    const { logo, choisi } = (req.body ?? {}) as { logo?: unknown; choisi?: unknown };
+    if (!estLogo(logo)) return reply.code(400).send({ error: "logo inconnu" });
+    // Une page d'avant le 29/12, encore ouverte, envoie son ancien défaut sans dire que c'est un choix : on ne le garde pas.
+    if (logo === "large" && choisi !== true) return { logo: logoGarde(config.dataDir) };
+    garderLogo(config.dataDir, logo);
+    return { logo };
+  });
+
+  monterReglages(app, manager.base(), () => listProjects(config.roots), (id) => manager.get(id)?.outside === true);
 
   app.get("/api/context-policy", async () => contextPolicyState());
 
@@ -278,13 +350,19 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return contextPolicyState();
   });
 
-  app.get("/api/harnais", async () => getHarnaisOverview(config.roots, listProjects(config.roots)));
+  app.get("/api/harnais", async () => {
+    const h = await atelier.lire("harnais", config.roots);
+    return { ...h, agents: avecRedemarrages(h.agents, manager.versionsChargees(), h.version) };
+  });
 
   app.get<{ Querystring: { cwd?: string } }>("/api/harnais/agent", async (req, reply) => {
     const cwd = req.query.cwd?.trim();
     if (!cwd) return reply.code(400).send({ error: "dossier manquant" });
     if (!isInsideRoots(cwd, config.roots)) return reply.code(403).send({ error: "ce dossier est hors des dossiers autorisés de HUD" });
-    const latest = findHarnaisRoot(config.roots) ? getHarnaisOverview(config.roots, []).version : null;
+    // La version seule, pas la vue d'ensemble : l'écran relit cette fiche au fil du travail, et 300 ms de parcours de
+    // dossiers par lecture figeaient le service (mesuré le 28/12 : jusqu'à 30 s).
+    const harnais = findHarnaisRoot(config.roots);
+    const latest = harnais ? readHarnaisVersion(harnais) : null;
     return inspectAgentHarnais(cwd, basename(cwd), latest);
   });
 
@@ -294,6 +372,59 @@ export async function buildServer({ config, manager, providers: listProviders = 
       cwd: req.query.cwd?.trim() || undefined,
       days: Number.isFinite(days) ? days : 30,
     });
+  });
+
+  // Santé du parc : toujours un 200 avec un `etat` explicite (ok, absent, ancien, erreur),
+  // comme le veilleur — l'écran dit pourquoi il n'y a pas de mesure.
+  app.get("/api/harnais/sante", async () => runHealthReport(config.roots));
+  // Sauvegarde de l'atelier, lot 1 : l'inventaire à blanc (lecture seule).
+  app.get("/api/harnais/sauvegarde", async (req) => inventaireSauvegarde(config.roots, config.dataDir, (req.query as { frais?: string }).frais === "1"));
+  // Lot 2 : les agents cochés (rien par défaut) et la préparation dans le dépôt local, à blanc ou écrite.
+  // AUCUNE route n'envoie (avis d'Archi, garde d.1) : les agents joignent ce service. `ouvrir` n'ouvre qu'une
+  // fenêtre, sans rien lui dire ; rien n'en part sans un code que l'humain tape sur GitHub.
+  app.post("/api/sauvegarde/ouvrir", async (_req, reply) => {
+    const r = await ouvrirEnvoi(config.dataDir);
+    return r.ok ? r : reply.code(501).send(r);
+  });
+  app.get("/api/sauvegarde/etat", async () => etatAvecFenetre(config.dataDir));
+  app.put("/api/sauvegarde/choix", async (req, reply) => {
+    const parsed = SauvegardeChoixRequest.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "choix d'agents invalide" });
+    try {
+      ecrisChoix(config.dataDir, parsed.data.choix);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+    return etatAvecFenetre(config.dataDir);
+  });
+  app.post("/api/sauvegarde/preparer", async (req, reply) => {
+    const parsed = SauvegardePreparerRequest.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "demande de préparation invalide" });
+    return preparerSauvegarde(config.roots, config.dataDir, parsed.data.go);
+  });
+  routesMentions(app, homeDir);
+
+  // Monitoring du harnais : lire ne lance rien ; « lancer » ne vaut que pour la liste FERMÉE du paquet ; un écart
+  // ne part vers un agent que sur le clic de l'humain, une fois par résultat (décision de l'humain, 22/12).
+  const envoisVerif = new EnvoisVerif(join(config.dataDir, "verifications-envois.json"));
+  app.get("/api/harnais/verifications", async () => lireMonitoring(config.roots, { envois: envoisVerif, sessions: manager.list() }));
+  app.post<{ Params: { nom: string } }>("/api/harnais/verifications/:nom/lancer", async (req, reply) => {
+    const r = await lancerVerification(config.roots, req.params.nom);
+    if (!r.ok) return reply.code(r.code).send({ error: r.error });
+    return r;
+  });
+  app.post<{ Params: { nom: string; i: string }; Body: { quand?: unknown } }>("/api/harnais/verifications/:nom/ecarts/:i/envoyer", async (req, reply) => {
+    const i = Number(req.params.i);
+    const quand = req.body?.quand;
+    if (!Number.isInteger(i) || i < 0 || typeof quand !== "string") return reply.code(400).send({ error: "écart ou résultat manquant" });
+    // Le résultat est relu sur disque, jamais pris de l'écran.
+    const r = await resultatCourant(config.roots, req.params.nom);
+    if (!r) return reply.code(404).send({ error: "aucun résultat pour cette vérification" });
+    const e = r.ecarts[i];
+    if (!e) return reply.code(400).send({ error: "écart inconnu" });
+    const res = await envoyerEcart({ envois: envoisVerif, prompt: (id, text) => manager.prompt(id, text) }, r, i, quand, cibleEcart(e, manager.list()));
+    if (!res.ok) return reply.code(res.code).send({ error: res.error });
+    return res;
   });
 
   app.get<{ Querystring: { period?: string; provider?: string } }>("/api/harnais/token-stats", async (req) => {
@@ -324,8 +455,10 @@ export async function buildServer({ config, manager, providers: listProviders = 
     if (!parsed.success) return reply.code(400).send({ error: "paramètres d'agent invalides" });
     const result = await createAgentWithHarnais(config.roots, parsed.data);
     if (!result.ok) return reply.code(400).send(result);
-    return result;
+    return { ...result, profilManque: await profilALaCreation(manager, config.roots, parsed.data, result) };
   });
+
+  routesProfil(app, config.roots, manager);
 
   app.post("/api/harnais/run", async (req, reply) => {
     const parsed = HarnaisToolRunRequest.safeParse(req.body);
@@ -343,7 +476,27 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return result;
   });
 
+  // Sur le clic de l'humain : la version montrée, pour un dossier que HUD montre déjà. Rien ne redémarre.
+  app.post("/api/harnais/agent/maj", async (req, reply) => {
+    const parsed = MajAgentRequest.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "demande de mise à jour invalide" });
+    const cwd = resolve(parsed.data.cwd);
+    if (!listProjects(config.roots).some((p) => resolve(p.path) === cwd)) return reply.code(403).send({ error: "ce dossier n'est pas un agent de HUD" });
+    return mettreAJourAgent(config.roots, { ...parsed.data, cwd }, async () => {
+      const c = providerCommand("claude");
+      return c.ok ? ((await claudeCli(c.cmd))?.command ?? null) : null;
+    });
+  });
+
   app.get("/api/sessions", async () => manager.list());
+
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/redemarrer", async (req, reply) => {
+    try {
+      return await manager.redemarrer(req.params.id);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
 
   app.post("/api/sessions/resume-quota", async (req, reply) => {
     const body = (req.body ?? {}) as { ids?: unknown };
@@ -425,12 +578,14 @@ export async function buildServer({ config, manager, providers: listProviders = 
   const profileStore = new AccountProfileStore(config.dataDir);
   const claudeProbes = new Map<string, UsageProbe>();
   const agyProbes = new Map<string, AntigravityUsageProbe>();
+  /** Les sessions tournent toutes sur le compte principal de la machine : ce qu'elles annoncent est à lui, à aucun autre. */
+  const COMPTE_DES_SESSIONS = "claude-default";
   const claudeProbeFor = (profileId: string): UsageProbe => {
     if (usage && profileId === "claude-default") return usage;
     let p = claudeProbes.get(profileId);
     if (!p) {
       const dir = profileId === "claude-default" ? join(config.dataDir, "usage") : join(config.dataDir, "usage", profileId);
-      p = new UsageProbe({ command: () => providerCommand("claude", profileStore.envFor("claude", profileId)), dir });
+      p = new UsageProbe({ command: () => providerCommand("claude", profileStore.envFor("claude", profileId)), dir, ...(profileId === COMPTE_DES_SESSIONS ? { vivant: () => manager.quotaVivant("claude") } : {}) });
       claudeProbes.set(profileId, p);
     }
     return p;
@@ -446,7 +601,10 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return p;
   };
 
-  // La consommation des forfaits (Claude + Antigravity) : « fresh » refait le relevé.
+  // OpenCode n'a qu'un compte à la fois : une seule sonde. Un essai qui donne la sonde de Claude n'en lance pas d'autre.
+  const ocProbe = opencodeUsage ?? (usage ? null : new OpencodeUsageProbe({ command: () => providerCommand("opencode") }));
+
+  // La consommation des forfaits : « fresh » refait le relevé.
   app.get("/api/usage", async (req) => {
     const q = (req.query ?? {}) as { fresh?: string; session?: string };
     // Un agent ouvert ailleurs dépense sur le compte de son dossier, pas sur celui que HUD a d'actif.
@@ -461,9 +619,12 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const own = dir ? (profileStore.state().profiles.find((p) => p.provider === "claude" && real(p.configDir ?? join(homedir(), ".claude")) === real(dir))?.id ?? null) : null;
     const cId = own ?? profileStore.activeProfile("claude").id;
     const aId = profileStore.activeProfile("antigravity").id;
-    const res = await readAllUsage(claudeProbeFor(cId), agyProbeFor(aId), q.fresh === "1");
-    if (res.providers?.claude) profileStore.setCachedUsage(cId, res.providers.claude);
-    if (res.providers?.antigravity) profileStore.setCachedUsage(aId, res.providers.antigravity);
+    const res = await readAllUsage(claudeProbeFor(cId), agyProbeFor(aId), ocProbe, q.fresh === "1", (provider, u) => {
+      profileStore.setCachedUsage(provider === "claude" ? cId : provider === "antigravity" ? aId : profileStore.activeProfile("opencode").id, u);
+      // Chacun va aux écrans dès qu'il est lu : un service lent ne retient pas les autres.
+      // Le compte d'un agent ouvert ailleurs n'est pas celui que les écrans montrent : il ne va qu'à qui l'a demandé.
+      if (provider !== "claude" || !own || own === profileStore.activeProfile("claude").id) broadcast({ type: "usage", provider, usage: u });
+    });
     return res;
   });
 
@@ -486,11 +647,21 @@ export async function buildServer({ config, manager, providers: listProviders = 
       return reply.code(400).send({ error: (e as Error).message });
     }
   });
+  app.post("/api/relay/show", async (req, reply) => {
+    const b = (req.body ?? {}) as { path?: unknown; title?: unknown };
+    if (typeof b.path !== "string" || !b.path.trim()) return reply.code(400).send({ error: "il faut le chemin du fichier à montrer (path)" });
+    try {
+      return manager.showArtifact(caller(req), b.path, typeof b.title === "string" ? b.title : undefined);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
   app.post("/api/relay/send", async (req, reply) => {
     const b = (req.body ?? {}) as { to?: unknown; message?: unknown; information?: unknown };
     if (typeof b.to !== "string" || typeof b.message !== "string") return reply.code(400).send({ error: "il faut un destinataire (to) et un message" });
+    if (b.information === true) return reply.code(400).send({ error: PAS_D_INFORMATION });
     try {
-      return await manager.tell(caller(req), b.to, b.message.slice(0, 200_000), b.information === true);
+      return await manager.tell(caller(req), b.to, b.message.slice(0, 200_000));
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }
@@ -557,6 +728,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
         sections: layout.groups.map((g) => g.name),
         sessions: keep.length,
         linked: keep.filter((s) => s.parentOrigin).length,
+        nouvelles: manager.absentesDeHud(keep),
         ...(addedCli > 0 ? { cliSessions: addedCli } : {}),
       };
     }
@@ -614,6 +786,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     new Accounts({
       claude: () => providerCommand("claude", profileStore.envFor("claude")),
       antigravity: () => providerCommand("antigravity", profileStore.envFor("antigravity")),
+      opencode: () => providerCommand("opencode"),
       dir: join(config.dataDir, "comptes"),
     });
   app.addHook("onClose", async () => acc.close());
@@ -625,6 +798,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
       a = new Accounts({
         claude: () => providerCommand("claude", profileStore.envFor("claude", pid)),
         antigravity: () => providerCommand("antigravity", profileStore.envFor("antigravity", pid)),
+        opencode: () => providerCommand("opencode"),
         dir: join(config.dataDir, "comptes", pid),
       });
       profileAccs.set(pid, a);
@@ -638,6 +812,8 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const p = ProviderId.safeParse((req.params as { provider?: unknown }).provider);
     return p.success ? p.data : null;
   };
+  // La conversation d'aide : hors des sessions de HUD, sans outil (aide.ts).
+  monterAide(app, { dataDir: config.dataDir, roots: config.roots, version: VERSION, sessions: () => manager.list(), comptes: () => acc.connus(), command: () => providerCommand("claude", profileStore.envFor("claude")) });
   app.get("/api/accounts", async (req) => ({ accounts: await acc.list((req.query as { fresh?: string } | undefined)?.fresh === "1") }));
 
   // Multi-comptes (profils Claude / Antigravity) + relevé de consommation par compte (fonctionne aussi en Remote Control).
@@ -649,6 +825,10 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const b = (req.body ?? {}) as { provider?: unknown; label?: unknown; agyAccount?: unknown; activate?: unknown };
     const p = ProviderId.safeParse(b.provider);
     if (!p.success || typeof b.label !== "string") return reply.code(400).send({ error: "fournisseur et nom du compte requis" });
+    if (p.data === "opencode") return reply.code(400).send({ error: "OpenCode garde ses comptes lui-même : un seul se connecte ici" });
+    // Mesuré le 28/12/2026 : `AGY_ACCOUNT` choisit un compte de plug-in, pas le compte Google. Un « deuxième compte »
+    // répondait comme le principal, et le connecter aurait touché le principal.
+    if (p.data === "antigravity") return reply.code(400).send({ error: "Antigravity ne garde qu'un compte à la fois : déconnecte-le pour en changer" });
     try {
       const created = profileStore.add({
         provider: p.data,
@@ -668,7 +848,26 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const prof = profileOf(req);
     if (!prof) return reply.code(404).send({ error: "compte inconnu" });
     const fresh = (req.query as { fresh?: string } | undefined)?.fresh === "1";
-    return accFor(prof.id).one(prof.provider, fresh);
+    const etat = await accFor(prof.id).one(prof.provider, fresh);
+    if (etat.connected && etat.email) profileStore.nommer(prof.id, etat.email);
+    return etat;
+  });
+  // Se déconnecter d'un compte précis, actif ou non. Un compte ajouté part de la liste avec sa connexion ; s'il servait,
+  // le principal reprend.
+  app.post("/api/account-profiles/:pid/logout", async (req, reply) => {
+    const prof = profileOf(req);
+    if (!prof) return reply.code(404).send({ error: "compte inconnu" });
+    try {
+      const etat = await accFor(prof.id).logout(prof.provider);
+      if (!prof.id.endsWith("-default") && etat.connected === false) {
+        profileStore.remove(prof.id);
+        profileAccs.get(prof.id)?.close();
+        profileAccs.delete(prof.id);
+      }
+      return etat;
+    } catch (e) {
+      return reply.code(502).send({ error: (e as Error).message });
+    }
   });
   app.post("/api/account-profiles/:pid/login", async (req, reply) => {
     const prof = profileOf(req);
@@ -706,9 +905,11 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const prof = profileStore.get(pid);
     if (!prof) return reply.code(404).send({ error: "compte inconnu" });
     const u =
-      prof.provider === "claude"
-        ? await claudeProbeFor(prof.id).read(true)
-        : await (agyProbeFor(prof.id) ?? new AntigravityUsageProbe({ command: () => providerCommand("antigravity", profileStore.envFor("antigravity", prof.id)) })).read(true);
+      prof.provider === "opencode"
+        ? await (ocProbe ?? new OpencodeUsageProbe({ command: () => providerCommand("opencode") })).read(true)
+        : prof.provider === "claude"
+          ? await claudeProbeFor(prof.id).read(true)
+          : await (agyProbeFor(prof.id) ?? new AntigravityUsageProbe({ command: () => providerCommand("antigravity", profileStore.envFor("antigravity", prof.id)) })).read(true);
     profileStore.setCachedUsage(prof.id, u);
     return { profileId: prof.id, usage: u, usages: profileStore.cachedUsages() };
   });
@@ -755,7 +956,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   });
 
   // Les pages que les agents ont écrites, toutes sessions confondues : l'onglet « Pages ».
-  app.get("/api/pages", async () => ({ pages: manager.pages() }));
+  app.get("/api/pages", async () => manager.pages());
 
   app.get("/api/page-shelf", async () => manager.pageShelf());
 
@@ -768,7 +969,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // Chercher dans ce qui s'est dit, toutes sessions confondues.
   app.get("/api/search", async (req) => {
     const q = ((req.query ?? {}) as { q?: unknown }).q;
-    return { hits: typeof q === "string" ? manager.search(q) : [] };
+    return typeof q === "string" ? manager.search(q) : { hits: [], partiel: false };
   });
 
   app.post("/api/sessions/:id/close", async (req) => {
@@ -911,6 +1112,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
           token: b.token,
           ...(typeof b.cfClientId === "string" ? { cfClientId: b.cfClientId } : {}),
           ...(typeof b.cfClientSecret === "string" ? { cfClientSecret: b.cfClientSecret } : {}),
+          reseauPrive: (b as { reseauPrive?: unknown }).reseauPrive === true,
         }),
         hosts: hostStore.list(),
       };
@@ -919,20 +1121,49 @@ export async function buildServer({ config, manager, providers: listProviders = 
     }
   });
   app.delete("/api/hosts/:hid", async (req) => {
-    hostStore.remove((req.params as { hid: string }).hid);
+    const h = hostStore.get((req.params as { hid: string }).hid);
+    if (h) {
+      hostStore.remove(h.id);
+      void distants.fermer(h); // là-bas aussi, la connexion ouverte pour ce poste se ferme
+    }
+    return { ok: true, hosts: hostStore.list() };
+  });
+  // Un autre jeton, un autre accès protégé, ou le passage par le réseau privé. L'accès n'est gardé que si le poste
+  // l'accepte ; le passage seul se change sans le joindre.
+  app.patch("/api/hosts/:hid", async (req, reply) => {
+    const h = hostStore.get((req.params as { hid: string }).hid);
+    if (!h) return reply.code(404).send({ error: "poste distant inconnu" });
+    const lu = ChangerPoste.safeParse(req.body);
+    if (!lu.success) {
+      const adresse = typeof req.body === "object" && req.body !== null && "url" in req.body;
+      return reply.code(400).send({ error: adresse ? "l'adresse d'un poste ne se change pas : retire-le et ajoute-le" : "un jeton, un accès protégé ou le choix du réseau privé est requis, et rien d'autre" });
+    }
+    const [token, cfClientId, cfClientSecret] = [lu.data.token, lu.data.cfClientId, lu.data.cfClientSecret].map((v) => v?.trim() || undefined);
+    if (Boolean(cfClientId) !== Boolean(cfClientSecret)) return reply.code(400).send({ error: "l'accès protégé demande son identifiant et son secret" });
+    const passage = cfClientId && cfClientSecret ? { cfClientId, cfClientSecret } : {};
+    const reseauPrive = lu.data.reseauPrive === undefined ? {} : { reseauPrive: lu.data.reseauPrive };
+    if (token || cfClientId) {
+      try {
+        await distants.essayer({ ...h, ...passage, ...reseauPrive, ...(token ? { token } : {}) });
+      } catch (e) {
+        const cause = causeDe(e);
+        // Le poste a lu le jeton : l'accès protégé, lui, est passé. Il se garde, seul le jeton reste à redonner.
+        if (cause === "jeton" && cfClientId) hostStore.changer(h.id, { ...passage, ...reseauPrive });
+        return { ok: false, cause, error: (e as Error).message };
+      }
+    }
+    hostStore.changer(h.id, { ...passage, ...reseauPrive, ...(token ? { token } : {}) });
     return { ok: true, hosts: hostStore.list() };
   });
   app.post("/api/hosts/:hid/test", async (req, reply) => {
     const h = hostStore.get((req.params as { hid: string }).hid);
     if (!h) return reply.code(404).send({ ok: false, error: "poste distant inconnu" });
     try {
-      const r = await fetch(`${h.url}/api/bootstrap`, {
-        headers: hostAuthHeaders(h),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!r.ok) {
-        const body = await r.json().catch(() => null);
-        return { ok: false, error: (body as any)?.error || `HTTP ${r.status}` };
+      const r = await distants.demander(h, "/api/bootstrap", { delai: 8000 });
+      const json = (r.headers.get("content-type") ?? "").startsWith("application/json");
+      if (!r.ok || !json) {
+        const body = json ? ((await r.json().catch(() => null)) as { error?: string } | null) : null;
+        return { ok: false, error: body?.error || `HTTP ${r.status}`, cause: await distants.causeDeReponse(h, r.status, json) };
       }
       const data = (await r.json()) as { machine?: string; sessions?: unknown[] };
       return {
@@ -941,93 +1172,20 @@ export async function buildServer({ config, manager, providers: listProviders = 
         sessionsCount: Array.isArray(data.sessions) ? data.sessions.length : 0,
       };
     } catch (e) {
-      return { ok: false, error: `injoignable (${(e as Error).message})` };
+      return { ok: false, error: (e as Error).message, cause: causeDe(e) };
     }
   });
 
-  // Proxy HTTP authentifié vers un poste HUD distant : évite CORS et garde le jeton distant hors navigateur.
-  app.all("/api/host/:hid/*", async (req, reply) => {
-    const { hid, "*": rest } = req.params as { hid: string; "*": string };
-    const h = hostStore.get(hid);
-    if (!h) return reply.code(404).send({ error: "poste distant inconnu" });
-    const qIndex = req.url.indexOf("?");
-    const qs = qIndex >= 0 ? req.url.slice(qIndex) : "";
-    const target = `${h.url}/api/${rest ?? ""}${qs}`;
-    const method = req.method.toUpperCase();
-    const headers: Record<string, string> = hostAuthHeaders(h);
-    const ct = req.headers["content-type"];
-    if (typeof ct === "string") headers["content-type"] = ct;
-    let body: string | undefined;
-    if (method !== "GET" && method !== "HEAD" && req.body !== undefined) {
-      body = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
-      if (!headers["content-type"]) headers["content-type"] = "application/json";
-    }
-    try {
-      const upstream = await fetch(target, { method, headers, body, signal: AbortSignal.timeout(30_000) });
-      reply.code(upstream.status);
-      const uct = upstream.headers.get("content-type");
-      if (uct) reply.header("content-type", uct);
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      return reply.send(buf);
-    } catch (e) {
-      return reply.code(502).send({ error: `poste distant « ${h.name} » injoignable : ${(e as Error).message}` });
-    }
-  });
+  // Tout ce qui va vers un poste distant, HTTP, aperçus et fil en direct (voir `relais-distant.ts`).
+  const reseau = reseauPrive ?? new ReseauPrive({ dossier: join(config.dataDir, "reseau-prive"), portHud: () => (app.server.address() as { port: number } | null)?.port ?? config.port });
+  monterReseauPrive(app, reseau);
+  const distants = monterRelais(app, hostStore, suivreFil, reseau);
 
-  // Proxy aperçu isolé (/preview/*) pour un poste HUD distant (images/HTML/PDF en mode Remote Control).
-  app.get("/host-preview/:hid/*", async (req, reply) => {
-    const { hid, "*": rest } = req.params as { hid: string; "*": string };
-    const h = hostStore.get(hid);
-    if (!h) return reply.code(404).type("text/plain; charset=utf-8").send("absent");
-    try {
-      const upstream = await fetch(`${h.url}/preview/${rest ?? ""}`, {
-        headers: h.cfClientId && h.cfClientSecret ? { "CF-Access-Client-Id": h.cfClientId, "CF-Access-Client-Secret": h.cfClientSecret } : undefined,
-        signal: AbortSignal.timeout(20_000),
-      });
-      reply.code(upstream.status);
-      for (const name of ["content-type", "cache-control", "content-security-policy", "x-content-type-options"]) {
-        const val = upstream.headers.get(name);
-        if (val) reply.header(name, val);
-      }
-      return reply.send(Buffer.from(await upstream.arrayBuffer()));
-    } catch {
-      return reply.code(502).type("text/plain; charset=utf-8").send("poste distant injoignable");
-    }
-  });
-
-  // Proxy WebSocket authentifié vers un poste HUD distant.
-  app.get("/ws/host/:hid", { websocket: true }, (client: WebSocket, req) => {
-    const hid = (req.params as { hid: string }).hid;
-    const h = hostStore.get(hid);
-    if (!h) {
-      client.close(1008, "poste distant inconnu");
-      return;
-    }
-    const upstream = new WsClient(hostWsUrl(h), {
-      headers: hostAuthHeaders(h),
-      maxPayload: 32 * 1024 * 1024,
-    });
-    const pending: string[] = [];
-    upstream.on("open", () => {
-      for (const m of pending.splice(0)) upstream.send(m);
-    });
-    upstream.on("message", (data, isBinary) => {
-      if (client.readyState === 1) client.send(isBinary ? data : data.toString());
-    });
-    upstream.on("close", (code) => {
-      if (client.readyState === 1) client.close(code >= 1000 && code < 5000 ? code : 1000);
-    });
-    upstream.on("error", () => {
-      if (client.readyState === 1) client.close(1011, "poste distant injoignable");
-    });
-    client.on("message", (data, isBinary) => {
-      const payload = isBinary ? data : data.toString();
-      if (upstream.readyState === 1) upstream.send(payload);
-      else if (typeof payload === "string" && pending.length < 100) pending.push(payload);
-    });
-    client.on("close", () => {
-      if (upstream.readyState === 0 || upstream.readyState === 1) upstream.close();
-    });
+  // Un aperçu dans sa propre fenêtre, tenu dans un cadre (voir `fenetreApercu`).
+  app.get("/fenetre/*", async (req, reply) => {
+    const f = fenetreApercu(req.url.slice("/fenetre/".length));
+    if (!f) return reply.code(404).type("text/plain; charset=utf-8").send("absent");
+    return reply.type("text/html; charset=utf-8").header("content-security-policy", f.policy).header("x-content-type-options", "nosniff").header("cache-control", "no-store").header("referrer-policy", "no-referrer").send(f.html);
   });
 
   // ── les fichiers d'une session ────────────────────────────────────────
@@ -1092,6 +1250,14 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return cibleOuvrable(s.cwd, raw, manager.writtenFiles(s.id), [resolve(homedir(), ".gemini", "antigravity-cli", "brain")]);
   };
 
+  /** Lance un programme du poste qui vit sa vie, fenêtre visible ; `false` s'il n'a pas démarré (dit, jamais avalé). */
+  const lancerDetache = (cmd: string, args: string[], options: { windowsVerbatimArguments?: true } = {}): Promise<boolean> =>
+    new Promise((fini) => {
+      const p = spawn(cmd, args, { detached: true, stdio: "ignore", ...options });
+      p.once("spawn", () => (p.unref(), fini(true)));
+      p.once("error", () => fini(false));
+    });
+
   // Ouvre le fichier dans VS Code, sur le poste qui fait tourner le service.
   app.post("/api/sessions/:id/open-in", async (req, reply) => {
     const s = manager.get((req.params as any).id);
@@ -1104,7 +1270,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     if (!target) return reply.code(404).send({ error: "fichier introuvable" });
     const lanceur = trouverVsCode(process.platform, process.env, existsSync);
     if (!lanceur) return reply.code(404).send({ error: "VS Code n'est pas installé sur ce poste" });
-    spawn(lanceur.cmd, [...lanceur.args, target], { detached: true, stdio: "ignore", windowsHide: false }).unref();
+    if (!(await lancerDetache(lanceur.cmd, [...lanceur.args, target]))) return reply.code(500).send({ error: "VS Code n'a pas pu s'ouvrir" });
     return { ok: true, path: target };
   });
 
@@ -1116,14 +1282,8 @@ export async function buildServer({ config, manager, providers: listProviders = 
     if (typeof raw !== "string" || !raw.trim()) return reply.code(400).send({ error: "chemin manquant" });
     const target = cibleSurDisque(s, raw);
     if (!target) return reply.code(404).send({ error: "fichier introuvable" });
-    const isDir = statSync(target).isDirectory();
-    if (process.platform === "win32") {
-      spawn("explorer.exe", isDir ? [target] : [`/select,${target}`], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-    } else if (process.platform === "darwin") {
-      spawn("open", isDir ? [target] : ["-R", target], { detached: true, stdio: "ignore" }).unref();
-    } else {
-      spawn("xdg-open", [isDir ? target : dirname(target)], { detached: true, stdio: "ignore" }).unref();
-    }
+    const l = montrerSurDisque(process.platform, target, statSync(target).isDirectory());
+    if (!(await lancerDetache(l.cmd, l.args, l.options))) return reply.code(500).send({ error: "le gestionnaire de fichiers du poste n'a pas pu s'ouvrir" });
     return { ok: true, path: target };
   });
 
@@ -1168,6 +1328,23 @@ export async function buildServer({ config, manager, providers: listProviders = 
 
   // ── les terminaux de l'humain, dans le dossier d'une session ───────────
   const termList = (sessionId: string) => broadcast({ type: "terminals", sessionId, terminals: terminals.list(sessionId) });
+  app.get("/api/sessions/:id/details-outil", async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    if (!manager.get(id)) return reply.code(404).send({ error: "session inconnue" });
+    const q = req.query as Record<string, string | undefined>;
+    const ou: DetailsCoupes = {};
+    for (const k of ["input", "output", "diff"] as const) {
+      const n = Number(q[k]);
+      if (Number.isSafeInteger(n) && n > 0) ou[k] = n;
+    }
+    return manager.detailsOutil(id, ou);
+  });
+  /** Ce qu'une commande en arrière-plan a écrit : l'écran la nomme, il ne donne jamais de chemin. */
+  app.get("/api/sessions/:id/commandes/:commande", async (req, reply) => {
+    const { id, commande } = req.params as { id: string; commande: string };
+    if (!manager.get(id)) return reply.code(404).send({ error: "session inconnue" });
+    return manager.sortieCommande(id, commande) ?? reply.code(404).send({ error: "la sortie de cette commande n'est plus là" });
+  });
   app.get("/api/sessions/:id/terminals", async (req, reply) => {
     const id = (req.params as { id: string }).id;
     if (!manager.get(id)) return reply.code(404).send({ error: "session inconnue" });
@@ -1224,7 +1401,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
 
   // Benchmark & comparateur Claude / Gemini, d'après l'API d'Artificial Analysis (clé de l'utilisateur).
   const aaKeys = new AaKeyStore(config.dataDir);
-  const benchmarkStore = new BenchmarkStore(config.dataDir, aaKeys);
+  const benchmarkStore = new BenchmarkStore(config.dataDir, aaKeys, undefined, undefined, catalogueGo);
   app.get("/api/benchmarks", async () => benchmarkStore.read());
   app.post("/api/benchmarks/refresh", async () => benchmarkStore.refresh());
   app.get("/api/benchmarks/key", async () => aaKeys.status());
@@ -1243,12 +1420,12 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return aaKeys.status();
   });
 
-  app.get("/api/git-repos", async () => ({ repos: await listGitRepos(config.roots, manager.list()) }));
+  app.get("/api/git-repos", async () => ({ repos: await atelier.lire("depots", config.roots, manager.list()) }));
 
   app.get("/api/sessions/:id/git", async (req, reply) => {
     const s = manager.get((req.params as any).id);
     if (!s) return reply.code(404).send({ error: "session inconnue" });
-    const [state, worktree] = await Promise.all([gitState(s.cwd), manager.standing(s.id)]);
+    const [state, worktree] = await Promise.all([depots.lire("git", s.cwd), manager.standing(s.id)]);
     return { ...state, worktree };
   });
 
@@ -1400,14 +1577,18 @@ export async function buildServer({ config, manager, providers: listProviders = 
 
   // ── le fil ────────────────────────────────────────────────────────────
   const sockets = new Map<WebSocket, Set<string>>();
-  const send = (ws: WebSocket, msg: ServerMessage) => {
-    if (ws.readyState === 1) ws.send(JSON.stringify(msg));
+  const envois = new WeakMap<WebSocket, Envoi>();
+  const envoi = (ws: WebSocket): Envoi => {
+    let e = envois.get(ws);
+    if (!e) envois.set(ws, (e = new Envoi(ws)));
+    return e;
   };
+  const send = (ws: WebSocket, msg: ServerMessage) => envoi(ws).message(msg);
   const broadcast = (msg: ServerMessage) => {
     for (const ws of sockets.keys()) send(ws, msg);
   };
   const onEvent = (event: NormalizedEvent) => {
-    for (const [ws, subs] of sockets) if (subs.has(event.sessionId)) send(ws, { type: "event", event });
+    for (const [ws, subs] of sockets) if (subs.has(event.sessionId)) envoi(ws).evenement(event);
   };
   const onSession = (session: SessionSummary) => broadcast({ type: "session", session });
   const onSessions = (sessions: SessionSummary[]) => broadcast({ type: "sessions", sessions });
@@ -1417,6 +1598,15 @@ export async function buildServer({ config, manager, providers: listProviders = 
   manager.on("sessions", onSessions);
   manager.on("sections", onSections);
   manager.on("session", onStatus);
+  // Une session dit la consommation de son compte à chaque tour : les écrans suivent sans relevé.
+  const onQuota = (provider: ProviderId, status: unknown) => {
+    if (provider !== "claude") return;
+    const u = claudeProbeFor(COMPTE_DES_SESSIONS).note(status);
+    if (!u) return;
+    profileStore.setCachedUsage(COMPTE_DES_SESSIONS, { ...u, provider });
+    if (profileStore.activeProfile("claude").id === COMPTE_DES_SESSIONS) broadcast({ type: "usage", provider, usage: { ...u, provider } });
+  };
+  manager.on("quota", onQuota);
   manager.on("event", onAsk);
   // La sortie d'un terminal va aux écrans qui s'y sont branchés ; sa fin se dit à tous.
   const attached = new Map<WebSocket, Set<string>>();
@@ -1438,11 +1628,13 @@ export async function buildServer({ config, manager, providers: listProviders = 
     manager.off("sessions", onSessions);
     manager.off("sections", onSections);
     manager.off("session", onStatus);
+    manager.off("quota", onQuota);
     manager.off("event", onAsk);
     for (const ws of sockets.keys()) ws.close();
   });
 
-  app.get("/ws", { websocket: true }, (ws: WebSocket) => {
+  app.get("/ws", { websocket: true }, (ws: WebSocket, req) => {
+    suivreFil(ws, req);
     const subs = new Set<string>();
     sockets.set(ws, subs);
     send(ws, { type: "sessions", sessions: manager.list() });
@@ -1452,6 +1644,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     ws.on("close", () => {
       sockets.delete(ws);
       attached.delete(ws);
+      envoi(ws).fin();
     });
     ws.on("message", (raw) => {
       let msg: ClientMessage;
@@ -1472,15 +1665,17 @@ export async function buildServer({ config, manager, providers: listProviders = 
             manager.hydrate(msg.sessionId);
             // S'abonner d'abord, rejouer ensuite : tout est synchrone, aucun événement ne peut se glisser entre les deux.
             subs.add(msg.sessionId);
-            const missed = msg.lastSeq === 0 && msg.tail ? manager.eventsTail(msg.sessionId, msg.tail) : manager.eventsSince(msg.sessionId, msg.lastSeq);
-            if (msg.batch) {
+            if (msg.batch) envoi(ws).parLots = true;
+            if (msg.lastSeq === 0 && msg.tail) {
+              // La fin du fil seulement : ce que demandent l'iPhone et l'iPad.
+              const fin = manager.eventsTail(msg.sessionId, msg.tail);
               const CHUNK = 1000;
-              for (let i = 0; i < missed.length; i += CHUNK) {
-                send(ws, { type: "events", sessionId: msg.sessionId, events: missed.slice(i, i + CHUNK) });
-              }
-            } else {
-              for (const event of missed) send(ws, { type: "event", event });
+              if (msg.batch) for (let i = 0; i < fin.length; i += CHUNK) send(ws, { type: "events", sessionId: msg.sessionId, events: fin.slice(i, i + CHUNK) });
+              else for (const event of fin) send(ws, { type: "event", event });
             }
+            // Un long fil pèse 90 Mo, presque tout en états intermédiaires et en détails repliés : seul l'utile part.
+            else if (msg.batch) for (const lot of manager.historiqueDepuis(msg.sessionId, msg.lastSeq)) envoi(ws).rejeu(msg.sessionId, lot);
+            else for (const event of manager.eventsSince(msg.sessionId, msg.lastSeq)) send(ws, { type: "event", event });
             const s = manager.get(msg.sessionId);
             send(ws, { type: "replay_done", sessionId: msg.sessionId, lastSeq: s?.lastSeq ?? msg.lastSeq });
             // Si le fichier disque n'était pas disponible, on retombe sur la reprise asynchrone via l'agent.
@@ -1491,17 +1686,19 @@ export async function buildServer({ config, manager, providers: listProviders = 
           case "prompt":
             // L'accusé part dès la réception : l'écran cesse de renvoyer ; un échec plus loin se dit par une erreur au même identifiant.
             if (msg.clientId) send(ws, { type: "ack", sessionId: msg.sessionId, clientId: msg.clientId });
-            return void (msg.now ? manager.promptNow(msg.sessionId, msg.text, msg.images, msg.clientId) : manager.prompt(msg.sessionId, msg.text, msg.images, undefined, msg.clientId)).catch((e) => fail(e, msg.sessionId, msg.clientId));
+            return void manager.prompt(msg.sessionId, msg.text, msg.images, undefined, msg.clientId, false, msg.now).catch((e) => fail(e, msg.sessionId, msg.clientId));
           case "unqueue":
             return manager.unqueue(msg.sessionId, msg.queueId);
           case "queue_edit":
-            return manager.editQueued(msg.sessionId, msg.queueId, msg.text, msg.images, msg.drop);
+            return manager.editQueued(msg.sessionId, msg.queueId, msg.text, msg.keep, msg.images, msg.drop);
           case "queue_move":
             return manager.moveQueued(msg.sessionId, msg.queueId, msg.toIndex);
           case "queue_send_now":
             return manager.sendQueuedNow(msg.sessionId, msg.queueId);
           case "queue_pause":
             return manager.pauseQueue(msg.sessionId, msg.paused);
+          case "queue_together":
+            return manager.setQueuedTogether(msg.sessionId, msg.queueId, msg.ensemble);
           case "queue_clear":
             return manager.clearQueue(msg.sessionId);
           case "permission":
@@ -1512,6 +1709,8 @@ export async function buildServer({ config, manager, providers: listProviders = 
             return manager.resolveQuestion(msg.sessionId, msg.requestId, null);
           case "cancel":
             return manager.cancel(msg.sessionId);
+          case "cancel_subagent":
+            return manager.cancelSubagent(msg.sessionId, msg.id);
           case "set_mode":
             return void manager.setMode(msg.sessionId, msg.mode).catch((e) => fail(e, msg.sessionId));
           case "set_model":
@@ -1538,7 +1737,18 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // ── l'écran ───────────────────────────────────────────────────────────
   if (config.webDir && existsSync(join(config.webDir, "index.html"))) {
     // Les fichiers se lisent à la demande : un écran reconstruit est servi sans relancer le service.
-    await app.register(fastifyStatic, { root: config.webDir });
+    // Toute page de l'écran porte sa politique de contenu, d'où qu'elle soit servie (adresse nue, `index.html`, lien profond).
+    app.addHook("onSend", async (req, reply) => {
+      if (reply.hasHeader("content-security-policy") || !String(reply.getHeader("content-type") ?? "").startsWith("text/html")) return;
+      reply.header("content-security-policy", ecranPolicy(req.headers.host ?? "")).header("x-content-type-options", "nosniff").header("referrer-policy", "no-referrer");
+    });
+    await app.register(fastifyStatic, {
+      root: config.webDir,
+      preCompressed: true, // les versions compressées sont faites au build
+      cacheControl: false,
+      // Le nom d'un fichier de `/assets/` porte son contenu : il ne change jamais. Le reste se revérifie.
+      setHeaders: (res, chemin) => void res.header("cache-control", /[\\/]assets[\\/]/.test(chemin.slice(config.webDir!.length)) ? "public, max-age=31536000, immutable" : "no-cache"),
+    });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith("/api/") || req.url === "/ws") return reply.code(404).send({ error: "inconnu" });
       // Un fichier absent reste absent : jamais la page d'accueil à la place d'un script.

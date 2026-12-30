@@ -292,18 +292,57 @@ test("les options portent A, B, C… et se choisissent par leur lettre ou leur r
   assert.equal(optionKey("0", 3), -1);
 });
 
-// « 1 sous-agent au travail » : les appels en cours qui lancent un agent.
-import { subagentsAtWork } from "../src/lib/timeline.ts";
+// Les sous-agents : une ligne au lancement, leurs gestes à part, effacés de la barre au message suivant de l'humain.
+import { memeSaufTexte, results } from "../src/lib/timeline.ts";
 
-test("seuls les sous-agents encore en cours se comptent", () => {
+const agent = (id: string, state: string, plus: object = {}) => ev("subagent", { id, title: "Relire " + id, state, startedAt: 1, ...plus });
+const pas = (id: string, toolCallId: string, status: string, plus: object = {}) => ev("subagent_step", { id, n: 1, toolCallId, title: "Read", kind: "read", status, paths: ["C:/a/lu.md"], ...plus });
+
+test("un sous-agent : sa ligne au lancement une seule fois, ses gestes chez lui, jamais dans le fil", () => {
   fresh();
-  const tl = reduceAll([
-    ev("tool_use_start", { toolCallId: "a", title: "Relire", kind: "think", status: "in_progress", input: { description: "Relire", subagent_type: "Explore" } }),
-    ev("tool_use_start", { toolCallId: "b", title: "Chercher", kind: "think", status: "completed", input: { subagent_type: "Explore" } }),
-    ev("tool_use_start", { toolCallId: "c", title: "ls", kind: "execute", status: "in_progress", input: { command: "ls" } }),
-  ]);
-  assert.equal(subagentsAtWork(tl), 1);
-  assert.equal(subagentsAtWork(emptyTimeline()), 0);
+  const tl = reduceAll([ev("user_message", { text: "va" }), agent("a", "running"), pas("a", "1", "in_progress"), pas("a", "1", "completed"), pas("a", "2", "in_progress"), agent("a", "done", { endedAt: 9, result: "fait" })]);
+  assert.deepEqual(tl.items.map((i) => i.kind), ["user", "subagent"]);
+  assert.equal(tl.agents.length, 1);
+  assert.deepEqual(tl.agents[0]!.gestes.map((g) => [g.id, g.status]), [["1", "completed"], ["2", "in_progress"]]);
+  assert.equal(tl.agents[0]!.result, "fait");
+  // Le geste d'un sous-agent dont on n'a pas lu le lancement ne fait rien tomber.
+  assert.equal(reduceAll([pas("inconnu", "1", "completed")], tl).agents, tl.agents);
+});
+
+test("finis, ils s'effacent de la barre au message de l'humain, pas à celui d'un agent ; le fil y mène encore", () => {
+  fresh();
+  const cmd = (id: string, state: string) => ev("background_command", { id, toolCallId: "t" + id, title: "Essais", command: "npm test", state, suivie: true, startedAt: 1 });
+  const base = reduceAll([ev("user_message", { text: "va" }), agent("a", "running"), agent("b", "running"), pas("a", "1", "completed"), cmd("c", "running"), cmd("c", "done"), agent("a", "done", { endedAt: 9 })]);
+  const pair = reduceAll([ev("user_message", { text: "info", from: { id: "q", title: "QA", kind: "message" } })], base);
+  assert.equal(pair.agents, base.agents);
+  const apres = reduceAll([ev("user_message", { text: "suite" })], pair);
+  assert.deepEqual(apres.agents.map((x) => [x.id, x.efface ?? false, x.gestes.length]), [["a", true, 1], ["b", false, 0]]);
+  assert.equal(apres.commandes[0]!.efface, true);
+  // Son résultat redit plus tard ne le fait pas revenir ; relancé, si, avec une nouvelle ligne et des gestes neufs.
+  assert.equal(reduceAll([agent("a", "done", { endedAt: 9, result: "x" })], apres).agents[0]!.efface, true);
+  const relance = reduceAll([agent("a", "running", { startedAt: 50 })], apres);
+  assert.deepEqual(relance.agents.map((x) => [x.id, x.efface ?? false, x.gestes.length]), [["b", false, 0], ["a", false, 0]]);
+  assert.equal(relance.items.filter((i) => i.kind === "subagent").length, 3);
+});
+
+test("des sous-agents lancés à la suite tiennent en une liste ; une parole la coupe", () => {
+  fresh();
+  const tl = reduceAll([agent("a", "running"), agent("b", "running"), ev("assistant_text_delta", { text: "puis" }), agent("c", "running")]);
+  assert.deepEqual(bundle(tl.items).map((x) => (x.kind === "lancements" ? x.items.map((i) => i.id).join() : x.kind)), ["a,b", "assistant", "c"]);
+});
+
+test("un geste de sous-agent redessine la barre ; ce qu'il écrit compte dans les fichiers de la session", () => {
+  fresh();
+  const base = reduceAll([agent("a", "running")]);
+  const tl = reduceAll([pas("a", "1", "completed", { kind: "edit", paths: ["C:/a/page.html"] }), pas("a", "2", "failed", { kind: "edit", paths: ["C:/a/rate.html"] })], base);
+  assert.equal(memeSaufTexte(base, tl), false);
+  assert.deepEqual(results(tl).map((r) => r.name), ["page.html"]);
+});
+
+test("une autorisation dit quel sous-agent la demande", () => {
+  fresh();
+  const tl = reduceAll([ev("permission_request", { requestId: "p", title: "rm", options: [], subagent: "Relire a" }), ev("permission_request", { requestId: "q", title: "ls", options: [] })]);
+  assert.deepEqual(tl.pending.map((p) => p.subagent), ["Relire a", undefined]);
 });
 
 test("le rapport d'une session lancée garde sa carte : il coupe la ligne repliée", () => {
@@ -444,10 +483,30 @@ test("le plan soumis en sortant du mode plan : gardé avec son état, à approuv
   tl = reduce(tl, ev("permission_resolved", { requestId: "autre", optionId: null, outcome: "cancelled" }));
   assert.equal(tl.planDoc!.state, "approved");
   assert.equal(emptyTimeline().planDoc, null);
+  // Chaque plan auquel l'humain a répondu reste lisible dans le fil, avec sa réponse.
+  assert.deepEqual(tl.items.map((i) => (i.kind === "plan" ? [i.plan.title, i.plan.state, i.plan.content] : i.kind)), [[plan.title, "rejected", plan.content], ["Plan v2", "approved", plan.content]]);
   // La demande et sa réponse dans le même lot (rejeu) : le « non » se lit à son genre, quel que soit son identifiant.
   const lot = reduceAll([
     ev("permission_request", { requestId: "r3", title: "Approve Plan", kind: "other", plan, options: [{ optionId: "non-autre", name: "No", kind: "reject_once" }] }),
     ev("permission_resolved", { requestId: "r3", optionId: "non-autre", outcome: "selected" }),
   ]);
   assert.equal(lot.planDoc!.state, "rejected");
+});
+
+test("des demandes parties ensemble font une seule bulle, numérotée, chacune avec ses images ; un agent du lot garde sa carte", () => {
+  fresh();
+  const img = { id: "abcdefghijkl.png", mimeType: "image/png", size: 10 };
+  const tl = reduceAll([
+    ev("user_message", { text: "un", lot: { id: "L", rang: 1, total: 3 } }),
+    ev("user_message", { text: "deux", attachments: [img], lot: { id: "L", rang: 2, total: 3 } }),
+    ev("user_message", { text: "trois", lot: { id: "L", rang: 3, total: 3 }, from: { id: "a", title: "Harness", kind: "message" } }),
+    ev("user_message", { text: "suivant" }),
+  ]);
+  assert.deepEqual(tl.items.map((i) => i.kind), ["user", "user", "user"]);
+  const lot = tl.items[0] as Extract<Item, { kind: "user" }>;
+  assert.deepEqual(lot.blocs, [{ rang: 1, text: "un" }, { rang: 2, text: "deux", attachments: [img] }]);
+  assert.equal(lot.text, "un\n\ndeux");
+  assert.deepEqual(lot.attachments, [img]);
+  assert.equal((tl.items[1] as any).from.title, "Harness");
+  assert.equal((tl.items[2] as any).blocs, undefined);
 });

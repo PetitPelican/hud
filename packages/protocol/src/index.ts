@@ -2,7 +2,11 @@
 // Une seule source, lue par les deux (schémas Zod, types déduits).
 import { z } from "zod";
 
-export const ProviderId = z.enum(["claude", "antigravity"]);
+// À l'écran, la politique de contenu interdit le code fabriqué à la volée : les contrôles de forme s'en passent.
+// À régler avant la première forme, qui fait l'essai.
+if ("document" in globalThis) z.config({ jitless: true });
+
+export const ProviderId = z.enum(["claude", "antigravity", "opencode"]);
 export type ProviderId = z.infer<typeof ProviderId>;
 
 export const SessionStatus = z.enum(["idle", "running", "waiting_permission", "waiting_question", "error", "closed"]);
@@ -17,6 +21,10 @@ export type ToolKind = z.infer<typeof ToolKind>;
 
 export const ToolStatus = z.enum(["pending", "in_progress", "completed", "failed"]);
 export type ToolStatus = z.infer<typeof ToolStatus>;
+
+/** Les détails d'un outil laissés hors de l'historique : pour chacun, le numéro de l'événement qui le porte en entier. */
+export const DetailsCoupes = z.object({ input: z.number().int().optional(), output: z.number().int().optional(), diff: z.number().int().optional() });
+export type DetailsCoupes = z.infer<typeof DetailsCoupes>;
 
 export const PermissionOption = z.object({
   optionId: z.string(),
@@ -61,18 +69,91 @@ export type ImageInput = z.infer<typeof ImageInput>;
 /** L'auteur d'un message que l'humain n'a pas écrit : une autre session (rapport d'une fille, ou message de sa famille). */
 export const MessageFrom = z.object({ id: z.string(), title: z.string(), kind: z.enum(["report", "message"]) });
 
+/**
+ * Où en est un travail mené en parallèle du fil. `waiting` : il attend ton accord. `lost` : il a été coupé avec son
+ * agent, ou on ne peut plus savoir où il en est.
+ */
+export const EtatParallele = z.enum(["running", "waiting", "done", "failed", "cancelled", "lost"]);
+export type EtatParallele = z.infer<typeof EtatParallele>;
+export const vivant = (e: EtatParallele): boolean => e === "running" || e === "waiting";
+
+/** Un sous-agent, en entier à chaque fois : un fil relu à partir du milieu sait encore qui il est. */
+export const SousAgent = z.object({
+  id: z.string(),
+  title: z.string(),
+  /** Son type chez le fournisseur (« Explore », « Plan ») ; absent quand il ne le dit pas. */
+  kind: z.string().optional(),
+  /** Le modèle qui répond, sous le nom que lui donne l'agent, et son effort ; absents tant qu'on ne les connaît pas. */
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  /** Lancé par un autre sous-agent. */
+  parent: z.string().optional(),
+  state: EtatParallele,
+  startedAt: z.number(),
+  endedAt: z.number().optional(),
+  /** Ce qu'on lui a demandé, et ce qu'il a rendu. */
+  request: z.string().optional(),
+  result: z.string().optional(),
+  error: z.string().optional(),
+  /** C'est l'humain qui l'a arrêté. */
+  parToi: z.boolean().optional(),
+});
+export type SousAgent = z.infer<typeof SousAgent>;
+
+/** Un geste d'un sous-agent, dans son dernier état ; `n` : son rang parmi les siens. Les longs détails sont coupés. */
+export const GesteSousAgent = z.object({
+  id: z.string(),
+  n: z.number().int(),
+  toolCallId: z.string(),
+  title: z.string(),
+  kind: ToolKind,
+  status: ToolStatus,
+  paths: z.array(z.string()).default([]),
+  input: z.unknown().optional(),
+  output: z.string().optional(),
+  diff: z.object({ path: z.string(), oldText: z.string().nullable(), newText: z.string() }).optional(),
+  /** Dans l'historique, un détail trop gros se lit à la demande, comme celui d'un outil de l'agent. */
+  coupe: DetailsCoupes.optional(),
+});
+export type GesteSousAgent = z.infer<typeof GesteSousAgent>;
+
+/** Une commande lancée en arrière-plan. `suivie` faux : personne ne dira sa fin, on ne prétend pas qu'elle tourne. */
+export const CommandeFond = z.object({
+  id: z.string(),
+  toolCallId: z.string(),
+  title: z.string(),
+  command: z.string(),
+  state: EtatParallele,
+  suivie: z.boolean(),
+  startedAt: z.number(),
+  endedAt: z.number().optional(),
+  /** Le code rendu par la commande, quand il est dit. */
+  code: z.number().optional(),
+  /** Le fichier où sa sortie s'écrit ; l'écran la demande au service, il ne l'ouvre pas. */
+  sortie: z.string().optional(),
+});
+export type CommandeFond = z.infer<typeof CommandeFond>;
+
 export const Payloads = {
   /** `clientId` : l'identifiant que l'écran a donné à son envoi (un renvoi après coupure n'en fait pas deux). */
-  user_message: z.object({ text: z.string(), attachments: z.array(Attachment).optional(), clientId: z.string().optional() }),
+  user_message: z.object({
+    text: z.string(),
+    attachments: z.array(Attachment).optional(),
+    clientId: z.string().optional(),
+    /** Parti avec d'autres demandes, en un seul message : son lot, son rang et le nombre de demandes. */
+    lot: z.object({ id: z.string(), rang: z.number(), total: z.number() }).optional(),
+  }),
   /** Un message écrit pendant que l'agent travaillait : il partira quand le tour sera fini. */
-  /** `info` : un message d'agent marqué « information » ; il ne lance pas de tour, il part avec le suivant. */
-  message_queued: z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), clientId: z.string().optional(), info: z.boolean().optional() }),
+  /** `info` : un message d'agent marqué « information » ; il n'appelle pas de travail tout de suite. `muet` : au bout d'une suite d'informations qui se répondent, il ne réveille personne. */
+  message_queued: z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), clientId: z.string().optional(), info: z.boolean().optional(), muet: z.boolean().optional(), answer: z.boolean().optional() }),
   /** Le message en attente est parti (il devient alors un message ordinaire), a été retiré, ou s'est perdu à l'arrêt du service. */
   message_unqueued: z.object({ queueId: z.string(), reason: z.enum(["sent", "cancelled", "lost"]) }),
   /** État complet de la file d'attente après édition, réordonnancement, pause ou vidage. */
   queue_updated: z.object({
-    queued: z.array(z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), info: z.boolean().optional() })),
+    queued: z.array(z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), info: z.boolean().optional(), muet: z.boolean().optional(), answer: z.boolean().optional(), /** Décoché par l'humain : il part seul. */ seul: z.boolean().optional() })),
     paused: z.boolean(),
+    /** Avant le 28/12 : un interrupteur pour toute la file. Lu dans les anciens fils, plus jamais écrit. */
+    unParUn: z.boolean().optional(),
   }),
   assistant_text_delta: z.object({ text: z.string() }),
   thinking_delta: z.object({ text: z.string() }),
@@ -83,6 +164,7 @@ export const Payloads = {
     status: ToolStatus,
     input: z.unknown().optional(),
     paths: z.array(z.string()).default([]),
+    coupe: DetailsCoupes.optional(),
   }),
   tool_use_update: z.object({
     toolCallId: z.string(),
@@ -90,13 +172,22 @@ export const Payloads = {
     title: z.string().optional(),
     output: z.string().optional(),
     diff: z.object({ path: z.string(), oldText: z.string().nullable(), newText: z.string() }).optional(),
+    coupe: DetailsCoupes.optional(),
   }),
   permission_request: z.object({
     requestId: z.string(),
     toolCallId: z.string().optional(),
     title: z.string(),
     detail: z.string().optional(),
+    /** Ce que l'agent dit vouloir faire, dans ses mots : il aide à comprendre, il ne prouve rien. */
+    description: z.string().optional(),
+    /** Les lignes que la modification change. `coupe` : trop longues, la fin n'est pas là. */
+    diffs: z.array(z.object({ path: z.string(), oldText: z.string().nullable(), newText: z.string(), coupe: z.boolean().optional() })).optional(),
+    /** Les paramètres d'un outil dont on ne sait dire ni la commande ni le fichier. */
+    params: z.string().optional(),
     kind: ToolKind.optional(),
+    /** Le sous-agent qui demande, quand ce n'est pas l'agent lui-même. */
+    subagent: z.string().optional(),
     /** Le motif de la garde qui a forcé cette demande : elle attend toujours l'humain. */
     guard: z.string().optional(),
     /** Refusée d'office par le cockpit (une conversation qui sort de son rôle) : le motif. Elle n'attend personne. */
@@ -115,6 +206,8 @@ export const Payloads = {
     questions: Questions,
     /** L'appel d'outil par lequel l'agent a posé la question : l'écran ne le montre pas en plus de la carte. */
     toolCallId: z.string().optional(),
+    /** Le délai après lequel elle se met de côté, compté depuis l'heure de l'événement ; absent : jamais. */
+    deferAfterMs: z.number().positive().optional(),
   }),
   question_resolved: z.object({
     requestId: z.string(),
@@ -128,8 +221,11 @@ export const Payloads = {
    * sans lui. La question reste ouverte ; sa réponse partira en message.
    */
   question_deferred: z.object({ requestId: z.string(), afterMs: z.number().nonnegative() }),
-  /** La place prise dans la fenêtre de contexte de l'agent : unités utilisées, taille totale. */
-  context_usage: z.object({ used: z.number().nonnegative(), size: z.number().positive() }),
+  /**
+   * La place prise dans la fenêtre de contexte de l'agent : unités utilisées, taille totale. `limit` : la fenêtre dans
+   * laquelle l'agent résume, quand un réglage de la machine la veut plus petite que celle du modèle.
+   */
+  context_usage: z.object({ used: z.number().nonnegative(), size: z.number().positive(), limit: z.number().positive().optional() }),
   /** La liste de tâches de l'agent, en entier à chaque fois (vide : il l'a retirée). */
   plan: z.object({ entries: z.array(PlanEntry).max(100) }),
   /** Le message que l'agent propose à l'humain d'envoyer ensuite (vide : il retire sa proposition). */
@@ -150,6 +246,14 @@ export const Payloads = {
    * `notice` : un avis glissé comme message (session liée, commande, hook…), replié au fil.
    */
   history: z.object({ role: z.enum(["user", "assistant", "notice"]), text: z.string() }),
+  /**
+   * Un fichier que l'agent montre à l'humain (outil `show_artifact`), comme un artefact de l'app Claude :
+   * `path` tel que l'écran le rouvre (relatif au dossier de la session, ou absolu s'il l'a écrit ailleurs).
+   */
+  artifact: z.object({ path: z.string(), title: z.string().optional() }),
+  subagent: SousAgent,
+  subagent_step: GesteSousAgent,
+  background_command: CommandeFond,
 } as const;
 
 export { noticeTag } from "./notices.ts";
@@ -176,6 +280,14 @@ export const EventType = z.enum([
   "error",
   /** Un message d'avant le cockpit, relu dans la conversation reprise (app Claude) : `{ role, text }`. */
   "history",
+  /** Un fichier que l'agent montre à l'humain, comme un artefact : `{ path, title? }`. */
+  "artifact",
+  /** Un sous-agent naît, finit, attend ou rend son travail : son état entier. */
+  "subagent",
+  /** Un geste d'un sous-agent, jamais mêlé à ceux de l'agent. */
+  "subagent_step",
+  /** Une commande en arrière-plan part ou finit. */
+  "background_command",
 ]);
 export type EventType = z.infer<typeof EventType>;
 
@@ -254,6 +366,8 @@ export const SessionSummary = z.object({
   origin: z.string().nullable().default(null),
   /** L'effort que l'agent a vraiment pris au dernier tour, lu dans son journal ; `null` avant le premier tour ou s'il ne le dit pas. */
   effortSeen: z.string().nullable().default(null),
+  /** Ses sous-agents au travail : ils continuent après la fin de son tour. */
+  sousAgents: z.number().int().default(0),
   /** L'agent tourne hors de HUD, dans un terminal : HUD le suit et lui écrit là-bas. */
   outside: z.boolean().optional(),
   /** L'abonnement qui paie cet agent (« Perso »…). */
@@ -328,7 +442,7 @@ export type UsageLimit = z.infer<typeof UsageLimit>;
 export const Usage = z.object({
   provider: ProviderId.optional(),
   available: z.boolean(),
-  /** Pourquoi il n'y a rien à montrer. */
+  /** Pourquoi il n'y a rien à montrer ; avec des limites, pourquoi elles ne sont pas plus fraîches. */
   reason: z.string().nullable(),
   /** Le forfait (« max », « pro »…), quand l'agent le dit. */
   plan: z.string().nullable(),
@@ -459,6 +573,8 @@ export const LoginState = z.object({
   startedAt: z.number(),
   /** La page peut donner un code à coller ici (connexion loin de la machine). */
   acceptsCode: z.boolean(),
+  /** Le code que la page doit montrer, à comparer (connexion par appareil d'OpenCode). */
+  code: z.string().nullable().optional(),
 });
 export type LoginState = z.infer<typeof LoginState>;
 
@@ -661,8 +777,27 @@ export const HarnaisAgentStatus = z.object({
   parcours: HarnaisParcours.nullable(),
   deniedTools: z.array(z.string()),
   savedTokensEstimate: z.number().int().nonnegative(),
+  /** Ses sessions ouvertes restées sur une version plus ancienne que celle qu'un redémarrage leur donnerait. */
+  aRedemarrer: z.array(z.string()).optional(),
+  /** La plus ancienne version chargée par ces sessions. */
+  versionChargee: z.string().optional(),
+  /** La version que Claude prend dans ce dossier, quand ce n'est pas celle inscrite pour lui : une autre inscription passe devant. */
+  versionPrise: z.string().optional(),
+  priseEnRetard: z.boolean().optional(),
 });
 export type HarnaisAgentStatus = z.infer<typeof HarnaisAgentStatus>;
+
+/** Mettre un agent à la version montrée à l'écran, et rien d'autre. `suite` : le marché vient d'être relu. */
+export const MajAgentRequest = z.object({ cwd: z.string().min(1), voulue: z.string().regex(/^\d+(\.\d+){1,3}$/), suite: z.boolean().default(false) });
+/** `apres` : la version inscrite ensuite, si on la connaît. `raison` : pourquoi ce n'est pas fait. */
+export const MajAgentResult = z.object({ ok: z.boolean(), apres: z.string().nullable(), raison: z.string().nullable() });
+export type MajAgentResult = z.infer<typeof MajAgentResult>;
+/** La réponse de `harnais maj … --json`, format 1 ; `erreur` : rien n'a pu commencer. */
+export const SortieMaj = z.object({
+  format: z.literal(1),
+  erreur: z.string().optional(),
+  dossiers: z.array(z.object({ dossier: z.string(), avant: z.string().nullable(), apres: z.string().nullable(), etat: z.enum(["a_faire", "fait", "rien", "refuse", "echec"]), raison: z.string().nullable() })),
+});
 
 export const HarnaisHookEntry = z.object({
   id: z.string(),
@@ -762,6 +897,303 @@ export const HarnaisRepetitionsReport = z.object({
 });
 export type HarnaisRepetitionsReport = z.infer<typeof HarnaisRepetitionsReport>;
 
+// ── santé du parc : sortie de `harnais mesure --json` (format 1) ──────────
+// Les noms de champs restent ceux du paquet : c'est son contrat, pas le nôtre.
+// Ce que le paquet n'a pas pu lire arrive à `null` (« pas mesuré »), jamais à 0.
+
+export const HarnaisMesureCrochet = z.object({
+  age_h: z.number().nullable(),
+  code: z.number().nullable(),
+  ms: z.number().nullable(),
+  erreur: z.string().nullable(),
+  lents_7j: z.number().int().nonnegative(),
+  refus_7j: z.number().int().nonnegative(),
+});
+export type HarnaisMesureCrochet = z.infer<typeof HarnaisMesureCrochet>;
+
+export const HarnaisMesureLeurre = z.object({
+  quand: z.number().nullable(),
+  ok: z.array(z.string()),
+  echecs: z.array(z.string()),
+  pas_mesure: z.array(z.string()),
+});
+export type HarnaisMesureLeurre = z.infer<typeof HarnaisMesureLeurre>;
+
+export const HarnaisMesureAgent = z.object({
+  projet: z.string(),
+  agent: z.string(),
+  dossier: z.string(),
+  versions: z.object({
+    /** « paquet », « hooks » (crochets à la main) ou « non ». */
+    declare: z.string(),
+    inscrit: z.boolean().nullable(),
+    inscrite: z.string().nullable(),
+    servie: z.string().nullable(),
+  }),
+  crochets: z.record(z.string(), HarnaisMesureCrochet),
+  battement: z.enum(["jamais", "muet", "vivant"]),
+  renvois_7j: z.record(z.string(), z.number().int().nonnegative()),
+  erreurs_7j: z.array(z.object({ crochet: z.string(), quand: z.number().nullable(), erreur: z.string().nullable() })),
+  memoire: z.object({
+    state: z.number().int().nullable(),
+    todo: z.number().int().nullable(),
+    decisions: z.number().int().nullable(),
+    faits: z.number().int().nullable(),
+    faits_vides: z.number().int().nullable(),
+  }),
+  savoir_faire: z.number().int().nonnegative(),
+  /** « aucun », la ligne de l'étape en cours, ou null si la todo n'a pas pu être lue. */
+  parcours: z.string().nullable(),
+  /** Dernier essai sur leurre de la version servie ; null = cette version n'a jamais été essayée. */
+  leurre: HarnaisMesureLeurre.nullable(),
+});
+export type HarnaisMesureAgent = z.infer<typeof HarnaisMesureAgent>;
+
+export const HarnaisMesure = z.object({
+  format: z.literal(1),
+  quand: z.string(),
+  paquet: z.string().nullable(),
+  racine: z.string(),
+  pas_mesure: z.array(z.string()),
+  agents: z.array(HarnaisMesureAgent),
+});
+export type HarnaisMesure = z.infer<typeof HarnaisMesure>;
+
+/**
+ * Ce que HUD rend pour l'onglet Santé. `etat` dit toujours pourquoi il n'y a
+ * pas de mesure : une liste vide ne doit jamais pouvoir se lire « tout va bien ».
+ * - ok : mesure lue ;
+ * - absent : paquet harnais introuvable sur la machine ;
+ * - ancien : le paquet installé ne connaît pas `mesure` (ou n'en rend pas du JSON) ;
+ * - erreur : la commande existe mais a échoué, dépassé son délai ou rendu un format inconnu.
+ */
+export const HarnaisHealthReport = z.object({
+  etat: z.enum(["ok", "absent", "ancien", "erreur"]),
+  /** Version du paquet qui a été lancé (lue dans son plugin.json). */
+  version: z.string().nullable(),
+  /** Racine de l'atelier passée à `--racine`. */
+  racine: z.string().nullable(),
+  mesure: HarnaisMesure.nullable(),
+  error: z.string().nullable(),
+});
+export type HarnaisHealthReport = z.infer<typeof HarnaisHealthReport>;
+
+/** Une des vérifications du CTO, telle que la liste le paquet (`harnais verifie --liste --json`). */
+export const Verification = z.object({
+  numero: z.number().int(),
+  nom: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  libelle: z.string(),
+  /** 24, 168, ou 0 = « à chaque passage » (pas de fenêtre, donc jamais « sans résultat récent »). */
+  frequence_h: z.number().nonnegative(),
+  livree: z.boolean(),
+  duree_max_s: z.number().positive().nullable(),
+});
+export type Verification = z.infer<typeof Verification>;
+export const ListeVerifications = z.array(Verification);
+
+/** Un écart relevé : `destinataire` vaut « agent » quand il revient à l'agent lui-même. */
+export const EcartVerification = z.object({
+  agent: z.string(),
+  constat: z.string(),
+  geste: z.string(),
+  destinataire: z.string(),
+});
+export type EcartVerification = z.infer<typeof EcartVerification>;
+
+/** Le résultat d'une vérification (`<nom>.json` du dossier des vérifications). */
+export const ResultatVerification = z.object({
+  numero: z.number().int(),
+  nom: z.string(),
+  etat: z.enum(["bon", "mauvais", "pas_mesure"]),
+  quand: z.string(),
+  duree_s: z.number().nonnegative().nullable(),
+  paquet: z.string().nullable(),
+  claude_code: z.string().nullable(),
+  ecarts: z.array(EcartVerification),
+  pas_mesure: z.array(z.string()),
+});
+export type ResultatVerification = z.infer<typeof ResultatVerification>;
+
+/** Le message qui part à l'agent pour un écart : d'où il vient, le constat, le geste proposé (montré tel quel en infobulle). */
+export function texteEcart(r: Pick<ResultatVerification, "nom" | "quand">, e: EcartVerification): string {
+  return `[Monitoring du harnais · vérification « ${r.nom} » du ${r.quand}]\nConstat (${e.agent}) : ${e.constat}\nGeste proposé : ${e.geste}`;
+}
+
+/** Où part un écart : la session de HUD de son destinataire, ou null si HUD n'en a aucune. */
+export const CibleEcart = z.object({ nom: z.string(), sessionId: z.string().nullable(), titre: z.string().nullable() });
+export type CibleEcart = z.infer<typeof CibleEcart>;
+
+/** Un écart déjà envoyé : il ne repart pas pour le même résultat. */
+export const EnvoiEcart = z.object({ a: z.string(), at: z.number() });
+export type EnvoiEcart = z.infer<typeof EnvoiEcart>;
+
+/**
+ * L'onglet Monitoring. Comme pour la Santé, `etat` dit pourquoi il n'y a rien à montrer.
+ * HUD ne contient aucune règle de vérification : il lit, affiche et lance, sur la liste fermée du paquet.
+ */
+export const MonitoringReport = z.object({
+  etat: z.enum(["ok", "absent", "ancien", "erreur"]),
+  version: z.string().nullable(),
+  error: z.string().nullable(),
+  liste: z.array(Verification),
+  /** Par nom : le dernier résultat ; absent = jamais lancée. */
+  resultats: z.record(z.string(), ResultatVerification),
+  /** Par nom : le fichier de résultat existe mais ne se lit pas. */
+  illisibles: z.record(z.string(), z.string()),
+  /** Par nom : l'heure de lancement des vérifications en cours. */
+  enCours: z.record(z.string(), z.number()),
+  /** Par nom puis rang d'écart : sa cible. */
+  cibles: z.record(z.string(), z.array(CibleEcart)),
+  /** Par nom puis rang d'écart (du résultat affiché) : l'envoi déjà fait. */
+  envois: z.record(z.string(), z.record(z.string(), EnvoiEcart)),
+});
+export type MonitoringReport = z.infer<typeof MonitoringReport>;
+/** `harnais sauvegarde inventaire --json`, format 1 : ce que la sauvegarde de l'atelier emporterait, à blanc. */
+export const SauvegardeFichier = z.object({ chemin: z.string(), octets: z.number() });
+export const SauvegardeExclu = z.object({ chemin: z.string(), raison: z.string() });
+export const SauvegardeUnite = z.object({
+  nom: z.string(),
+  /** Depuis le paquet 1.2.0 : la clé à passer au choix (chemin relatif à l'atelier, ou `compte`). */
+  cle: z.string().optional(),
+  sorte: z.enum(["agent", "equipe", "compte"]),
+  dossier: z.string(),
+  fichiers: z.array(SauvegardeFichier),
+  exclus: z.array(SauvegardeExclu),
+  octets: z.number(),
+  paquets: z.array(z.object({ nom: z.string(), version: z.string().nullable(), portee: z.string().nullable() })).optional(),
+  /** Paquet 1.3.0 : agent que ce poste n'envoie jamais (réglage local) — montré, jamais coché. */
+  exclu_poste: z.boolean().optional(),
+});
+export type SauvegardeUnite = z.infer<typeof SauvegardeUnite>;
+export const SauvegardeInventaire = z.object({
+  format: z.literal(1),
+  quand: z.string(),
+  racine: z.string(),
+  maison: z.string(),
+  unites: z.array(SauvegardeUnite),
+  total: z.object({ unites: z.number(), fichiers: z.number(), octets: z.number(), exclus: z.number() }),
+  jamais: z.array(z.string()),
+});
+export type SauvegardeInventaire = z.infer<typeof SauvegardeInventaire>;
+/** Même forme que la santé : jamais un inventaire vide sans dire pourquoi. */
+export const SauvegardeReport = z.object({
+  etat: z.enum(["ok", "absent", "ancien", "erreur"]),
+  version: z.string().nullable(),
+  racine: z.string().nullable(),
+  inventaire: SauvegardeInventaire.nullable(),
+  error: z.string().nullable(),
+  /** Quand il a été lu : le service rend d'abord le dernier gardé. */
+  lu: z.number().optional(),
+});
+export type SauvegardeReport = z.infer<typeof SauvegardeReport>;
+
+/** `harnais sauvegarde preparer --json` (paquet 1.2.0) : les agents choisis recopiés dans le dépôt local. */
+export const SauvegardeEcarte = z.object({ chemin: z.string(), motif: z.string() });
+export const SauvegardePreparation = z.object({
+  format: z.literal(1),
+  depot: z.string(),
+  go: z.boolean(),
+  rien_coche: z.boolean(),
+  inconnus: z.array(z.string()),
+  /** Paquet 1.3.0 : cochés que le poste exclut, jamais préparés. */
+  exclus_poste: z.array(z.string()).default([]),
+  commit: z.string().nullable(),
+  /** null à blanc : on ne le sait qu'en écrivant. */
+  rien_de_neuf: z.boolean().nullable(),
+  /** Paquet 1.3.0 : touches du scan avant commit (secret, mentions du poste) ; une seule, et rien n'est commité. */
+  bloque: z.array(z.object({ chemin: z.string(), liste: z.string() })).default([]),
+  /** Paquet 1.3.0 : l'empreinte de ce qui partirait, à montrer puis à rendre à l'envoi (`--vu`). */
+  arbre: z.string().nullable().default(null),
+  /** Paquet 1.3.0 : tout ce que contient le dépôt local, donc tout ce qui partirait. */
+  contenu: z.array(z.string()).default([]),
+  unites: z.array(z.object({
+    cle: z.string(),
+    nom: z.string(),
+    sorte: z.string(),
+    retenus: z.array(z.string()),
+    ecartes: z.array(SauvegardeEcarte),
+    retires: z.array(z.string()),
+  })),
+});
+export type SauvegardePreparation = z.infer<typeof SauvegardePreparation>;
+/** `harnais sauvegarde envoyer --json` (paquet 1.3.0), lancé par l'app de bureau seulement : jamais forcé, un distant public refusé. */
+export const SauvegardeEnvoi = z.object({
+  format: z.literal(1),
+  depot: z.string(),
+  etat: z.enum(["ok", "rien", "a_voir", "en_retard", "refuse"]),
+  commit: z.string().nullable(),
+  arbre: z.string().nullable().default(null),
+  raison: z.string().nullable(),
+  prive: z.boolean().nullable(),
+  premier: z.boolean().nullable().default(null),
+});
+export type SauvegardeEnvoi = z.infer<typeof SauvegardeEnvoi>;
+/** Une ligne du journal local des envois, tenu par le paquet dans le dossier git du dépôt local. */
+export const SauvegardeJournal = z.object({
+  quand: z.string(),
+  url: z.string(),
+  etat: z.enum(["ok", "rien", "a_voir", "en_retard", "refuse"]),
+  raison: z.string().nullable(),
+  commit: z.string().nullable(),
+  arbre: z.string().nullable(),
+  premier: z.boolean().nullable(),
+  fichiers: z.array(z.string()).nullable(),
+});
+export type SauvegardeJournal = z.infer<typeof SauvegardeJournal>;
+/** Le paquet (1.3.2) refuse de préparer : le dernier envoi est resté sans réponse, il faut d'abord relire GitHub. */
+export const TETE_REQUISE = "tete_distante_requise";
+/** La raison d'un envoi dans les mots de l'humain : pour le paquet, le dépôt d'en face est « le distant » ; ici, c'est toujours GitHub. */
+export const raisonDite = (raison: string): string =>
+  raison
+    .replace(/(?<!\p{L})du (?:dépôt )?distant(?!\p{L})/gu, "de GitHub")
+    .replace(/(?<!\p{L})le (?:dépôt )?distant(?!\p{L})/giu, "GitHub")
+    .replace(/^distant (?=injoignable)/, "GitHub est ");
+/** Le résultat d'une préparation (à blanc ou écrite) : jamais vide sans dire pourquoi. */
+export const SauvegardeResultat = z.object({
+  ok: z.boolean(),
+  quand: z.string(),
+  preparation: SauvegardePreparation.nullable(),
+  error: z.string().nullable(),
+  /** `TETE_REQUISE` : seule la fenêtre, qui aura un accès, peut relire GitHub. */
+  code: z.string().optional(),
+});
+export type SauvegardeResultat = z.infer<typeof SauvegardeResultat>;
+export const SauvegardeRelie = z.object({
+  app: z.object({ slug: z.string(), owner: z.string() }),
+  depot: z.object({ id: z.number(), full_name: z.string() }).nullable(),
+});
+export type SauvegardeRelie = z.infer<typeof SauvegardeRelie>;
+export const SauvegardeGeste = z.object({
+  quand: z.string(),
+  etat: z.enum(["en-cours", "ok", "rien", "en_retard", "refuse", "erreur", "abandonne"]),
+  raison: z.string().nullable(),
+  depot: z.string().nullable(),
+  /** Un accès GitHub a-t-il été ouvert ? */
+  jeton: z.boolean(),
+  /** Cet accès est-il éteint ? `null` : pas encore ; `false` : GitHub ne l'a pas confirmé. */
+  revoque: z.boolean().nullable(),
+});
+export type SauvegardeGeste = z.infer<typeof SauvegardeGeste>;
+export const SauvegardeEtat = z.object({
+  /** Le dépôt local de sauvegarde (dans le dossier de HUD). */
+  depot: z.string(),
+  /** Les clés cochées : rien par défaut, jamais un agent coché d'office. */
+  choix: z.array(z.string()),
+  /** La dernière préparation écrite (`go`). */
+  preparation: SauvegardeResultat.nullable(),
+  /** La dernière tentative d'envoi, lue dans le journal du paquet (l'envoi part de sa propre fenêtre, pas du service). */
+  envoi: SauvegardeJournal.nullable(),
+  /** L'app et le dépôt GitHub reliés ; `null` : jamais relié. Aucun secret : l'accès naît et meurt à chaque envoi. */
+  relie: SauvegardeRelie.nullable().default(null),
+  /** Le dernier geste dans la fenêtre d'envoi, abouti ou non. */
+  geste: SauvegardeGeste.nullable().default(null),
+  /** La fenêtre d'envoi, sur le poste de HUD. */
+  fenetre: z.enum(["ouverte", "fermee", "impossible"]).default("impossible"),
+});
+export type SauvegardeEtat = z.infer<typeof SauvegardeEtat>;
+export const SauvegardePreparerRequest = z.object({ go: z.boolean() });
+export const SauvegardeChoixRequest = z.object({ choix: z.array(z.string().min(1).max(300)).max(500) });
+
 export const TeamMemberSpec = z.object({
   name: z.string().min(1).max(32),
   role: z.enum(["po", "qa", "ops", "nxt"]),
@@ -794,6 +1226,8 @@ export const CreateAgentResult = z.object({
   savedTokensEstimate: z.number().int().nonnegative(),
   harnaisApplied: z.boolean(),
   createdAgents: z.array(z.object({ name: z.string(), cwd: z.string(), role: z.string().nullable() })).default([]),
+  /** Ce qui manque au profil de l'agent créé ; `null` : rien. */
+  profilManque: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
 });
 export type CreateAgentResult = z.infer<typeof CreateAgentResult>;
@@ -841,19 +1275,36 @@ export type TermInfo = z.infer<typeof TermInfo>;
 export const ClientMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("subscribe"), sessionId: z.string(), lastSeq: z.number().int().default(0), batch: z.boolean().optional(), tail: z.number().int().positive().max(2000).optional() }),
   z.object({ type: z.literal("unsubscribe"), sessionId: z.string() }),
-  /** `clientId` : l'identifiant de cet envoi ; le service en accuse réception (`ack`) et ignore un renvoi. */
+  /**
+   * `clientId` : l'identifiant de cet envoi ; le service en accuse réception (`ack`) et ignore un renvoi.
+   * `now` : comme l'éclair de la file, interrompt le tour en cours et part avant les autres.
+   */
   z.object({ type: z.literal("prompt"), sessionId: z.string(), text: z.string().max(400_000), images: z.array(ImageInput).max(6).default([]), clientId: z.string().min(8).max(64).optional(), now: z.boolean().optional() }),
   z.object({ type: z.literal("unqueue"), sessionId: z.string(), queueId: z.string() }),
-  /** `images` s'ajoutent au message en attente ; `drop` : les pièces déjà jointes qu'on en retire. */
-  z.object({ type: z.literal("queue_edit"), sessionId: z.string(), queueId: z.string(), text: z.string().max(400_000), images: z.array(ImageInput).max(6).default([]), drop: z.array(z.string()).max(6).default([]) }),
+  z.object({
+    type: z.literal("queue_edit"),
+    sessionId: z.string(),
+    queueId: z.string(),
+    text: z.string().max(400_000),
+    /** Les images déjà jointes qu'on garde, dans l'ordre ; absent : toutes gardées. */
+    keep: z.array(z.string().max(40)).max(6).optional(),
+    /** Les images ajoutées pendant la modification. */
+    images: z.array(ImageInput).max(6).default([]),
+    /** Les pièces déjà jointes qu'on retire (les apps iPhone et iPad le disent ainsi). */
+    drop: z.array(z.string()).max(6).default([]),
+  }),
   z.object({ type: z.literal("queue_move"), sessionId: z.string(), queueId: z.string(), toIndex: z.number().int().min(0).max(19) }),
   z.object({ type: z.literal("queue_send_now"), sessionId: z.string(), queueId: z.string() }),
   z.object({ type: z.literal("queue_pause"), sessionId: z.string(), paused: z.boolean() }),
+  /** La case d'un message en attente : cochée, il part avec les autres cochés ; décochée, il part seul. */
+  z.object({ type: z.literal("queue_together"), sessionId: z.string(), queueId: z.string(), ensemble: z.boolean() }),
   z.object({ type: z.literal("queue_clear"), sessionId: z.string() }),
   z.object({ type: z.literal("permission"), sessionId: z.string(), requestId: z.string(), optionId: z.string() }),
   z.object({ type: z.literal("answer"), sessionId: z.string(), requestId: z.string(), answers: z.array(QuestionAnswer).max(12) }),
   z.object({ type: z.literal("dismiss"), sessionId: z.string(), requestId: z.string() }),
   z.object({ type: z.literal("cancel"), sessionId: z.string() }),
+  /** Arrête un sous-agent, et lui seul. */
+  z.object({ type: z.literal("cancel_subagent"), sessionId: z.string(), id: z.string().max(200) }),
   z.object({ type: z.literal("set_mode"), sessionId: z.string(), mode: z.string() }),
   z.object({ type: z.literal("set_model"), sessionId: z.string(), model: z.string() }),
   z.object({ type: z.literal("set_option"), sessionId: z.string(), option: z.string(), value: z.string() }),
@@ -877,6 +1328,8 @@ export const ServerMessage = z.discriminatedUnion("type", [
   /** Le service a reçu l'envoi `clientId` : l'écran n'a plus à le renvoyer. */
   z.object({ type: z.literal("ack"), sessionId: z.string(), clientId: z.string() }),
   z.object({ type: z.literal("pong") }),
+  /** La consommation du compte actif d'un service vient d'être relevée. */
+  z.object({ type: z.literal("usage"), provider: ProviderId, usage: Usage }),
   /** `reset` : la sortie gardée, à la place de ce que l'écran montrait. */
   z.object({ type: z.literal("term_data"), termId: z.string(), data: z.string(), reset: z.boolean().optional() }),
   z.object({ type: z.literal("terminals"), sessionId: z.string(), terminals: z.array(TermInfo) }),
@@ -912,3 +1365,11 @@ export const PageShelf = z.object({
   hidden: z.array(PageKey).max(2000).default([]),
 });
 export type PageShelf = z.infer<typeof PageShelf>;
+
+/**
+ * Ce qui se change sur un poste distant enregistré : son accès (jeton, accès protégé) et son passage par le réseau privé.
+ * Jamais son adresse : le jeton gardé partirait vers une autre machine. Un champ d'accès vide ne change rien.
+ */
+export const ChangerPoste = z
+  .strictObject({ token: z.string().optional(), cfClientId: z.string().optional(), cfClientSecret: z.string().optional(), reseauPrive: z.boolean().optional() })
+  .refine((c) => c.reseauPrive !== undefined || Boolean(c.token?.trim() || c.cfClientId?.trim() || c.cfClientSecret?.trim()));

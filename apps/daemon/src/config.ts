@@ -141,6 +141,25 @@ function onPath(name: string): string | null {
   return null;
 }
 
+/**
+ * Le programme d'OpenCode (l'humain, 28/12 : « OpenCode Go, intégration complète »). Lancé directement :
+ * sous Windows, un `.cmd` ne se lance pas sans interpréteur de commandes, on ne prend donc que le
+ * programme lui-même. `COCKPIT_OPENCODE` le désigne s'il est ailleurs.
+ *
+ * Installé par `npm install -g @opencode/cli` (mesuré le 28/12), le programme reste dans le paquet, au
+ * dossier global de Node, qui n'est pas toujours sur le PATH : on le cherche donc aussi là, à partir du
+ * Node qui fait tourner le service, de `npm_config_prefix` et, sous Windows, du dossier npm par défaut.
+ */
+export function opencodeExe(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync, nodeExe: string = process.execPath): string | null {
+  if (env.COCKPIT_OPENCODE) return exists(env.COCKPIT_OPENCODE) ? env.COCKPIT_OPENCODE : null;
+  const win = process.platform === "win32";
+  const exe = win ? "opencode.exe" : "opencode";
+  const dirs = [...(env.PATH || "").split(delimiter).filter(Boolean), join(homedir(), ".opencode", "bin")];
+  const prefixes = [env.npm_config_prefix, win ? dirname(nodeExe) : dirname(dirname(nodeExe)), win && env.APPDATA ? join(env.APPDATA, "npm") : undefined];
+  const paquets = prefixes.filter((p): p is string => !!p).map((p) => join(p, ...(win ? [] : ["lib"]), "node_modules", "@opencode", "cli", "bin"));
+  return [...dirs, ...paquets].map((d) => join(d, exe)).find(exists) ?? null;
+}
+
 export type ProviderCommand = { ok: true; cmd: AgentCommand } | { ok: false; reason: string };
 
 /**
@@ -195,6 +214,11 @@ export function providerCommand(id: ProviderId, extraEnv?: Record<string, string
     } catch {
       return { ok: false, reason: "l'adaptateur de Claude n'est pas installé (npm install)" };
     }
+  }
+  if (id === "opencode") {
+    const oc = opencodeExe();
+    if (!oc) return { ok: false, reason: "la commande d'OpenCode (opencode) est introuvable" };
+    return { ok: true, cmd: { command: oc, args: ["acp"], env: { ...agentEnv(), ...profileEnv } } };
   }
   const exe = process.platform === "win32" ? "agy.exe" : "agy";
   const agy = process.env.COCKPIT_AGY || onPath("agy") || [join(homedir(), ".gemini", "bin", exe)].find((p) => existsSync(p));

@@ -3,8 +3,8 @@
 // l'échéance, dans le dossier de données : une connexion survit au redémarrage, expire seule, et la déconnexion
 // l'efface vraiment.
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { ecrirePrive } from "./atomique.ts";
 
 /** Trente jours ; une connexion utilisée dans sa seconde moitié repart pour trente jours. */
 export const DUREE_CONNEXION_MS = 30 * 24 * 3600 * 1000;
@@ -96,19 +96,6 @@ export class Connexions {
   }
 
   private ecrire(): void {
-    mkdirSync(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
-    try {
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.echeances)), { mode: 0o600 });
-      try {
-        chmodSync(tmp, 0o600);
-      } catch {
-        /* Windows : les droits du dossier de l'utilisateur suffisent */
-      }
-      renameSync(tmp, this.file);
-    } catch (e) {
-      rmSync(tmp, { force: true });
-      throw e;
-    }
+    ecrirePrive(this.file, JSON.stringify(Object.fromEntries(this.echeances)));
   }
 }

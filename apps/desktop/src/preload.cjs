@@ -1,8 +1,8 @@
-// Le seul pont entre l'application et l'écran. Dans un sens : quand une
+// Le seul pont entre l'application et l'écran, dans un seul sens : quand une
 // notification du système est touchée, dire à l'écran quelle session ouvrir.
 // Et, au chargement, marquer la page de ce que l'écran doit savoir pour se
 // mettre en forme (il est dans l'application, sa barre de titre est fondue, le
-// cockpit est celui de cette machine). L'écran ne peut rien demander à l'application.
+// cockpit est celui de cette machine). L'écran ne demande rien à l'application.
 const { ipcRenderer } = require("electron");
 
 ipcRenderer.on("open-session", (_event, sessionId) => {

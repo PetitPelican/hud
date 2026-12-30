@@ -1,6 +1,7 @@
 // Menu déroulant sur-mesure pour HUD : remplace tous les <select> natifs
 // par un menu flottant obsidienne arrondi, contrasté, avec coche ambre et navigation clavier.
 // Rendu via portail dans document.body pour ne jamais être rogné par un conteneur scrollable.
+import { Nom } from "./Menu.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -185,7 +186,7 @@ export function Select({
               maxHeight: pos.maxH,
             }}
             onMouseDown={(e) => e.stopPropagation()}
-            className="z-[90] overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md"
+            className="z-[90] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md"
           >
             {options.map((opt, idx) => {
               const isSelected = opt.value === value;
@@ -212,8 +213,8 @@ export function Select({
                   }`}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{opt.label}</span>
-                    {opt.hint && <span className="mt-0.5 block truncate text-2xs text-muted">{opt.hint}</span>}
+                    <Nom className="block">{opt.label}</Nom>
+                    {opt.hint && <Nom className="mt-0.5 block text-2xs text-muted">{opt.hint}</Nom>}
                   </span>
                   {isSelected && (
                     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-accent-text">

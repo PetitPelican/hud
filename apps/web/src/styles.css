@@ -26,6 +26,10 @@
   --sel: #e4e4ec;
   --hover: color-mix(in srgb, var(--ink) 5%, transparent);
   --live: #2563eb;
+  /* le contexte, du jaune au rouge (lib/contexte.ts) */
+  --ctx-jaune: #e3a008;
+  --ctx-orange: #ea6a00;
+  --ctx-rouge: #dc2626;
   --task: #7c3aed;
   color-scheme: light;
 }
@@ -53,6 +57,9 @@
     --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
     --hover: color-mix(in srgb, #ffffff 6%, transparent);
     --live: #60a5fa;
+    --ctx-jaune: #ffc94d;
+    --ctx-orange: #ff8a1f;
+    --ctx-rouge: #f04438;
     --task: #a78bfa;
     color-scheme: dark;
   }
@@ -80,6 +87,9 @@
   --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
   --hover: color-mix(in srgb, #ffffff 6%, transparent);
   --live: #60a5fa;
+  --ctx-jaune: #ffc94d;
+  --ctx-orange: #ff8a1f;
+  --ctx-rouge: #f04438;
   --task: #a78bfa;
   color-scheme: dark;
 }
@@ -103,6 +113,13 @@
     --fs-sm: 16px;
     --fs-base: 17px;
     --fs-lg: 20px;
+  }
+}
+
+/* Au doigt comme au téléphone : les cibles de 44 px. */
+@custom-variant doigt {
+  @media (hover: none), (max-width: 640px) {
+    @slot;
   }
 }
 
@@ -511,6 +528,13 @@ button {
 .desktop-fused .app-root > :is(main, aside, section):not(:has(~ :is(aside, section))) > .bar {
   padding-right: calc(1rem + var(--win-buttons));
 }
+/* L'aperçu en plein écran couvre tout, même suivi d'une autre colonne : ses boutons passent à côté de ceux de la fenêtre. */
+.desktop-fused [data-apercu="plein"] > .bar {
+  padding-right: calc(1rem + var(--win-buttons));
+}
+.desktop-fused.desktop-mac [data-apercu="plein"] > .bar {
+  padding-left: 82px;
+}
 /* Fenêtre étroite : la session « à côté » n'est pas affichée, la colonne principale redevient la dernière. */
 @media (width < 64rem) {
   .desktop-fused .app-root > main:not(:has(~ aside)) > .bar {
@@ -638,4 +662,89 @@ button {
 }
 [data-theme="light"] .hud-btn-neon {
   color: var(--bg);
+}
+/* Le même clair en thème « auto » sur un système clair (sans data-theme) : sinon, texte noir sur fond noir. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .hud-neon-card[data-selected="true"] {
+    background: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  }
+  :root:not([data-theme="dark"]) .hud-btn-neon:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 85%, #ffffff);
+    border-color: color-mix(in srgb, var(--ink) 85%, #ffffff);
+  }
+  :root:not([data-theme="dark"]) .hud-btn-neon {
+    color: var(--bg);
+  }
+}
+
+/* Le fil (Designer, `fil-pro`) : 18 px entre les blocs, les lignes discrètes qui se suivent restent serrées. */
+.fil > * + * {
+  margin-top: 18px;
+}
+.fil > .ep + .ep {
+  margin-top: 4px;
+}
+.fil > .ep + .lv {
+  margin-top: 10px;
+}
+.fil > .fin {
+  margin-top: 8px;
+}
+@media (max-width: 767px) {
+  .fil > .ep + .ep {
+    margin-top: 0;
+  }
+}
+/* Tableau : toute la largeur, des lignes horizontales seulement ; trop large, il défile dans son cadre. */
+.prose-msg .tableau {
+  overflow-x: auto;
+  margin: 0 0 0.9em;
+}
+.prose-msg .tableau:last-child {
+  margin-bottom: 0;
+}
+.prose-msg .tableau table {
+  display: table;
+  width: 100%;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.prose-msg .tableau :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 16px 9px 0;
+  background: none;
+}
+.prose-msg .tableau tr > :last-child {
+  padding-right: 0;
+}
+.prose-msg .tableau th {
+  padding-top: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.prose-msg .tableau tbody tr:last-child td {
+  border-bottom: 0;
+}
+/* Code : une barre (le langage, « Copier »), puis le texte, dans un même cadre. */
+.prose-msg .bloc-code {
+  overflow: hidden;
+  margin: 0 0 0.9em;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+}
+.prose-msg .bloc-code:last-child {
+  margin-bottom: 0;
+}
+.prose-msg .bloc-code pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 2px 16px 14px;
+}
+.prose-msg .bloc-code pre code {
+  font-size: 13px;
 }

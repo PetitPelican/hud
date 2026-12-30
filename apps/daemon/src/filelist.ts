@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { readdirSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { secret } from "./files.ts";
+import { gitDuPoste } from "./programmes.ts";
 
 const SKIP = new Set(["node_modules", "dist", "build", "target", "__pycache__", "vendor", "coverage"]);
 const DIMMED = new Set(["node_modules", "dist", "build", "target", "__pycache__", "vendor", "coverage", ".git", ".next", ".turbo", ".venv", "venv", ".cache"]);
@@ -12,7 +13,7 @@ const MAX_WALK = 20000;
 /** Les fichiers suivis ou neufs d'un dépôt git, tels que git les voit (ses règles d'exclusion comprises). */
 function gitFiles(cwd: string): Promise<string[] | null> {
   return new Promise((resolve) => {
-    execFile("git", ["ls-files", "-co", "--exclude-standard", "-z"], { cwd, timeout: 8000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+    execFile(gitDuPoste(), ["ls-files", "-co", "--exclude-standard", "-z"], { cwd, timeout: 8000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       resolve(err ? null : String(stdout).split("\0").filter(Boolean));
     });
   });

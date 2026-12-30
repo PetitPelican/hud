@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { delimiter, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentEnv } from "./config.ts";
+import { sansNotreProtection } from "./programmes.ts";
 
 /** Ce que l'écran sait d'un terminal. */
 export type TermInfo = { id: string; sessionId: string; cwd: string; title: string; alive: boolean; exitCode: number | null; shell: ShellFamily };
@@ -112,6 +113,7 @@ export class Terminals extends EventEmitter {
     const sh = this.shell();
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(agentEnv())) if (typeof v === "string") env[k] = v;
+    sansNotreProtection(env);
     env.TERM = "xterm-256color";
     const pty = spawn(sh.file, sh.args, { cwd, cols: clamp(size.cols, 80), rows: clamp(size.rows, 24), env, name: "xterm-256color" });
     const id = randomUUID();

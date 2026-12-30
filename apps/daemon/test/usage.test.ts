@@ -9,12 +9,47 @@ import { formatUsageResponse } from "../../../node_modules/@agentclientprotocol/
 import { buildServer } from "../src/server.ts";
 import { SessionManager } from "../src/sessions.ts";
 import { Store } from "../src/store.ts";
-import { AntigravityUsageProbe, parseAntigravityUsage, parseUsage, readReset, UsageProbe } from "../src/usage.ts";
+import { AntigravityUsageProbe, OpencodeUsageProbe, parseAntigravityUsage, parseOpencodeUsage, parseQuotaStatus, parseUsage, readReset, UsageProbe } from "../src/usage.ts";
 
 const FAKE = join(import.meta.dirname, "fake-agent.mjs");
 const dir = mkdtempSync(join(tmpdir(), "cockpit-usage-"));
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 const faux = (env: Record<string, string> = {}) => () => ({ ok: true as const, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, ...env } } });
+
+// La vraie réponse d'OpenCode (2.6.7, 28/12/2026), espace de travail et nombres changés.
+const GO = JSON.stringify({
+  location: { directory: "C:/x" },
+  data: {
+    workspace: { id: "wrk_secret", email: "a@b.fr" },
+    go: { rolling: { percent: 97, limited: true, resetsAt: 1798490000000 }, weekly: { percent: 41, limited: false, resetsAt: 1798416000000 }, monthly: { percent: 12.5, limited: false, resetsAt: 1800000000000 } },
+    budgets: [],
+  },
+});
+const opencode = (sortie: string, code = 0) => () => ({
+  ok: true as const,
+  // Ne répond qu'à la commande attendue ; « acp » a disparu des arguments.
+  cmd: { command: process.execPath, args: ["-e", `if(process.argv.slice(1).join(" ")!=="api --standalone experimental.usage.limits")process.exit(9);process.stdout.write(${JSON.stringify(sortie)});process.exitCode=${code}`, "--", "acp"], env: process.env },
+});
+
+test("OpenCode : les trois limites du forfait Go, et rien de l'espace de travail", async () => {
+  const u = await new OpencodeUsageProbe({ command: opencode(GO) }).read();
+  assert.deepEqual(u.limits, [
+    { name: "Session 5 h", window: "session", used: 100, resetsAt: 1798490000000 },
+    { name: "Semaine", window: "week", used: 41, resetsAt: 1798416000000 },
+    { name: "Mois", window: "other", used: 12.5, resetsAt: 1800000000000 },
+  ]);
+  assert.equal(u.available, true);
+  assert.doesNotMatch(JSON.stringify(u), /wrk_secret|a@b\.fr/);
+
+  assert.match(parseOpencodeUsage('{"data":null}').reason!, /pas connecté/);
+  assert.match(parseOpencodeUsage('{"data":{"go":null}}').reason!, /pas de forfait Go/);
+  assert.match(parseOpencodeUsage("Error: a@b.fr").reason!, /illisible/);
+  const panne = await new OpencodeUsageProbe({ command: opencode("wrk_secret", 1) }).read();
+  assert.equal(panne.available, false);
+  assert.doesNotMatch(panne.reason!, /wrk_secret/);
+  const lente = new OpencodeUsageProbe({ timeoutMs: 300, command: () => ({ ok: true, cmd: { command: process.execPath, args: ["-e", "setTimeout(()=>{},60000)"] } }) });
+  assert.match((await lente.read()).reason!, /à temps/);
+});
 
 test("la remise à zéro telle que le connecteur l'écrit : heure, fuseau, et la bonne année", () => {
   const now = Date.UTC(2026, 11, 9, 15, 0);
@@ -276,6 +311,7 @@ test("consommation Antigravity : JSON (usedPercent, utilization, remainingFracti
     manager: mgr,
     usage: new UsageProbe({ command: faux(), dir: join(dir, "multi") }),
     antigravityUsage: agyProbe,
+    opencodeUsage: new OpencodeUsageProbe({ command: opencode(GO) }),
     providers: () => [],
   });
   await app.listen({ host: "127.0.0.1", port: 0 });
@@ -286,6 +322,9 @@ test("consommation Antigravity : JSON (usedPercent, utilization, remainingFracti
     assert.equal(u.providers.claude.available, true);
     assert.equal(u.providers.antigravity.available, true);
     assert.equal(u.providers.antigravity.plan, "Pro");
+    assert.deepEqual(u.providers.opencode.limits.map((l: any) => l.used), [100, 41, 12.5]);
+    const p = (await (await fetch(base + "/api/account-profiles/opencode-default/usage", { method: "POST", headers: { authorization: "Bearer " + token } })).json()) as any;
+    assert.equal(p.usage.plan, "Go", "le bouton « Relever » d'un compte OpenCode le relève aussi");
   } finally {
     await app.close();
     store.close();
@@ -299,4 +338,115 @@ test("une heure ronde sans minutes, comme Claude Code l'écrit pour la semaine (
   assert.equal(readReset("Dec 27, 6 PM GMT+1", now), Date.UTC(2026, 11, 27, 17, 0));
   const u = parseUsage("Current week (all models): 11% used · resets Dec 27, 6am (Europe/Paris)", now);
   assert.equal(u.limits[0]!.resetsAt, Date.UTC(2026, 11, 27, 5, 0));
+});
+
+const annonce = (used: number, resetsAt = Date.now() + 3_600_000) => ({ pools: [{ poolId: "plan", label: "Plan usage", state: "available", meters: [{ meterId: "five_hour", label: "5-hour limit", usedPercent: used, window: "PT5H", resetsAt: new Date(resetsAt).toISOString() }] }] });
+
+test("la consommation annoncée par une session ouverte se lit comme celle de /usage", () => {
+  // L'annonce réelle du connecteur 0.120.1, le 29/12/2026.
+  const vraie = { pools: [
+    { poolId: "plan", label: "Plan usage", url: "https://claude.ai/settings/usage", state: "available", meters: [{ meterId: "five_hour", label: "5-hour limit", usedPercent: 33.1, window: "PT5H", resetsAt: "2026-12-29T12:10:00.000Z" }, { meterId: "seven_day", label: "Weekly limit", usedPercent: 15.8, window: "P7D", resetsAt: "2027-01-03T05:00:00.000Z" }] },
+    { poolId: "seven_day_fable", label: "Fable weekly", state: "available", meters: [{ meterId: "seven_day", label: "Weekly limit", usedPercent: 0, window: "P7D", resetsAt: "2027-01-03T05:00:00.000Z" }] },
+    { poolId: "extra_usage", label: "Extra usage", state: "unavailable", meters: [] },
+  ] };
+  assert.deepEqual(parseQuotaStatus(vraie), [
+    { name: "Session en cours", window: "session", used: 33.1, resetsAt: Date.UTC(2026, 11, 29, 12, 10) },
+    { name: "Tous les modèles", window: "week", used: 15.8, resetsAt: Date.UTC(2027, 0, 3, 5) },
+    { name: "Fable", window: "week", used: 0, resetsAt: Date.UTC(2027, 0, 3, 5) },
+  ]);
+  // Une fenêtre sans chiffre, ou une réponse d'une autre forme : rien d'inventé.
+  assert.deepEqual(parseQuotaStatus({ pools: [{ poolId: "plan", meters: [{ meterId: "five_hour", status: "ok" }] }] }), []);
+  for (const x of [null, undefined, {}, { pools: "non" }, { pools: [null, { poolId: 3 }] }]) assert.deepEqual(parseQuotaStatus(x), []);
+});
+
+test("un relevé raté garde le dernier bon, avec son heure, et dit pourquoi ; une remise à zéro passée l'efface", async () => {
+  let t = Date.now();
+  let marche = true;
+  const p = new UsageProbe({ command: () => (marche ? faux()() : { ok: true, cmd: { command: process.execPath, args: ["-e", "process.exit(3)"] } }), dir: join(dir, "garde"), now: () => t });
+  const bon = await p.read();
+  assert.equal(bon.available, true);
+  marche = false;
+  t += 600_000;
+  const rate = await p.read(true);
+  assert.deepEqual([rate.available, rate.checkedAt, rate.limits.length], [true, bon.checkedAt, bon.limits.length]);
+  assert.match(rate.reason!, /^Le relevé n'a pas abouti/);
+  assert.equal(await p.read(), rate); // un raté ne se relance pas à chaque demande
+  t += 5 * 3_600_000; // la session de cinq heures est repartie de zéro : son ancien chiffre ne vaut plus rien
+  assert.deepEqual((await p.read(true)).limits.map((l) => l.name), ["Tous les modèles", "Fable"]);
+});
+
+test("un compte déconnecté n'est pas un raté : le dernier bon chiffre s'efface", async () => {
+  let env = {};
+  const p = new UsageProbe({ command: () => faux(env)(), dir: join(dir, "sorti") });
+  assert.equal((await p.read()).available, true);
+  env = { FAKE_USAGE: "absent" };
+  const u = await p.read(true);
+  assert.equal(u.available, false);
+  assert.match(u.reason!, /connecté à aucun compte/);
+});
+
+test("une session ouverte répond à la place du relevé ; muette, le relevé complet prend la suite", async () => {
+  let vivant: () => Promise<unknown> = async () => annonce(37);
+  const p = new UsageProbe({ command: () => ({ ok: false, reason: "ne doit pas être lancé" }), dir: join(dir, "vivant"), vivant: () => vivant() });
+  const u = await p.read(true);
+  assert.deepEqual([u.available, u.limits[0]!.used], [true, 37]);
+  // Ce qu'elle annonce ensuite est montré tout de suite ; une annonce partielle ne perd pas les autres fenêtres.
+  assert.equal(p.note({ pools: [{ poolId: "seven_day_fable", label: "Fable weekly", meters: [{ meterId: "seven_day", usedPercent: 4 }] }] })!.limits.length, 2);
+  assert.equal(p.note({ pools: [] }), null);
+  assert.equal((await p.read()).limits.length, 2);
+  vivant = async () => Promise.reject(new Error("arrêtée"));
+  const q = new UsageProbe({ command: faux(), dir: join(dir, "vivant2"), vivant: () => vivant() });
+  const complet = await q.read();
+  assert.deepEqual([complet.plan, complet.limits[0]!.used], ["max", 11]);
+  // Le forfait, que la session ouverte ne dit pas, reste celui du dernier relevé complet, même au prochain démarrage.
+  vivant = async () => annonce(40);
+  const apres = await new UsageProbe({ command: faux(), dir: join(dir, "vivant2"), vivant: () => vivant() }).read();
+  assert.deepEqual([apres.plan, apres.limits[0]!.used], ["max", 40]);
+});
+
+test("par le service : l'annonce d'une session va aux écrans, et chaque service arrive sans attendre les autres", async () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [dir], command: faux({ FAKE_QUOTA: "52" }) });
+  const token = "jeton-d-essai-0123456789abcdef";
+  const usage = new UsageProbe({ command: faux(), dir: join(dir, "ecrans"), vivant: () => mgr.quotaVivant("claude") });
+  let finOc = () => {};
+  const lente = { read: () => new Promise((r) => (finOc = () => r({ available: false, reason: "lente", plan: null, limits: [], checkedAt: 0 }))) } as unknown as OpencodeUsageProbe;
+  const app = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token, roots: [dir], webDir: null }, manager: mgr, usage, opencodeUsage: lente, providers: () => [] });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const base = `127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  const headers = { authorization: "Bearer " + token };
+  const ws = new WebSocket(`ws://${base}/ws`, { headers } as any);
+  const recus: { provider: string; used: number | undefined }[] = [];
+  ws.addEventListener("message", (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type === "usage") recus.push({ provider: m.provider, used: m.usage.limits[0]?.used });
+  });
+  const jusqua = async (ok: () => boolean) => {
+    for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(ok(), JSON.stringify(recus));
+  };
+  try {
+    await new Promise((r) => ws.addEventListener("open", r));
+    assert.equal(await mgr.quotaVivant("claude"), null); // aucune session ouverte
+    const s = await mgr.create({ provider: "claude", cwd: dir });
+    await mgr.prompt(s.id, "quota 37");
+    await jusqua(() => recus.some((r) => r.provider === "claude" && r.used === 37));
+    const demande = fetch(`http://${base}/api/usage?fresh=1`, { headers });
+    // La session ouverte répond (52) ; OpenCode n'a encore rien dit.
+    await jusqua(() => recus.at(-1)?.used === 52);
+    assert.equal(recus.some((r) => r.provider === "opencode"), false);
+    finOc();
+    const u = (await (await demande).json()) as any;
+    assert.deepEqual([u.limits[0].used, u.providers.opencode.reason], [52, "lente"]);
+  } finally {
+    ws.close();
+    finOc();
+    for (const s of mgr.list()) {
+      const conn = (mgr as any).live.get(s.id)?.conn;
+      await mgr.remove(s.id);
+      if (conn) await conn.done;
+    }
+    await app.close();
+    store.close();
+  }
 });

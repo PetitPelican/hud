@@ -1,0 +1,9 @@
+[
+ {"ecran": "demande", "questions": [{"q": "Que se passe-t-il si j'autorise ?", "montre": null}, {"q": "Comment avoir moins de demandes ?", "montre": "mode"}]},
+ {"ecran": "forfait-bas", "questions": [{"q": "Comment consommer moins ?", "montre": null}, {"q": "Où je vois mon forfait ?", "montre": "reglages-comptes"}]},
+ {"ecran": "conversation-longue", "questions": [{"q": "Ma conversation est très longue, je fais quoi ?", "montre": null}, {"q": "Où j'ouvre une nouvelle session ?", "montre": "nouvelle-session"}]},
+ {"ecran": "conversation", "questions": [{"q": "Où je change de modèle ?", "montre": "modele"}, {"q": "Comment bien lui demander ?", "montre": null}]},
+ {"ecran": "atelier", "questions": [{"q": "Où je règle un agent ?", "montre": "atelier-agents"}, {"q": "Comment donner la même règle à tous mes agents ?", "montre": "atelier-regles"}]},
+ {"ecran": "reglages", "questions": [{"q": "Où je connecte un compte ?", "montre": "reglages-comptes"}, {"q": "Comment être prévenu quand un agent a fini ?", "montre": "reglages-systeme"}]},
+ {"ecran": "vide", "questions": [{"q": "Quel agent créer pour mon besoin ?", "montre": null}, {"q": "Où je crée un agent ?", "montre": "creer-agent"}]}
+]

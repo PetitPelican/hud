@@ -67,7 +67,8 @@ export function imageObstacle(file: { type: string; size: number }, already: num
 }
 
 /** L'adresse d'une image jointe, pour l'écran connecté. */
-export const attachmentUrl = (sessionId: string, id: string): string => `/api/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(id)}`;
+/** Une image en route vers le service porte son contenu à la place de son numéro. */
+export const attachmentUrl = (sessionId: string, id: string): string => id.startsWith("data:") ? id : `/api/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(id)}`;
 
 /** Le contenu d'une adresse « data: », sans son en-tête. */
 export const dataBody = (dataUrl: string): string => dataUrl.slice(dataUrl.indexOf(",") + 1);

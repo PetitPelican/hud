@@ -2,10 +2,8 @@
 // plafonds de contexte et de l'auto-compactage — appliqués par HUD à Claude et Antigravity.
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { ContextPolicy, type AgentContextOverride, type AgentProfileEntry, type ProfileClass, type Project } from "../../../packages/protocol/src/index.ts";
-import type { Store } from "./store.ts";
-
-const SETTING_KEY = "context_policy_v1";
+import { type ContextPolicy, type AgentContextOverride, type AgentProfileEntry, type ProfileClass, type Project } from "../../../packages/protocol/src/index.ts";
+import { lireFichePosee } from "./fiche-posee.ts";
 
 export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
   categories: {
@@ -63,6 +61,12 @@ function tokenOf(name: string, cwd: string): string {
 /** Détecte la catégorie d'un agent (Conseiller / Exécutant / Autre) depuis son CLAUDE.md ou son rôle. */
 export function detectProfileClass(name: string, cwd: string): ProfileClass {
   try {
+    // La fiche posée par `harnais profil` l'emporte sur ce que disent les consignes.
+    const posee = lireFichePosee(cwd);
+    if (posee) {
+      if (posee.classe?.startsWith("conseil") || (!posee.classe && CONSEILLER_ROLES.has(posee.profil))) return "conseiller";
+      if (posee.classe?.startsWith("ex") || (!posee.classe && EXECUTANT_ROLES.has(posee.profil))) return "executant";
+    }
     const claudeMd = join(cwd, "CLAUDE.md");
     if (existsSync(claudeMd)) {
       const head = readFileSync(claudeMd, "utf8").slice(0, 4000);
@@ -83,50 +87,8 @@ export function detectProfileClass(name: string, cwd: string): ProfileClass {
   return "autre";
 }
 
-export function loadContextPolicy(store: Store): ContextPolicy {
-  const raw = store.getSetting<unknown>(SETTING_KEY);
-  const parsed = ContextPolicy.safeParse(raw);
-  if (!parsed.success) {
-    return {
-      categories: {
-        conseiller: { ...DEFAULT_CONTEXT_POLICY.categories.conseiller },
-        executant: { ...DEFAULT_CONTEXT_POLICY.categories.executant },
-        autre: { ...DEFAULT_CONTEXT_POLICY.categories.autre },
-      },
-      agents: {},
-    };
-  }
-  return parsed.data;
-}
-
-export function saveContextPolicy(store: Store, policy: ContextPolicy): ContextPolicy {
-  const cleanAgents: Record<string, AgentContextOverride> = {};
-  for (const [k, v] of Object.entries(policy.agents)) {
-    const key = agentKey(k);
-    const hasProfile = v.profileClass !== undefined && v.profileClass !== null;
-    const hasMax = v.maxContextTokens !== undefined;
-    const hasAuto = v.autoCompact !== undefined && v.autoCompact !== null;
-    const hasIdle = v.idleCompactMinutes !== undefined;
-    if (hasProfile || hasMax || hasAuto || hasIdle) {
-      cleanAgents[key] = {
-        ...(hasProfile ? { profileClass: v.profileClass } : {}),
-        ...(hasMax ? { maxContextTokens: v.maxContextTokens } : {}),
-        ...(hasAuto ? { autoCompact: v.autoCompact } : {}),
-        ...(hasIdle ? { idleCompactMinutes: v.idleCompactMinutes } : {}),
-      };
-    }
-  }
-  const normalized: ContextPolicy = {
-    categories: {
-      conseiller: { ...policy.categories.conseiller },
-      executant: { ...policy.categories.executant },
-      autre: { ...policy.categories.autre },
-    },
-    agents: cleanAgents,
-  };
-  store.setSetting(SETTING_KEY, normalized);
-  return normalized;
-}
+// La politique est gardée avec les réglages par défaut (`reglages-store.ts`) : une seule source.
+export { loadContextPolicy, saveContextPolicy } from "./reglages-store.ts";
 
 export type ResolvedAgentPolicy = {
   key: string;

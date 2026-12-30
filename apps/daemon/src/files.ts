@@ -72,7 +72,11 @@ export function secret(rel: string): boolean {
       s.startsWith(".env") ||
       /\.(pem|key|p12|pfx|jks|keystore)$/.test(s) ||
       /^id_(rsa|dsa|ecdsa|ed25519)/.test(s) ||
-      [".npmrc", ".netrc", ".pgpass", "credentials", "credentials.json", "secrets.json", ".git-credentials"].includes(s) ||
+      /\.(token|kdbx)$/.test(s) ||
+      /^client_secrets?.*\.json$/.test(s) ||
+      /^token\.(pickle|json)$/.test(s) ||
+      // `.mcp.json`, `hosts.json` et `auth.json` portent souvent des jetons (serveurs d'outils, postes distants, comptes).
+      [".npmrc", ".netrc", ".pgpass", "credentials", "credentials.json", ".credentials.json", "secrets.json", ".git-credentials", ".mcp.json", ".claude.json", "hosts.json", "hosts.yml", "auth.json", "token"].includes(s) ||
       s === ".ssh" ||
       s === ".aws" ||
       s === ".gnupg"
@@ -279,6 +283,45 @@ export function previewPolicy(origin: string): string {
     "form-action 'none'",
     "base-uri 'none'",
   ].join("; ");
+}
+
+/**
+ * Ce que l'écran lui-même a le droit de charger : ce que ce poste sert, rien d'autre. Une image distante dans la
+ * réponse d'un agent partirait sinon toute seule, avec ce que son adresse porte ; et une page en aperçu pourrait se
+ * diriger ailleurs avec les fichiers du dossier (audit d'Archi, 28/12, H2 et H3). `hote` : l'hôte déjà vérifié de la
+ * requête, écrit pour le fil en direct, que « self » ne couvre pas dans tous les navigateurs.
+ */
+export function ecranPolicy(hote: string): string {
+  return [
+    "default-src 'self'",
+    "img-src 'self' data: blob:",
+    "style-src 'self' 'unsafe-inline'",
+    `connect-src 'self' ws://${hote} wss://${hote}`,
+    "frame-src 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+  ].join("; ");
+}
+
+/**
+ * Un aperçu ouvert dans sa propre fenêtre : la page reste dans un cadre de HUD, qui ne peut mener qu'à ce poste. Seule
+ * dans la fenêtre, elle pourrait se diriger ailleurs avec ce qu'elle a lu. `null` : pas une adresse d'aperçu.
+ */
+export function fenetreApercu(chemin: string): { html: string; policy: string } | null {
+  if (!/^(preview\/[\w-]+|host-preview\/[^/?#\s]+\/[\w-]+)\/[^?#\s\\]+$/.test(chemin) || /(^|\/)\.{1,2}(\/|$)/.test(chemin)) return null;
+  const propre = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  let nom = chemin.slice(chemin.lastIndexOf("/") + 1);
+  try {
+    nom = decodeURIComponent(nom);
+  } catch {
+    /* un nom mal écrit se montre tel quel */
+  }
+  return {
+    html: `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${propre(nom)}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;width:100%;height:100%;border:0}</style><iframe title="${propre(nom)}" src="/${propre(chemin)}" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer"></iframe></html>`,
+    policy: "default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  };
 }
 
 /**

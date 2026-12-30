@@ -5,21 +5,23 @@
 // Rien ici n'attend au premier niveau : Electron ne dit « prêt » qu'une fois ce
 // fichier entièrement chargé, et l'attendre avant le bloquerait pour toujours.
 import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nativeTheme, screen, session, shell, type MenuItemConstructorOptions, type NativeImage } from "electron";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, watchFile, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDir, loadToken } from "../../daemon/src/config.ts";
-import { COOKIE, allowed, decide, fitBounds, inside, outside, overlay, readSettings, remoteUrl, toast, trayText, urgent, waitingSessions } from "./plan.ts";
+import { COOKIE, allowed, decide, fitBounds, gesteRecent, iconesBureau, inside, outside, overlay, readSettings, remoteUrl, toast, trayText, urgent, waitingSessions } from "./plan.ts";
+import { fichierApparence, LOGO_DU_SERVICE, logoGarde, type LogoChoisi } from "../../daemon/src/apparence.ts";
 import { freePort, launch, probe, waitReady, type Launched } from "./service.ts";
 import type { SessionSummary } from "../../../packages/protocol/src/index.ts";
 
 const here = import.meta.dirname;
 const root = join(here, "..", "..", ".."); // le dépôt — ou le dossier de l'application une fois empaquetée
 const ENTRY = process.env.COCKPIT_SERVICE_ENTRY || join(root, "apps", "daemon", "src", "main.ts");
-const ICON = join(here, "..", "assets", "icon.png"); // les notifications
+// Les icônes suivent le logo choisi dans les réglages, que le service garde (demande de l'humain, 28/12).
 // La fenêtre : le .ico, où Windows prend l'image dessinée pour chaque taille (à 125 %, une image
 // de 512 réduite à 20 points était floue).
-const WINDOW_ICON = process.platform === "win32" ? join(here, "..", "assets", "icon.ico") : ICON;
-const TRAY = join(here, "..", "assets", "tray.png"); // et tray@1.25x, @1.5x, @2x : le système prend celle de son échelle
+const ASSETS = join(here, "..", "assets");
+let logo: LogoChoisi = LOGO_DU_SERVICE;
+const icones = () => iconesBureau(ASSETS, logo, process.platform, process.execPath);
 const MAC = process.platform === "darwin";
 const HIDDEN = process.argv.includes("--hidden"); // lancée à l'ouverture de session : pas de fenêtre, l'icône seule
 const FUSED = (process.platform === "win32" || MAC) && process.env.COCKPIT_TITLEBAR !== "system"; // barre de titre fondue dans l'écran
@@ -102,15 +104,18 @@ if (DEBOGAGE) {
 }
 
 /** Le raccourci du menu Démarrer de cet utilisateur, au nom que Windows attend pour les notifications. */
+const raccourciMenu = () => join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "HUD.lnk");
+
 function shortcut(on: boolean): boolean {
   if (process.platform !== "win32") return true;
-  const lnk = join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "HUD.lnk");
+  const lnk = raccourciMenu();
+  logo = logoGarde(dataDir()) ?? LOGO_DU_SERVICE; // le raccourci posé à l'installation porte déjà le logo choisi
   try {
     if (!on) {
       if (existsSync(lnk)) unlinkSync(lnk);
       return true;
     }
-    return shell.writeShortcutLink(lnk, { target: process.execPath, cwd: dirname(process.execPath), description: "Piloter ses agents", appUserModelId: APP_ID, icon: process.execPath, iconIndex: 0 });
+    return shell.writeShortcutLink(lnk, { target: process.execPath, cwd: dirname(process.execPath), description: "Piloter ses agents", appUserModelId: APP_ID, icon: icones().raccourci, iconIndex: 0 });
   } catch (e) {
     log("raccourci : " + (e as Error).message);
     return false;
@@ -151,13 +156,41 @@ async function start(): Promise<void> {
   }
   guard();
   menu();
-  const trayImg = nativeImage.createFromPath(TRAY);
+  if (!remote) suivreLogo();
+  const trayImg = nativeImage.createFromPath(icones().plateau);
   if (MAC) trayImg.setTemplateImage(true);
   tray = new Tray(trayImg);
   if (!MAC) tray.on("click", () => show());
   refresh();
   createWindow();
   watch();
+}
+
+/**
+ * Le logo choisi, gardé par le service de ce poste : lu au démarrage, puis suivi. Quand il change, la
+ * fenêtre, la barre des tâches, le plateau, le Dock et le raccourci du menu Démarrer prennent sa série.
+ */
+function suivreLogo(): void {
+  const dir = dataDir();
+  logo = logoGarde(dir) ?? LOGO_DU_SERVICE;
+  watchFile(fichierApparence(dir), { interval: 1000 }, () => {
+    const l = logoGarde(dir) ?? LOGO_DU_SERVICE;
+    if (l === logo) return;
+    logo = l;
+    const i = icones();
+    log("logo : " + l);
+    win?.setIcon(i.fenetre);
+    tray?.setImage(nativeImage.createFromPath(i.plateau));
+    if (process.platform === "darwin") app.dock?.setIcon(i.notification);
+    if (process.platform === "win32" && existsSync(raccourciMenu())) {
+      try {
+        shell.writeShortcutLink(raccourciMenu(), "replace", { ...shell.readShortcutLink(raccourciMenu()), icon: i.raccourci, iconIndex: 0 });
+      } catch (e) {
+        log("raccourci : " + (e as Error).message);
+      }
+    }
+  });
+  if (process.platform === "darwin" && logo !== LOGO_DU_SERVICE) app.dock?.setIcon(icones().notification);
 }
 
 /** Ouvre une connexion pour la fenêtre et pose son témoin ; en cas d'échec, la fenêtre montre l'écran de connexion. */
@@ -224,14 +257,20 @@ function guard(): void {
       // Un fichier ou une image du cockpit s'ouvre dans une fenêtre à nous, aussi fermée que la première. `plugins` :
       // la visionneuse PDF de Chromium n'y tourne qu'ainsi (l'écran ouvre un PDF dans une fenêtre, jamais en cadre) ;
       // elle reste isolée du cockpit, sans Node (mesuré dans Edge le 22/12 : le PDF ne joint rien hors de sa visionneuse).
-      if (inside(url, origin)) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: WINDOW_ICON, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, plugins: true } } };
+      if (inside(url, origin)) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: icones().fenetre, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, plugins: true } } };
       if (outside(url)) void shell.openExternal(url);
       return { action: "deny" };
     });
+    let geste = 0; // la dernière fois que l'humain a cliqué ou tapé dans cette page
     wc.on("will-navigate", (e, url) => {
       if (inside(url, origin)) return;
       e.preventDefault();
-      if (outside(url)) void shell.openExternal(url);
+      // Une page qui se dirige seule n'ouvre rien : son adresse peut porter ce qu'elle a lu (audit d'Archi, 28/12, H3).
+      // Les liens de HUD demandent une fenêtre neuve et passent par la ligne du dessus.
+      if (outside(url) && gesteRecent(geste, Date.now())) void shell.openExternal(url);
+    });
+    wc.on("input-event", (_ev, entree) => {
+      if (entree.type === "mouseDown" || entree.type === "touchStart" || entree.type === "keyDown" || entree.type === "rawKeyDown") geste = Date.now();
     });
     wc.on("will-attach-webview", (e) => e.preventDefault());
   });
@@ -247,7 +286,7 @@ function createWindow(): void {
     minHeight: 520,
     show: false,
     title: "HUD",
-    icon: WINDOW_ICON,
+    icon: icones().fenetre,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#191918" : "#FAF9F5",
     // Pas de barre de titre à part : sous Windows les trois boutons se posent en haut à droite,
     // sous macOS les feux tricolores s'intègrent en haut à gauche comme dans l'app Claude.
@@ -413,7 +452,7 @@ function note(s: SessionSummary): void {
   const t = toast(before, s, watching);
   if (!t) return;
   toasts.get(s.id)?.close(); // une session ne s'empile pas : sa dernière nouvelle remplace la précédente
-  const n = new Notification({ title: t.title, body: t.body, icon: ICON });
+  const n = new Notification({ title: t.title, body: t.body, icon: icones().notification });
   n.on("click", () => show(s.id));
   n.on("close", () => {
     if (toasts.get(s.id) === n) toasts.delete(s.id);

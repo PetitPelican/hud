@@ -5,7 +5,7 @@ import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { attachTerminal, termInput, termResize, useStore } from "../lib/store.ts";
+import { attachTerminal, termInput, termResize, usePick } from "../lib/store.ts";
 import { ansiPalette } from "../lib/term.ts";
 import type { SessionSummary, TermInfo } from "../../../../packages/protocol/src/index.ts";
 
@@ -76,7 +76,7 @@ function Screen({ term }: { term: TermInfo }) {
 }
 
 export function TerminalPanel({ session }: { session: SessionSummary }) {
-  const { terminals, termActive, loadTerminals, openTerminal, closeTerminal, pickTerminal, set } = useStore();
+  const { terminals, termActive, loadTerminals, openTerminal, closeTerminal, pickTerminal, set } = usePick("terminals", "termActive", "loadTerminals", "openTerminal", "closeTerminal", "pickTerminal", "set");
   const list = terminals[session.id] ?? [];
   const active = list.find((t) => t.id === termActive[session.id]) ?? list.at(-1) ?? null;
   useEffect(() => void loadTerminals(session.id), [session.id, loadTerminals]);

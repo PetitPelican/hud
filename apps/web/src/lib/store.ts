@@ -1,17 +1,20 @@
 // L'état de l'écran et son lien au service : une seule source pour tous les composants.
 // Le fil se rebranche seul après une coupure et redemande la suite par numéro.
+import { lireCause, type CausePoste, type EtatPoste } from "./poste.ts";
+import { useRef } from "react";
 import { hold, load, save, type Envoi } from "./outbox.ts";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { pick, type How, type Pick as Choisies } from "./selection.ts";
 import type { FileView } from "./files.ts";
 import { modeKey, neighbor, rememberMode } from "./comfort.ts";
-import { isLogo, LOGO_DEFAUT, type Logo } from "./logo.ts";
+import { accorder, isLogo, LOGO_DEFAUT, logoChoisi, type Logo } from "./logo.ts";
 import { groupSessions, RANGEMENT, readRangement, type Rangement } from "./groups.ts";
 import { dropPane, openBeside, selectPane, subscriptions, watched } from "./panes.ts";
 import { clearNotifications, disablePush, enablePush, environment, pushObstacle, pushState, type PushState } from "./push.ts";
 import { see, type Seen } from "./seen.ts";
 import { commandKeys } from "./term.ts";
-import { emptyTimeline, reduce, reduceAll, type Timeline } from "./timeline.ts";
+import { emptyTimeline, memeSaufTexte, reduce, reduceAll, type Timeline } from "./timeline.ts";
 import type {
   TermInfo,
   AccountState,
@@ -24,6 +27,14 @@ import type {
   CreateAgentResult,
   ExtrasInfo,
   HarnaisAgentStatus,
+  HarnaisHealthReport,
+  MajAgentResult,
+  EnvoiEcart,
+  MonitoringReport,
+  ResultatVerification,
+  SauvegardeReport,
+  SauvegardeEtat,
+  SauvegardeResultat,
   HarnaisOverview,
   HarnaisRepetitionsReport,
   HarnaisToolRunRequest,
@@ -46,12 +57,21 @@ import type {
   SessionSummary,
   MultiUsage,
   Usage,
+  DetailsCoupes,
+  NormalizedEvent,
 } from "../../../../packages/protocol/src/index.ts";
+import { chargeBenchmark, type Charge } from "./benchmarks.ts";
+import { lireEntree, SANS_SUIVI, sessionsPrises, type Entree, type SuiviMaj } from "./atelier.ts";
+import { ouvertureArtefact } from "./apercu.ts";
+import { lisPlace, type Place } from "./apercu-panneau.ts";
+import { ecrireTexte, lireTexte } from "./brouillons.ts";
+import { ajouteEnvoi, ajouteGeste, confirme, type Geste, gesteCase, gestePause, gesteRang, gesteRetire, gesteTexte, gesteVide, prevoir, type Prevu, retireEnvoi, retireGeste, retireGestes } from "./prevision.ts";
+import { maintenantLocal } from "./sauvegarde.ts";
 
 export type Theme = "auto" | "light" | "dark";
 
 /** Ce qu'une reprise de l'app Claude (+ CLI/tmux) trouverait, avant de rien changer. */
-export type ImportPreview = { sections: string[]; sessions: number; linked: number; cliSessions?: number };
+export type ImportPreview = { sections: string[]; sessions: number; linked: number; nouvelles?: number; cliSessions?: number };
 
 /** Une conversation Antigravity détectée sur la machine du service, prête à importer. */
 export type AntigravityImportMatch = {
@@ -79,6 +99,7 @@ export type RemoteHostPublic = {
   name: string;
   url: string;
   hasCfAccess?: boolean;
+  reseauPrive?: boolean;
   createdAt: number;
 };
 
@@ -113,6 +134,8 @@ export type BenchmarkEntry = {
   provider: ProviderId;
   creator: string;
   model: string;
+  /** Pour un modèle d'OpenCode Go : son identifiant dans le catalogue. */
+  goId?: string;
   effort: string | null;
   releaseDate: string | null;
   aaIndex: number | null;
@@ -131,10 +154,12 @@ export type BenchmarksPayload = {
   note: string | null;
   keyConfigured: boolean;
   entries: BenchmarkEntry[];
+  /** Les modèles du catalogue Go sans chiffres chez Artificial Analysis. */
+  goSansChiffres?: string[];
 };
 
-/** Les trois onglets, comme ceux de l'app Claude : le code, les conversations, les pages. */
-export type Tab = "code" | "chat" | "pages";
+/** Les quatre onglets : le code, les conversations, les pages (comme l'app Claude), et l'atelier. */
+export type Tab = "code" | "chat" | "pages" | "atelier";
 
 type State = {
   /** La consommation du forfait Claude ; `null` tant qu'aucun relevé n'est revenu. */
@@ -145,6 +170,8 @@ type State = {
   loadUsage: (fresh?: boolean) => Promise<void>;
   /** Bascule une session sur un autre agent (Claude ↔ Antigravity) en gardant le même fil. */
   switchProvider: (id: string, provider: ProviderId, force?: boolean) => Promise<string | null>;
+  /** Les sessions qui changent d'agent en ce moment, et vers lequel : l'écran le montre dès le clic. */
+  bascules: Record<string, ProviderId>;
   resumeQuotaStopped: (ids?: string[]) => Promise<{ resumed: string[]; skipped: string[] } | null>;
   /** Analyse détaillée (Claude) ou synthèse (Antigravity) de la fenêtre de contexte d'une session. */
   loadContext: (id: string, fresh?: boolean) => Promise<ContextBreakdown | null>;
@@ -162,16 +189,68 @@ type State = {
   loadHarnais: () => Promise<HarnaisOverview | null>;
   loadHarnaisAgent: (cwd: string) => Promise<HarnaisAgentStatus | null>;
   loadRepetitions: (opts?: { cwd?: string; days?: number }) => Promise<HarnaisRepetitionsReport | null>;
+  /** Santé du parc (`harnais mesure`) : rend toujours un état, jamais rien. */
+  loadSante: () => Promise<HarnaisHealthReport>;
+  /** Le Monitoring du harnais : lire ne lance rien. */
+  loadMonitoring: () => Promise<MonitoringReport>;
+  /** Lance une vérification de la liste du paquet (sur le clic de l'humain). */
+  lancerVerification: (nom: string) => Promise<{ ok: true; resultat: ResultatVerification } | { ok: false; error: string }>;
+  /** Envoie UN écart à sa cible (sur le clic de l'humain) ; `quand` : le résultat que l'écran montrait. */
+  envoyerEcart: (nom: string, i: number, quand: string) => Promise<{ ok: true; envoi: EnvoiEcart } | { ok: false; error: string }>;
+  /** Sauvegarde de l'atelier, lot 1 : l'inventaire à blanc (`harnais sauvegarde inventaire`) ; toujours un état. */
+  loadSauvegarde: () => Promise<SauvegardeReport>;
+  loadSauvegardeEtat: () => Promise<SauvegardeEtat | { error: string }>;
+  choisirSauvegarde: (choix: string[]) => Promise<SauvegardeEtat | { error: string }>;
+  /** Prépare les cochés dans le dépôt local : à blanc, ou écrit (`go`). Le service n'envoie jamais. */
+  preparerSauvegarde: (go: boolean) => Promise<SauvegardeResultat>;
+  /** Ouvre la fenêtre d'envoi sur le poste de HUD, ou la ramène devant ; rend l'erreur, s'il y en a une. */
+  ouvrirEnvoi: () => Promise<string | null>;
+  /** Relit l'état tant que la fenêtre d'envoi est ouverte. */
+  suivreEnvoi: () => Promise<void>;
   runHarnaisTool: (req: HarnaisToolRunRequest) => Promise<HarnaisToolRunResult>;
   updateAgentTools: (req: UpdateAgentToolsRequest) => Promise<UpdateAgentToolsResult>;
   readHarnaisDoc: (path: string) => Promise<{ ok: boolean; path: string; content: string; truncated: boolean; error?: string }>;
   loadAgentMemory: (cwd: string) => Promise<AgentMemoryResponse>;
   createAgent: (req: CreateAgentRequest) => Promise<CreateAgentResult>;
-  openAgentSession: (cwd: string, provider: ProviderId, title?: string) => Promise<string | null>;
+  /** `message` : posé dans la saisie de la session neuve, jamais envoyé. */
+  openAgentSession: (cwd: string, provider: ProviderId, title?: string, message?: string) => Promise<string | null>;
   /** Ouvre toutes les sessions d'une équipe (parent QA en tête, membres rattachés dessous en famille Git). */
-  openTeamSessions: (members: { cwd: string; title: string; isParent?: boolean }[], provider: ProviderId) => Promise<string | null>;
-  /** La feuille ouverte par-dessus l'écran : consommation, réglages, import, atelier, mémoire d'agents, comparateur ou création d'agent. */
-  sheet: null | "usage" | "settings" | "settings_remote" | "import" | "atelier" | "agents_memory" | "benchmarks" | "create_agent";
+  openTeamSessions: (members: { cwd: string; title: string; isParent?: boolean }[], provider: ProviderId, message?: string) => Promise<string | null>;
+  /** La feuille ouverte par-dessus l'écran : consommation, réglages de l'app, import ou création d'agent. */
+  sheet: null | "usage" | "settings" | "settings_comptes" | "settings_liste" | "settings_remote" | "import" | "create_agent" | "agent";
+  /** L'agent que règle la fenêtre « agent », et sa partie ouverte. */
+  reglagesAgent: { cwd: string; partie: PartieAgent | null } | null;
+  /** L'import ouvert depuis la carte d'un compte commence par ce service. */
+  importSource: "claude" | "antigravity";
+  /** L'entrée du mode Atelier montrée au centre. */
+  atelierEntree: Entree;
+  /** L'agent dont la page est ouverte, et la partie montrée en grand ; `null` : sa page entière. */
+  atelierAgent: { cwd: string; partie: PartieAgent | null } | null;
+  /** Le dernier relevé des vérifications (lire ne lance rien) : les pastilles du sommaire, l'accueil, l'entretien. */
+  monitoring: MonitoringReport | null;
+  /** La dernière mesure des agents demandée depuis cet écran (une trentaine de secondes) ; `null` : pas encore demandée. */
+  sante: HarnaisHealthReport | null;
+  /** Les vérifications lancées d'ici, l'une après l'autre ; `null` quand rien ne tourne. */
+  verification: { noms: string[]; fait: number; total: number } | null;
+  /** Par nom : pourquoi la dernière vérification lancée d'ici n'a pas abouti. */
+  verifErreurs: Record<string, string>;
+  /** Les mises à jour demandées d'ici : la file, les échecs, ce qui est fait tant que la page reste ouverte. */
+  suiviMaj: SuiviMaj;
+  /** Met ces agents à la version montrée, l'un après l'autre. Aucun ne redémarre. */
+  mettreAJour: (cwds: string[]) => Promise<void>;
+  /** Redémarre, un agent après l'autre, leurs sessions restées sur l'ancienne version ; leur conversation reprend. */
+  redemarrerAgents: (cwds: string[]) => Promise<void>;
+  /** On quitte la page : « à jour » a été lu. */
+  oublierMajFaites: () => void;
+  /** Après une mise à jour ou un redémarrage : la vérification des versions, seule, si le paquet la porte. */
+  reverifierVersions: () => Promise<void>;
+  /** Lance ces vérifications l'une après l'autre, puis la mesure des agents si on la demande. */
+  verifier: (noms: string[], sante?: boolean) => Promise<void>;
+  /** Le dernier inventaire et le dernier état de la sauvegarde ; `null` tant qu'ils ne sont pas lus. */
+  sauvegardeInventaire: SauvegardeReport | null;
+  /** La liste montrée est la dernière gardée, sa relecture est en cours. */
+  sauvegardeRelit: boolean;
+  sauvegardeEtat: SauvegardeEtat | null;
   /** Les sections de la liste, dans leur ordre. */
   sections: Section[];
   /** Créer, modifier ou supprimer une section ; rend l'erreur à montrer. */
@@ -185,11 +264,6 @@ type State = {
   listAntigravityImports: () => Promise<{ ok: true; available: boolean; conversations: AntigravityImportItem[] } | { ok: false; error: string }>;
   /** Importe les conversations Antigravity choisies (`ids` omis = toutes, `mergeInto` relie à une session existante). */
   importAntigravity: (ids?: string[], mergeInto?: Record<string, string>) => Promise<{ ok: true; result: ImportReport } | { ok: false; error: string }>;
-  /** Les comptes des agents sur la machine du service ; `null` tant qu'on ne les a pas lus. */
-  accounts: AccountState[] | null;
-  loadAccounts: (fresh?: boolean) => Promise<void>;
-  /** Connecter, transmettre le code, abandonner ou déconnecter un agent ; rend l'erreur à montrer. */
-  account: (p: ProviderId, action: "login" | "code" | "cancel" | "logout", code?: string) => Promise<string | null>;
   tab: Tab;
   /** L'écran de départ ouvre une conversation (sinon une session de code). */
   draftChat: boolean;
@@ -197,6 +271,8 @@ type State = {
   start: (chat: boolean) => void;
   /** Les pages écrites par les agents ; `null` tant qu'on ne les a pas demandées. */
   pages: PageEntry[] | null;
+  /** Le service range encore les anciennes sessions : la liste des pages n'est pas complète. */
+  pagesPartielles: boolean;
   loadPages: () => Promise<void>;
   /** Ouvre une page : sa session, et la page à côté du fil (en plein écran au téléphone). */
   openPage: (sessionId: string, path: string) => void;
@@ -208,6 +284,10 @@ type State = {
   projects: Project[];
   sessions: Record<string, SessionSummary>;
   timelines: Record<string, Timeline>;
+  /** Ce que l'humain vient de faire et que le service n'a pas encore redit : posé par-dessus le fil, jamais dedans. */
+  prevus: Record<string, Prevu>;
+  /** Le texte d'un envoi refusé vient de revenir au brouillon de cette session : la saisie le relit. */
+  saisieRendue: { id: string; n: number } | null;
   /** Sessions en cours de chargement d'historique (poursuit en arrière-plan même si l'on change d'écran). */
   loading: Record<string, boolean>;
   activeId: string | null;
@@ -223,6 +303,10 @@ type State = {
   draftCwd: string | null;
   /** Le dernier mode choisi, par fournisseur et par dossier : la session suivante au même endroit le reprend. */
   modes: Record<string, string>;
+  /** Le modèle choisi pour les nouvelles sessions d'un agent, par fournisseur et par dossier (page de l'agent, dans l'Atelier). */
+  modeles: Record<string, string>;
+  /** Le modèle ou le mode des nouvelles sessions de ce dossier ; `null` rend le choix au service. */
+  choisirDepart: (provider: ProviderId, cwd: string, patch: { mode?: string | null; model?: string | null }) => void;
   /** Oublie le mode retenu pour ce fournisseur dans ce dossier. */
   forgetMode: (provider: ProviderId, cwd: string) => void;
   /** Donne un nom à une session. */
@@ -232,21 +316,19 @@ type State = {
   /** Garde une session en tête de la liste, ou l'y retire. */
   pin: (id: string, on: boolean) => Promise<void>;
   /** Cherche dans ce qui s'est dit, toutes sessions confondues. */
-  search: (query: string) => Promise<SearchHit[]>;
+  search: (query: string) => Promise<{ hits: SearchHit[]; partiel: boolean }>;
   /** Passe à la session d'avant ou d'après dans la barre latérale. */
   step: (delta: 1 | -1) => void;
   /** La prochaine session travaillera dans une copie isolée du dépôt, sur sa branche. */
   draftIsolate: boolean;
-  /** Valide ce que l'agent a modifié dans la copie isolée de la session. */
-  commit: (id: string, message: string) => Promise<boolean>;
-  /** Pousse la branche de la copie isolée ; rend la page où ouvrir la demande de fusion, si on la connaît. */
-  publish: (id: string) => Promise<{ remote: string; url: string | null } | null>;
   /** Le nom de la machine où tournent les agents, dit par le service. */
   machine: string | null;
   /** Le panneau de droite : les détails de la session, ses modifications, ou un de ses fichiers. */
   panel: Panel;
   /** La question ouverte choisie dans le panneau « Questions en attente » : la carte la montre au lieu de la première. */
   askFocus: string | null;
+  /** La question à déplier en ouvrant le Backlog. */
+  backlogVise: string | null;
   /** Les questions dont la réponse est partie : leur carte s'efface sans attendre le Mac. */
   sentAsks: string[];
   /** Les sessions choisies ensemble dans la liste (Ctrl, Maj) : un réglage vaut pour toutes. */
@@ -261,12 +343,12 @@ type State = {
   togglePush: () => Promise<void>;
   /** Le fichier montré dans le panneau latéral hérité (ou onglet actif au centre). */
   viewing: string | null;
-  /** Onglets de fichiers ouverts dans la zone centrale (façon VS Code). */
+  /** Les fichiers ouverts dans le panneau d'aperçu, à droite. */
   openFiles: string[];
   activeFile: string | null;
   centerLayout: CenterLayout;
   setCenterLayout: (l: CenterLayout) => void;
-  /** Ouvre un fichier dans la zone centrale (garde le panneau droit intact). */
+  /** Ouvre un fichier dans le panneau d'aperçu. */
   openFile: (path: string) => void;
   closeFile: (path: string) => void;
   closeAllFiles: () => void;
@@ -278,7 +360,7 @@ type State = {
   /** Ouvre le fichier dans VS Code, sur le poste du service. */
   openInEditor: (id: string, path: string) => Promise<void>;
   /** Un fichier à joindre comme contexte à la saisie de sa session (« @chemin ») ; `n` change à chaque demande. */
-  joindre: { sessionId: string; path: string; n: number } | null;
+  joindre: { sessionId: string; path?: string; n: number } | null;
   /** Ce que la visionneuse demande à l'arborescence : montrer un fichier, ou tout replier ; `n` change à chaque demande. */
   arbo: { path?: string; replier?: boolean; n: number } | null;
   /** Les groupes repliés de la barre latérale. */
@@ -289,6 +371,12 @@ type State = {
   setRangement: (patch: Partial<Rangement> | null) => void;
   /** Ouvre ou ferme les détails de la session, et s'en souvient. */
   toggleRail: () => void;
+  /** Le sous-agent (ou la commande) ouvert à la place du suivi, et sa session ; `arret` : son arrêt attend d'être confirmé. */
+  paralleleVu: { sid: string; id: string; arret?: true } | null;
+  /** Ouvre la barre sur un sous-agent ou une commande ; `null` : sur le suivi. */
+  voirParallele: (id: string | null, arret?: boolean) => void;
+  /** Arrête un sous-agent, lui seul : son agent et les autres continuent. */
+  arreterSousAgent: (id: string) => void;
   /** Les terminaux ouverts, par session, et celui qu'on regarde dans chacune. */
   terminals: Record<string, TermInfo[]>;
   /** Le shell que lance un terminal de cette session : « Lancer » ne vaut que pour les commandes écrites pour lui. */
@@ -302,7 +390,8 @@ type State = {
   /** Ouvre ou ferme le panneau du terminal ; il s'ouvre sur un terminal, créé s'il n'y en a pas. */
   toggleTerminal: () => void;
   /** Lance une commande proposée au fil dans le terminal de la session (ouvert s'il le faut). */
-  runCommand: (sessionId: string, command: string) => Promise<void>;
+  /** `sansLancer` : la commande s'écrit dans le terminal, l'humain la valide. */
+  runCommand: (sessionId: string, command: string, sansLancer?: boolean) => Promise<void>;
   sidebar: boolean;
   theme: Theme;
   compact: boolean;
@@ -315,17 +404,21 @@ type State = {
   select: (id: string | null) => void;
   /** Envoie un message, avec ses images ; pendant un tour, il attend la fin du tour. */
   /** `true` quand le message est confié au service ; `false` s'il n'est pas parti (la raison s'affiche). */
-  send: (text: string, images?: ImageInput[], now?: boolean) => Promise<boolean>;
+  /** `maintenant` : sans attendre la fin du tour, comme l'éclair de la file. */
+  send: (text: string, images?: ImageInput[], maintenant?: boolean) => Promise<boolean>;
   /** Retire un message en attente. */
   unqueue: (queueId: string) => void;
   /** Modifie le texte d'un message en attente. */
-  editQueued: (queueId: string, text: string, images?: ImageInput[], drop?: string[]) => boolean;
+  /** `keep` : les images déjà jointes qu'on garde, dans l'ordre (absent : toutes) ; `images` : les nouvelles. */
+  editQueued: (queueId: string, text: string, keep?: string[], images?: { mimeType: string; data: string; name?: string }[]) => boolean;
   /** Déplace un message dans la file d'attente. */
   moveQueued: (queueId: string, toIndex: number) => void;
   /** Passe un message en tête de file et l'envoie immédiatement (interrompt le tour en cours si besoin). */
   sendQueuedNow: (queueId: string) => void;
   /** Met en pause ou reprend l'envoi automatique de la file d'attente. */
   pauseQueue: (paused: boolean) => void;
+  /** La case d'un message en attente : il part avec les autres cochés, ou seul. */
+  setQueuedTogether: (queueId: string, ensemble: boolean) => void;
   /** Vide toute la file d'attente de la session. */
   clearQueue: () => void;
   /** Les fichiers d'un dossier qui répondent à une recherche, pour les citer. */
@@ -353,22 +446,30 @@ type State = {
   profileAccounts: Record<string, AccountState>;
   loadProfileAccount: (id: string, fresh?: boolean) => Promise<void>;
   /** Connecte un compte précis sans le rendre actif. */
-  profileAccount: (id: string, action: "login" | "code" | "cancel", code?: string) => Promise<string | null>;
+  profileAccount: (id: string, action: "login" | "code" | "cancel" | "logout", code?: string) => Promise<string | null>;
   /** Inventorie tous les dépôts Git (GitHub, GitLab, Gerrit…) et les agents HUD qui les utilisent. */
   loadGitRepos: () => Promise<GitRepoEntry[]>;
   /** Benchmark & comparateur modèles Claude vs Gemini (avec actualisation live). */
-  loadBenchmarks: () => Promise<BenchmarksPayload | null>;
-  refreshBenchmarks: () => Promise<BenchmarksPayload | null>;
+  loadBenchmarks: () => Promise<Charge<BenchmarksPayload>>;
+  refreshBenchmarks: () => Promise<Charge<BenchmarksPayload>>;
   /** Enregistre la clé Artificial Analysis côté service (jamais relue par l'écran) et relève aussitôt. */
   saveBenchmarkKey: (key: string) => Promise<{ ok: true; data: BenchmarksPayload } | { ok: false; error: string }>;
   /** Postes HUD distants (ex. Poste distant) accessibles en Remote Control complet depuis ce HUD. */
   remoteHosts: RemoteHostPublic[];
   activeHostId: string | null;
   loadRemoteHosts: () => Promise<void>;
-  addRemoteHost: (input: { name: string; url: string; token: string; cfClientId?: string; cfClientSecret?: string }) => Promise<{ ok: true; host: RemoteHostPublic } | { ok: false; error: string }>;
+  addRemoteHost: (input: { name: string; url: string; token: string; cfClientId?: string; cfClientSecret?: string; reseauPrive?: boolean }) => Promise<{ ok: true; host: RemoteHostPublic } | { ok: false; error: string }>;
   removeRemoteHost: (id: string) => Promise<void>;
-  testRemoteHost: (id: string) => Promise<{ ok: boolean; machine?: string; sessionsCount?: number; error?: string }>;
+  testRemoteHost: (id: string) => Promise<{ ok: boolean; machine?: string; sessionsCount?: number; error?: string; cause?: CausePoste }>;
   switchHost: (id: string | null) => Promise<void>;
+  /** Le poste distant choisi qui ne s'ouvre pas, ou pas encore ; `null` sinon. */
+  poste: EtatPoste;
+  /** Pourquoi le fil du poste distant est coupé, s'il le dit ; `null` sinon. */
+  causeFil: CausePoste | null;
+  /** Le poste dont les réglages s'ouvrent prêts à modifier. */
+  modifierPoste: string | null;
+  /** Un autre jeton ou accès protégé pour un poste enregistré, gardé seulement s'il l'accepte. */
+  changerAcces: (id: string, acces: { token?: string; cfClientId?: string; cfClientSecret?: string }) => Promise<{ ok: true } | { ok: false; cause: CausePoste; error: string }>;
   answer: (requestId: string, optionId: string) => void;
   /** Répond à une question de l'agent ; `null` l'écarte. */
   /** `true` quand la réponse est confiée au service. */
@@ -380,26 +481,34 @@ type State = {
   setOption: (option: string, value: string) => void;
   remove: (id: string) => Promise<void>;
   git: (id: string) => Promise<GitState | null>;
-  set: (patch: Partial<Pick<State, "draftProvider" | "draftCwd" | "draftIsolate" | "panel" | "askFocus" | "joindre" | "arbo" | "sidebar" | "theme" | "compact" | "ctrlEnter" | "logo" | "notice" | "tab" | "sheet">>) => void;
+  set: (patch: Partial<Pick<State, "draftProvider" | "draftCwd" | "draftIsolate" | "panel" | "askFocus" | "backlogVise" | "joindre" | "arbo" | "sidebar" | "theme" | "compact" | "ctrlEnter" | "logo" | "notice" | "tab" | "sheet" | "importSource" | "atelierEntree" | "atelierAgent" | "reglagesAgent" | "poste" | "modifierPoste">>) => void;
 };
 
-export type Panel = null | "rail" | "files" | "diff" | "file" | "terminal";
-export type CenterLayout = "split_top" | "split_bottom" | "full";
+export type Panel = null | "rail" | "files" | "diff" | "git" | "file" | "terminal" | "backlog";
+export type CenterLayout = Place;
 const LAYOUT_KEY = "hud.centerLayout";
 function readCenterLayout(): CenterLayout {
   try {
-    const v = localStorage.getItem(LAYOUT_KEY);
-    if (v === "split_top" || v === "split_bottom" || v === "full") return v;
+    return lisPlace(localStorage.getItem(LAYOUT_KEY));
   } catch {
-    /* ignore */
+    return lisPlace(null);
   }
-  return "split_top";
 }
 
 /** Sur un écran large, les détails de la session restent ouverts tant qu'on ne les a pas fermés. */
 export const railByDefault = (): Panel => (typeof window !== "undefined" && window.innerWidth >= 1200 && pref<boolean>("rail", true) ? "rail" : null);
 
-const pref = <T>(key: string, fallback: T): T => {
+/** Les parties de la page d'un agent qui s'ouvrent en grand. */
+export type PartieAgent = "consignes" | "retenu" | "travail" | "documents" | "outils";
+
+/** Le modèle et le mode retenus pour les nouvelles sessions de ce dossier. */
+const depart = (provider: ProviderId, cwd: string): { mode?: string; model?: string } => {
+  const { modes, modeles } = useStore.getState();
+  const cle = modeKey(provider, cwd);
+  return { ...(modes[cle] ? { mode: modes[cle] } : {}), ...(modeles[cle] ? { model: modeles[cle] } : {}) };
+};
+
+export const pref = <T>(key: string, fallback: T): T => {
   try {
     const v = localStorage.getItem("cockpit." + key);
     return v === null ? fallback : (JSON.parse(v) as T);
@@ -407,7 +516,7 @@ const pref = <T>(key: string, fallback: T): T => {
     return fallback;
   }
 };
-const keep = (key: string, value: unknown) => {
+export const keep = (key: string, value: unknown) => {
   try {
     localStorage.setItem("cockpit." + key, JSON.stringify(value));
   } catch {
@@ -415,7 +524,7 @@ const keep = (key: string, value: unknown) => {
   }
 };
 
-const LOCAL_ONLY_API = /^\/api\/(hosts(?:\/|$)|login$|logout$|push(?:\/|$)|health$)/;
+const LOCAL_ONLY_API = /^\/api\/(hosts(?:\/|$)|login$|logout$|push(?:\/|$)|health$|apparence$)/; // le logo : celui de ce poste, ses icônes
 
 /** Réécrit une URL `/api/...` ou `/preview/...` vers le proxy du poste distant actif (Remote Control). */
 export function remoteUrl(path: string): string {
@@ -426,18 +535,45 @@ export function remoteUrl(path: string): string {
   return path;
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const hostId = useStore.getState().activeHostId;
+/** Le refus d'une demande, avec la cause que le service donne pour un poste distant. */
+class RefusApi extends Error {
+  readonly cause: unknown;
+  constructor(message: string, cause: unknown) {
+    super(message);
+    this.cause = cause;
+  }
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const url = remoteUrl(path);
   // Le type n'est annoncé qu'avec un corps : un JSON annoncé mais vide est refusé par le service (une suppression, par exemple).
   const r = await fetch(url, { credentials: "same-origin", ...init, headers: { ...(init?.body !== undefined ? { "content-type": "application/json" } : {}), ...(init?.headers ?? {}) } });
-  if (r.status === 401 && !hostId) {
+  // 401 : la connexion de cet écran à CE service. Un poste distant qui refuse le dit autrement (voir relais-distant.ts).
+  if (r.status === 401) {
     useStore.setState({ authed: false });
     throw new Error("connexion requise");
   }
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((body as any)?.error ?? "erreur " + r.status);
+  if (!r.ok) throw new RefusApi((body as any)?.error ?? "erreur " + r.status, (body as any)?.cause);
   return body as T;
+}
+
+/** Le logo choisi, donné au service : la fenêtre, la barre des tâches et les raccourcis le suivent. */
+const garderLogo = (logo: Logo) => api("/api/apparence", { method: "PUT", body: JSON.stringify({ logo, choisi: true }) }).catch(() => {});
+
+/** Le logo choisi sur cet écran ; `null` tant que l'humain n'a pas choisi : il suit alors le défaut. */
+const choixLogo = () => logoChoisi(pref<unknown>("logo-choisi", null), pref<unknown>("logo", null));
+
+/** À l'ouverture : prendre le logo choisi ailleurs depuis, ou donner le nôtre au service qui n'en a pas. */
+async function accorderLogo(): Promise<void> {
+  const r = await api<{ logo: unknown }>("/api/apparence").catch(() => null);
+  if (!r) return; // un service d'avant, sans réglage gardé : l'écran garde le sien
+  const { prendre, donner } = accorder(choixLogo(), r.logo);
+  if (prendre) {
+    keep("logo-choisi", prendre);
+    useStore.setState({ logo: prendre });
+  }
+  if (donner) await garderLogo(donner);
 }
 
 // ── le fil ──────────────────────────────────────────────────────────────
@@ -515,6 +651,26 @@ type Sink = (data: string, reset: boolean) => void;
 const sinks = new Map<string, Sink>();
 /** Ce qu'un terminal a dit avant qu'un écran s'y branche : de quoi savoir qu'il est prêt. */
 const heard = new Set<string>();
+/** Les sessions où un artefact a déjà ouvert le panneau d'office pendant ce tour. */
+const ouvertCeTour = new Set<string>();
+/** Les sessions où l'humain a fermé le panneau depuis son dernier message : on ne le rouvre pas d'office. */
+const fermePar = new Set<string>();
+
+/** Un artefact arrive en direct : le panneau s'ouvre de lui-même si rien n'est dérangé (forme de Designer, 28/12). */
+function artefactArrive(id: string, path: string): void {
+  const st = useStore.getState();
+  const quoi = ouvertureArtefact(path, {
+    regarde: st.activeId === id && document.visibilityState === "visible",
+    saisie: lireTexte(id),
+    ouverts: st.openFiles,
+    dejaCeTour: ouvertCeTour.has(id),
+    fermeDepuis: fermePar.has(id),
+  });
+  if (!quoi) return;
+  ouvertCeTour.add(id);
+  if (quoi === "ouvrir") st.openFile(path);
+  else useStore.setState({ openFiles: [...st.openFiles, path] });
+}
 
 /** Branche un écran de terminal : sa sortie gardée arrive d'abord, puis la suite. Rend de quoi le débrancher. */
 export function attachTerminal(termId: string, sink: Sink): () => void {
@@ -535,8 +691,22 @@ export const termInput = (termId: string, data: string): void => {
 export const termResize = (termId: string, cols: number, rows: number): void => void say({ type: "term_resize", termId, cols, rows });
 
 
+export type DetailsOutil = { input?: unknown; output?: string; diff?: { path: string; oldText: string | null; newText: string } };
+/** Les gros détails d'un outil de l'historique ; `null` s'ils n'ont pas pu être lus. */
+export const detailsOutil = (sid: string, ou: DetailsCoupes): Promise<DetailsOutil | null> =>
+  api<DetailsOutil>(`/api/sessions/${encodeURIComponent(sid)}/details-outil?${new URLSearchParams(Object.entries(ou).map(([k, v]) => [k, String(v)]))}`).catch(() => null);
+
+/** La fin de ce qu'une commande en arrière-plan a écrit ; `null` : le service ne l'a plus. */
+export const sortieCommande = (sid: string, id: string): Promise<{ texte: string; coupee: boolean } | null> =>
+  api<{ texte: string; coupee: boolean }>(`/api/sessions/${encodeURIComponent(sid)}/commandes/${encodeURIComponent(id)}`).catch(() => null);
+
 /** Sessions dont le rejeu initial n'est pas encore terminé : ne pas se désabonner en cours de route. */
 const replaying = new Set<string>();
+/**
+ * L'historique d'un fil en cours de chargement, gardé de côté jusqu'à la fin du rejeu : dessiné lot par lot, un long
+ * fil sautait 156 fois et bloquait l'écran dix secondes (28/12).
+ */
+const enAttente = new Map<string, NormalizedEvent[]>();
 
 function subscribe(id: string): void {
   const st = useStore.getState();
@@ -554,15 +724,18 @@ function leaveSession(id: string): void {
 }
 
 function connect(): void {
+  if (useStore.getState().poste) return; // le poste choisi ne s'ouvre pas : son état a ses propres gestes
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const hostId = useStore.getState().activeHostId;
   const wsPath = hostId ? `/ws/host/${encodeURIComponent(hostId)}` : "/ws";
   const sock = new WebSocket(`${proto}//${location.host}${wsPath}`);
   ws = sock;
-  sock.onopen = () => {
+  let relie = false;
+  const ouvert = () => {
+    relie = true;
     retry = 0;
-    useStore.setState({ connected: true });
+    useStore.setState({ connected: true, causeFil: null });
     // On dit où l'on en était, pour chaque fil suivi : le service rejoue la suite.
     const st = useStore.getState();
     for (const id of watched({ active: st.activeId, split: st.splitId })) subscribe(id);
@@ -579,12 +752,32 @@ function connect(): void {
     // Ce qui n'a pas été accusé repart.
     for (const m of unacked.values()) deliver(m);
   };
-  sock.onmessage = (e) => onMessage(JSON.parse(String(e.data)) as ServerMessage);
-  sock.onclose = () => {
+  // Vers un poste distant, le fil s'ouvre d'abord avec le relais d'ici : on n'est relié que quand le poste répond.
+  sock.onopen = () => (hostId ? sock.send(JSON.stringify({ type: "ping" })) : ouvert());
+  sock.onmessage = (e) => {
+    if (!relie) ouvert();
+    onMessage(JSON.parse(String(e.data)) as ServerMessage);
+  };
+  sock.onclose = (e) => {
     useStore.setState({ sentAsks: [] });
     if (ws !== sock) return;
+    // La connexion de cet appareil est fermée (déconnexion depuis un autre onglet) ou expirée : l'écran redemande le jeton.
+    if (e.code === 4401) useStore.setState({ authed: false });
+    // Le poste distant refuse son jeton, même en plein travail : réessayer ne servirait à rien.
+    if (e.code === 4403) useStore.setState({ poste: { etat: "refus", cause: "jeton", detail: "" }, sessions: {} });
+    // Les autres causes arrivent par le motif, comme en HTTP. Réseau privé éteint : c'est un geste à faire, l'état du
+    // poste le dit. Le reste peut revenir seul : l'écran se rebranche, et son bandeau dit pourquoi.
+    const cause = hostId && e.code === 1011 ? lireCause(e.reason) : null;
+    if (cause === "reseau-eteint") useStore.setState({ poste: { etat: "refus", cause, detail: "" }, sessions: {} });
+    useStore.setState({ causeFil: cause });
     replaying.clear();
-    useStore.setState({ connected: false, loading: {} });
+    // Coupé en plein chargement : ce qui est arrivé est gardé, la reprise repart de là au lieu de tout redemander.
+    const timelines = { ...useStore.getState().timelines };
+    for (const [id, lu] of enAttente) timelines[id] = reduceAll(lu, timelines[id] ?? emptyTimeline());
+    enAttente.clear();
+    // Un geste coupé en route n'est peut-être jamais arrivé ; un envoi, lui, repart à la reconnexion.
+    const prevus = sansVide(Object.fromEntries(Object.entries(useStore.getState().prevus).map(([id, p]) => [id, retireGestes(p)])));
+    useStore.setState({ connected: false, loading: {}, timelines, prevus });
     clearInterval(ping);
     if (useStore.getState().authed) {
       clearTimeout(timer);
@@ -609,15 +802,59 @@ function tellRead(): void {
 }
 if (typeof window !== "undefined") window.addEventListener("focus", () => tellRead());
 
+/** L'écran est sous les yeux : HUD derrière une autre fenêtre ne lit rien. Au doigt, être affiché suffit. */
+const enVue = () => document.visibilityState === "visible" && (document.hasFocus() || matchMedia("(pointer: coarse)").matches);
 /** Ce qu'on regarde est lu, ce qu'on n'avait jamais croisé aussi ; gardé sur l'appareil. */
 function look(): void {
   tellRead();
   const st = useStore.getState();
-  const next = see(st.seen, Object.values(st.sessions), [st.activeId, st.splitId]);
+  const next = see(st.seen, Object.values(st.sessions), enVue() ? [st.activeId, st.splitId] : []);
   if (next === st.seen) return;
   useStore.setState({ seen: next });
   keep("vu", next);
 }
+
+/** Le fil réel avance, et ce qu'on avait prévu s'efface dans le même dessin : ni doublon, ni clignotement. */
+function publier(id: string, next: Timeline, events: NormalizedEvent[], avec: Partial<State> = {}): void {
+  const st = useStore.getState();
+  const avant = st.prevus[id];
+  const apres = confirme(avant, events, next);
+  if (next === st.timelines[id] && apres === avant && !Object.keys(avec).length) return;
+  useStore.setState({ ...avec, timelines: { ...st.timelines, [id]: next }, ...(apres === avant ? {} : { prevus: sansVide({ ...st.prevus, [id]: apres }) }) });
+}
+const sansVide = (p: Record<string, Prevu | undefined>): Record<string, Prevu> => Object.fromEntries(Object.entries(p).filter((e): e is [string, Prevu] => Boolean(e[1])));
+
+function prevoirPour(id: string, f: (p: Prevu | undefined) => Prevu | undefined): void {
+  const st = useStore.getState();
+  const apres = f(st.prevus[id]);
+  if (apres !== st.prevus[id]) useStore.setState({ prevus: sansVide({ ...st.prevus, [id]: apres }) });
+}
+
+/** Le service a refusé un envoi : sa bulle s'en va, son texte revient en saisie. `false` s'il n'a pas pu y revenir (l'humain a recommencé d'écrire, ou des images y sont jointes). */
+function refuse(clientId: string, sessionId: string | undefined, images: boolean): boolean {
+  const st = useStore.getState();
+  const id = sessionId ?? Object.keys(st.prevus).find((k) => st.prevus[k]!.envois.some((e) => e.clientId === clientId));
+  const envoi = id && st.prevus[id]?.envois.find((e) => e.clientId === clientId);
+  if (!id || !envoi) return false;
+  prevoirPour(id, (p) => retireEnvoi(p, clientId));
+  if (images || lireTexte(id)) return false;
+  ecrireTexte(id, envoi.bulle.text);
+  useStore.setState({ saisieRendue: { id, n: (st.saisieRendue?.n ?? 0) + 1 } });
+  return true;
+}
+
+/** Fait un geste sur la file : montré tout de suite, confié au service. S'il ne le fait pas sien, le fil réel revient. */
+function gesteFile(msg: Extract<ClientMessage, { sessionId: string }>, g: Geste, refus: string): boolean {
+  if (!say(msg)) {
+    useStore.setState({ notice: refus });
+    return false;
+  }
+  prevoirPour(msg.sessionId, (p) => ajouteGeste(p, g));
+  setTimeout(() => prevoirPour(msg.sessionId, (p) => (p?.gestes.includes(g) ? retireGeste(p, g) : p)), GESTE_MS);
+  return true;
+}
+/** Passé ce délai sans que le service ait fait le geste, l'écran remontre ce qui est vrai. */
+const GESTE_MS = 15_000;
 
 function onMessage(m: ServerMessage): void {
   const st = useStore.getState();
@@ -628,6 +865,9 @@ function onMessage(m: ServerMessage): void {
       break;
     case "sections":
       useStore.setState({ sections: m.sections });
+      break;
+    case "usage":
+      useStore.setState({ usages: { ...st.usages, [m.provider]: m.usage }, ...(m.provider === "claude" ? { usage: m.usage } : {}) });
       break;
     case "session": {
       const before = st.sessions[m.session.id];
@@ -641,29 +881,41 @@ function onMessage(m: ServerMessage): void {
     case "event": {
       const id = m.event.sessionId;
       const tl = st.timelines[id] ?? emptyTimeline();
-      const next = reduce(tl, m.event);
-      if (m.event.type === "error" && st.sentAsks.length) useStore.setState({ sentAsks: [] });
-      if (next !== tl) useStore.setState({ timelines: { ...st.timelines, [id]: next } });
+      publier(id, reduce(tl, m.event), [m.event]);
+      if (m.event.type === "turn_complete") ouvertCeTour.delete(id);
+      const art = m.event.payload as { path?: unknown } | null;
+      if (m.event.type === "artifact" && typeof art?.path === "string") artefactArrive(id, art.path);
+      if (m.event.type === "error" && useStore.getState().sentAsks.length) useStore.setState({ sentAsks: [] });
       break;
     }
     case "events": {
       if (!m.events.length) break;
       const id = m.sessionId;
+      if (replaying.has(id)) {
+        const lu = enAttente.get(id);
+        if (lu) for (const e of m.events) lu.push(e);
+        else enAttente.set(id, m.events.slice());
+        break;
+      }
       const tl = st.timelines[id] ?? emptyTimeline();
-      const next = reduceAll(m.events, tl);
-      if (next !== tl) useStore.setState({ timelines: { ...st.timelines, [id]: next } });
-      // Le Mac n'a pas pu passer une réponse : sa carte revient.
+      publier(id, reduceAll(m.events, tl), m.events);
+      // Le service n'a pas pu passer une réponse : sa carte revient.
       if (m.events.some((e) => e.type === "error")) useStore.setState({ sentAsks: [] });
       break;
     }
     case "error": {
       useStore.setState({ sentAsks: [] });
       const envoi = m.clientId ? (unacked.get(m.clientId) ?? sent.get(m.clientId)) : undefined;
-      if (envoi) {
-        unacked.set(envoi.clientId, { ...envoi, refused: m.message });
-        publish();
-      }
       useStore.setState({ notice: m.message });
+      if (m.clientId) {
+        // À un seul endroit : revenu en saisie, ou gardé au bas du fil avec « Renvoyer ».
+        const rendu = refuse(m.clientId, m.sessionId, Boolean(envoi?.images?.length));
+        if (rendu) dropEnvoi(m.clientId);
+        else if (envoi) {
+          unacked.set(envoi.clientId, { ...envoi, refused: m.message });
+          publish();
+        }
+      } else if (m.sessionId) prevoirPour(m.sessionId, retireGestes);
       break;
     }
     case "ack": {
@@ -681,11 +933,12 @@ function onMessage(m: ServerMessage): void {
       break;
     case "replay_done": {
       replaying.delete(m.sessionId);
-      if (st.loading[m.sessionId]) {
-        const loading = { ...st.loading };
-        delete loading[m.sessionId];
-        useStore.setState({ loading });
-      }
+      const lu = enAttente.get(m.sessionId);
+      enAttente.delete(m.sessionId);
+      const { [m.sessionId]: charge, ...loading } = st.loading;
+      // Le fil et la fin du chargement paraissent ensemble, en un seul dessin.
+      if (lu) publier(m.sessionId, reduceAll(lu, st.timelines[m.sessionId] ?? emptyTimeline()), lu, charge ? { loading } : {});
+      else if (charge) useStore.setState({ loading });
       // Si l'utilisateur a changé d'écran pendant le chargement, on libère maintenant que tout est en cache.
       if (!watched({ active: st.activeId, split: st.splitId }).includes(m.sessionId)) {
         say({ type: "unsubscribe", sessionId: m.sessionId });
@@ -703,7 +956,7 @@ function notify(s: SessionSummary, what: string): void {
   const st = useStore.getState();
   if (document.visibilityState === "visible" && (st.activeId === s.id || st.splitId === s.id)) return;
   try {
-    const n = new Notification(s.title, { body: `${s.provider === "claude" ? "Claude" : "Antigravity"} ${what}`, tag: s.id });
+    const n = new Notification(s.title, { body: `${{ claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" }[s.provider]} ${what}`, tag: s.id });
     n.onclick = () => {
       window.focus();
       useStore.getState().select(s.id);
@@ -715,12 +968,16 @@ function notify(s: SessionSummary, what: string): void {
 
 // Au retour de veille ou d'arrière-plan, on rebranche tout de suite au lieu d'attendre le délai.
 if (typeof document !== "undefined") {
+  window.addEventListener("focus", look);
   document.addEventListener("visibilitychange", () => {
+    look();
     if (document.visibilityState === "visible" && useStore.getState().authed) {
       clearTimeout(timer);
       connect();
       const id = useStore.getState().activeId;
       if (id) void clearNotifications(id);
+      // Écran quitté un moment : la jauge montrait encore le relevé d'avant, jusqu'à cinq minutes de plus.
+      void useStore.getState().loadUsage();
     }
   });
   // Une notification touchée alors que l'écran était déjà ouvert : le service de fond dit quelle session ouvrir.
@@ -736,10 +993,15 @@ if (typeof document !== "undefined") {
   window.addEventListener("online", () => useStore.getState().authed && connect());
 }
 
-const TABS: Tab[] = ["code", "chat", "pages"];
+const TABS: Tab[] = ["code", "chat", "pages", "atelier"];
 const firstTab = pref<Tab>("onglet", "code");
 
 let usageTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Le rang du dernier choix d'agents envoyé : seule sa réponse se montre. */
+let choixEnVol = 0;
+/** Un seul suivi de la fenêtre d'envoi à la fois. */
+let envoiSuivi = false;
 
 export const useStore = create<State>((set, get) => ({
   usage: null,
@@ -759,6 +1021,103 @@ export const useStore = create<State>((set, get) => ({
   },
   harnais: null,
   sheet: null,
+  importSource: "claude",
+  atelierEntree: lireEntree(pref<unknown>("atelier-entree", "accueil")),
+  reglagesAgent: null,
+  atelierAgent: null,
+  monitoring: null,
+  sante: null,
+  verification: null,
+  verifErreurs: {},
+  suiviMaj: SANS_SUIVI,
+  mettreAJour: async (cwds) => {
+    const voulue = get().harnais?.version;
+    if (get().suiviMaj.maj || !voulue || !cwds.length) return;
+    const hote = get().activeHostId;
+    const ici = () => get().activeHostId === hote;
+    const suivre = (p: Partial<SuiviMaj>) => set({ suiviMaj: { ...get().suiviMaj, ...p } });
+    const echecs = { ...get().suiviMaj.echecs };
+    for (const c of cwds) delete echecs[c];
+    suivre({ maj: { cwds, fait: 0 }, echecs });
+    for (const [i, cwd] of cwds.entries()) {
+      const r = await api<MajAgentResult>("/api/harnais/agent/maj", { method: "POST", body: JSON.stringify({ cwd, voulue, suite: i > 0 }) }).catch((e): MajAgentResult => ({ ok: false, apres: null, raison: (e as Error).message }));
+      if (!ici()) return;
+      const m = get().suiviMaj;
+      suivre({ maj: { cwds, fait: i + 1 }, ...(r.ok ? { faits: [...m.faits.filter((x) => x !== cwd), cwd] } : { echecs: { ...m.echecs, [cwd]: r.raison ?? "raison inconnue" } }) });
+    }
+    // Le registre relu d'abord : la ligne passe d'un état à l'autre sans revenir en arrière.
+    await get().loadHarnais();
+    if (!ici()) return;
+    suivre({ maj: null });
+    void get().reverifierVersions();
+  },
+  redemarrerAgents: async (cwds) => {
+    const hote = get().activeHostId;
+    const ici = () => get().activeHostId === hote;
+    const suivre = (f: (m: SuiviMaj) => Partial<SuiviMaj>) => set({ suiviMaj: { ...get().suiviMaj, ...f(get().suiviMaj) } });
+    const file = cwds.filter((c) => !get().suiviMaj.redemarre.includes(c));
+    if (!file.length) return;
+    suivre((m) => ({ redemarre: [...m.redemarre, ...file] }));
+    for (const cwd of file) {
+      const a = get().harnais?.agents.find((x) => x.cwd === cwd);
+      let neuve: string | null = null;
+      let rate: string | null = null;
+      // Il s'est mis au travail pendant que les autres redémarraient : sa ligne le dira, on n'y touche pas.
+      const ids = a && !sessionsPrises(a, get().sessions).length ? (a.aRedemarrer ?? []) : [];
+      for (const id of ids) {
+        try {
+          const r = await api<{ reprise: boolean }>(`/api/sessions/${id}/redemarrer`, { method: "POST" });
+          if (!r.reprise) neuve = id;
+        } catch (e) {
+          rate = `Redémarrage impossible : ${(e as Error).message}`;
+        }
+        if (!ici()) return;
+      }
+      await get().loadHarnais();
+      if (!ici()) return;
+      suivre((m) => ({
+        redemarre: m.redemarre.filter((x) => x !== cwd),
+        ...(ids.length && !rate ? { faits: [...m.faits.filter((x) => x !== cwd), cwd], relances: [...m.relances.filter((x) => x !== cwd), cwd] } : {}),
+        ...(neuve ? { neuves: { ...m.neuves, [cwd]: neuve } } : {}),
+      }));
+      if (rate) set({ notice: rate });
+    }
+    void get().reverifierVersions();
+  },
+  oublierMajFaites: () => {
+    const m = get().suiviMaj;
+    if (m.faits.length) set({ suiviMaj: { ...m, faits: [], relances: [], neuves: {} } });
+  },
+  reverifierVersions: async () => {
+    // Le dernier relevé date d'avant le geste : il dirait encore l'ancienne version.
+    if (get().monitoring?.liste.some((v) => v.nom === "versions" && v.livree)) await get().verifier(["versions"]);
+  },
+  sauvegardeRelit: false,
+  sauvegardeInventaire: null,
+  sauvegardeEtat: null,
+  verifier: async (noms, sante = false) => {
+    // Une seule file à la fois : chaque vérification lit tout le poste.
+    if (get().verification) return;
+    const hote = get().activeHostId;
+    const ici = () => get().activeHostId === hote;
+    const total = noms.length + (sante ? 1 : 0);
+    const erreurs = { ...get().verifErreurs };
+    for (const n of noms) delete erreurs[n];
+    set({ verification: { noms, fait: 0, total }, verifErreurs: erreurs });
+    try {
+      for (const [i, nom] of noms.entries()) {
+        const res = await get().lancerVerification(nom);
+        if (!ici()) return;
+        if (!res.ok) set({ verifErreurs: { ...get().verifErreurs, [nom]: res.error } });
+        await get().loadMonitoring();
+        if (!ici()) return;
+        set({ verification: { noms, fait: i + 1, total } });
+      }
+      if (sante) await get().loadSante();
+    } finally {
+      if (ici()) set({ verification: null });
+    }
+  },
   accountProfiles: null,
   loadAccountProfiles: async () => {
     try {
@@ -787,7 +1146,6 @@ export const useStore = create<State>((set, get) => ({
         body: "{}",
       });
       set({ accountProfiles: { active: r.active, profiles: r.profiles, usages: r.usages } });
-      void get().loadAccounts(true);
       void get().loadUsage(true);
       return null;
     } catch (e) {
@@ -811,7 +1169,6 @@ export const useStore = create<State>((set, get) => ({
     try {
       const r = await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
       set({ accountProfiles: { active: r.active, profiles: r.profiles, usages: r.usages } });
-      void get().loadAccounts(true);
       return null;
     } catch (e) {
       return (e as Error).message;
@@ -819,8 +1176,11 @@ export const useStore = create<State>((set, get) => ({
   },
   profileAccounts: {},
   loadProfileAccount: async (id, fresh) => {
+    const hote = get().activeHostId;
     try {
       const s = await api<AccountState>(`/api/account-profiles/${encodeURIComponent(id)}/account` + (fresh ? "?fresh=1" : ""));
+      // Une réponse arrivée après un changement de poste parle d'un autre poste.
+      if (get().activeHostId !== hote) return;
       set({ profileAccounts: { ...get().profileAccounts, [id]: s } });
     } catch {
       /* le service ne répond pas : on garde le dernier état */
@@ -845,8 +1205,8 @@ export const useStore = create<State>((set, get) => ({
       return [];
     }
   },
-  loadBenchmarks: async () => api<BenchmarksPayload>("/api/benchmarks").catch(() => null),
-  refreshBenchmarks: async () => api<BenchmarksPayload>("/api/benchmarks/refresh", { method: "POST", body: "{}" }).catch(() => null),
+  loadBenchmarks: () => chargeBenchmark(() => api<BenchmarksPayload>("/api/benchmarks")),
+  refreshBenchmarks: () => chargeBenchmark(() => api<BenchmarksPayload>("/api/benchmarks/refresh", { method: "POST", body: "{}" })),
   saveBenchmarkKey: async (key) => {
     try {
       return { ok: true as const, data: await api<BenchmarksPayload>("/api/benchmarks/key", { method: "PUT", body: JSON.stringify({ key }) }) };
@@ -888,7 +1248,7 @@ export const useStore = create<State>((set, get) => ({
   },
   testRemoteHost: async (id) => {
     try {
-      return await api<{ ok: boolean; machine?: string; sessionsCount?: number; error?: string }>(`/api/hosts/${encodeURIComponent(id)}/test`, {
+      return await api<{ ok: boolean; machine?: string; sessionsCount?: number; error?: string; cause?: CausePoste }>(`/api/hosts/${encodeURIComponent(id)}/test`, {
         method: "POST",
         body: "{}",
       });
@@ -896,11 +1256,27 @@ export const useStore = create<State>((set, get) => ({
       return { ok: false, error: (e as Error).message };
     }
   },
+  poste: null,
+  causeFil: null,
+  modifierPoste: null,
+  changerAcces: async (id, acces) => {
+    try {
+      const r = await api<{ ok: boolean; cause?: unknown; error?: string; hosts?: RemoteHostPublic[] }>(`/api/hosts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(acces) });
+      if (r.ok) {
+        if (r.hosts) set({ remoteHosts: r.hosts });
+        return { ok: true as const };
+      }
+      return { ok: false as const, cause: lireCause(r.cause), error: r.error ?? "" };
+    } catch (e) {
+      return { ok: false as const, cause: "autre" as const, error: (e as Error).message };
+    }
+  },
   switchHost: async (id) => {
     if (get().activeHostId === id) return;
     clearTimeout(timer);
     clearInterval(ping);
     replaying.clear();
+    enAttente.clear();
     const prev = ws;
     ws = null;
     try {
@@ -910,16 +1286,35 @@ export const useStore = create<State>((set, get) => ({
     }
     set({
       activeHostId: id,
+      poste: id ? { etat: "connexion" } : null,
+      causeFil: null,
       connected: false,
       sessions: {},
       timelines: {},
+      prevus: {},
       loading: {},
       activeId: null,
       splitId: null,
       sections: [],
       projects: [],
       pages: null,
+  pagesPartielles: false,
       harnais: null,
+      // L'Atelier aussi : ses agents, ses relevés et sa sauvegarde sont ceux de l'autre machine.
+      atelierAgent: null,
+      atelierEntree: lireEntree(get().atelierEntree),
+      monitoring: null,
+      sante: null,
+      verification: null,
+      verifErreurs: {},
+      suiviMaj: SANS_SUIVI,
+      sauvegardeInventaire: null,
+      sauvegardeEtat: null,
+      // Les comptes sont ceux de la machine qu'on quitte.
+      accountProfiles: null,
+      profileAccounts: {},
+      usage: null,
+      usages: {},
       viewing: null,
       openFiles: [],
       activeFile: null,
@@ -939,7 +1334,9 @@ export const useStore = create<State>((set, get) => ({
       /* le service ne répond pas : la jauge garde son dernier relevé */
     }
   },
+  bascules: {},
   switchProvider: async (id, provider, force = false) => {
+    set({ bascules: { ...get().bascules, [id]: provider } });
     try {
       const s = await api<SessionSummary>(`/api/sessions/${id}/provider`, { method: "POST", body: JSON.stringify({ provider, ...(force ? { force: true } : {}) }) });
       set({ sessions: { ...get().sessions, [id]: s } });
@@ -948,6 +1345,9 @@ export const useStore = create<State>((set, get) => ({
       const msg = (e as Error).message;
       set({ notice: msg });
       return msg;
+    } finally {
+      const { [id]: _faite, ...reste } = get().bascules;
+      set({ bascules: reste });
     }
   },
   resumeQuotaStopped: async (ids) => {
@@ -980,35 +1380,18 @@ export const useStore = create<State>((set, get) => ({
       return { ok: false, error: (e as Error).message };
     }
   },
-  accounts: null,
-  loadAccounts: async (fresh = false) => {
-    try {
-      set({ accounts: (await api<{ accounts: AccountState[] }>("/api/accounts" + (fresh ? "?fresh=1" : ""))).accounts });
-    } catch {
-      /* le service ne répond pas : on garde le dernier état */
-    }
-  },
-  account: async (p, action, code) => {
-    try {
-      const s = await api<AccountState>(`/api/accounts/${p}/${action}`, { method: "POST", body: JSON.stringify(action === "code" ? { code } : {}) });
-      set({ accounts: (get().accounts ?? []).map((a) => (a.provider === p ? s : a)) });
-      // La consommation est celle du compte : déconnecté, elle se relève de nouveau.
-      if (action === "logout") void get().loadUsage(true);
-      return null;
-    } catch (e) {
-      return (e as Error).message;
-    }
-  },
   tab: TABS.includes(firstTab) ? firstTab : "code",
   draftChat: firstTab === "chat",
   pages: null,
+  pagesPartielles: false,
   start: (chat) => {
     set({ draftChat: chat });
     get().select(null);
   },
   loadPages: async () => {
     try {
-      set({ pages: (await api<{ pages: PageEntry[] }>("/api/pages")).pages });
+      const r = await api<{ pages: PageEntry[]; partiel?: boolean }>("/api/pages");
+      set({ pages: r.pages, pagesPartielles: r.partiel === true });
     } catch (e) {
       set({ notice: (e as Error).message });
     }
@@ -1024,6 +1407,8 @@ export const useStore = create<State>((set, get) => ({
   projects: [],
   sessions: {},
   timelines: {},
+  prevus: {},
+  saisieRendue: null,
   loading: {},
   activeId: null,
   splitId: null,
@@ -1032,16 +1417,37 @@ export const useStore = create<State>((set, get) => ({
   draftCwd: pref<string | null>("cwd", null),
   draftIsolate: pref<boolean>("isolate", false),
   modes: pref<Record<string, string>>("modes", {}),
+  modeles: pref<Record<string, string>>("modeles", {}),
+  choisirDepart: (provider, cwd, patch) => {
+    const cle = modeKey(provider, cwd);
+    const change = (avant: Record<string, string>, v: string | null) => {
+      if (v !== null) return rememberMode(avant, cle, v);
+      const { [cle]: _parti, ...reste } = avant;
+      return reste;
+    };
+    if (patch.mode !== undefined) {
+      const modes = change(get().modes, patch.mode);
+      keep("modes", modes);
+      set({ modes });
+    }
+    if (patch.model !== undefined) {
+      const modeles = change(get().modeles, patch.model);
+      keep("modeles", modeles);
+      set({ modeles });
+    }
+  },
   machine: null,
   panel: null,
   askFocus: null,
+  backlogVise: null,
   sentAsks: [],
   joindre: null,
   arbo: null,
   picked: { sel: [], anchor: null },
   pickRow: (id, h, order) => {
     const p = pick(get().picked, id, h, order, get().activeId);
-    // Le panneau de la sélection est à droite : on l'ouvre s'il était fermé.
+    // Le panneau de la sélection est à droite : on l'ouvre s'il était fermé, à la place d'un fichier ouvert.
+    if (p.sel.length >= 2 && get().openFiles.length) get().closeAllFiles();
     set({ picked: p, ...(p.sel.length >= 2 && get().activeId && !get().panel ? { panel: "rail" as Panel } : {}) });
   },
   clearPick: () => set({ picked: { sel: [], anchor: null } }),
@@ -1065,16 +1471,20 @@ export const useStore = create<State>((set, get) => ({
   theme: pref<Theme>("theme", "auto"),
   compact: pref<boolean>("densite-compacte", false),
   ctrlEnter: pref<boolean>("ctrl-entree", false),
-  logo: ((v) => (isLogo(v) ? v : LOGO_DEFAUT))(pref<unknown>("logo", LOGO_DEFAUT)),
+  logo: choixLogo() ?? LOGO_DEFAUT,
   notice: null,
 
   boot: async () => {
+    const hote = get().activeHostId;
+    if (hote && get().poste) set({ poste: { etat: "connexion" } });
     try {
       const b = await api<{ providers: ProviderInfo[]; projects: Project[]; sessions: SessionSummary[]; sections?: Section[]; contextPolicy?: ContextPolicyState; agentPrefs?: AgentPrefs; machine?: string }>("/api/bootstrap");
       const st = get();
+      if (st.activeHostId !== hote) return; // on a changé de poste pendant la lecture
       const provider = b.providers.find((p) => p.id === st.draftProvider && p.available) ?? b.providers.find((p) => p.available);
       set({
         authed: true,
+        poste: null,
         providers: b.providers,
         projects: b.projects,
         sections: Array.isArray(b.sections) ? b.sections : [],
@@ -1086,6 +1496,7 @@ export const useStore = create<State>((set, get) => ({
         draftCwd: b.projects.some((p) => p.path === st.draftCwd) ? st.draftCwd : (b.projects[0]?.path ?? null),
       });
       connect();
+      void accorderLogo();
       // La jauge de l'accueil : un relevé tout de suite, puis toutes les cinq minutes tant que l'écran est regardé.
       void get().loadRemoteHosts();
       void get().loadUsage();
@@ -1101,6 +1512,9 @@ export const useStore = create<State>((set, get) => ({
         if (b.sessions.some((s) => s.id === wanted)) get().select(wanted);
       }
     } catch (e) {
+      if (get().activeHostId !== hote) return;
+      // L'échec d'un poste distant est son état à lui : la page de connexion ne vaut que pour ce HUD-ci.
+      if (hote && get().authed) return set({ poste: { etat: "refus", cause: lireCause((e as RefusApi).cause), detail: (e as Error).message } });
       if (get().authed !== false) set({ authed: false, notice: (e as Error).message === "connexion requise" ? null : (e as Error).message });
     }
   },
@@ -1115,7 +1529,7 @@ export const useStore = create<State>((set, get) => ({
   logout: async () => {
     await fetch("/api/logout", { method: "POST" }).catch(() => {});
     ws?.close();
-    set({ authed: false, sessions: {}, timelines: {}, activeId: null });
+    set({ authed: false, sessions: {}, timelines: {}, prevus: {}, activeId: null });
   },
 
   select: (id) => {
@@ -1126,7 +1540,8 @@ export const useStore = create<State>((set, get) => ({
     // La liste suit la session ouverte : une conversation trouvée par la recherche se montre dans son onglet.
     const kind = id ? get().sessions[id]?.kind : undefined;
     const tab = get().tab;
-    const follow = kind && tab !== "pages" && (kind === "chat") !== (tab === "chat") ? { tab: (kind === "chat" ? "chat" : "code") as Tab } : {};
+    // Depuis l'atelier, ouvrir une session ramène à son onglet.
+    const follow = kind && (tab === "atelier" || (tab !== "pages" && (kind === "chat") !== (tab === "chat"))) ? { tab: (kind === "chat" ? "chat" : "code") as Tab } : {};
     if (follow.tab) keep("onglet", follow.tab);
     // Avec une session à côté, les détails restent fermés : la place est aux deux fils.
     set({ ...follow, activeId: after.active, splitId: after.split, panel: after.active && !after.split ? (get().panel ?? railByDefault()) : null, viewing: null, openFiles: [], activeFile: null, ...(window.innerWidth < 900 ? { sidebar: false } : {}) });
@@ -1172,30 +1587,31 @@ export const useStore = create<State>((set, get) => ({
 
   unqueue: (queueId) => {
     const id = get().activeId;
-    if (id && !say({ type: "unqueue", sessionId: id, queueId })) set({ notice: "Le service ne répond pas : message toujours en attente." });
+    if (id) gesteFile({ type: "unqueue", sessionId: id, queueId }, gesteRetire(queueId), "Le service ne répond pas : message toujours en attente.");
   },
-  editQueued: (queueId, text, images = [], drop = []) => {
+  editQueued: (queueId, text, keep, images = []) => {
     const id = get().activeId;
-    if (!id) return false;
-    const sent = say({ type: "queue_edit", sessionId: id, queueId, text, images, drop });
-    if (!sent) set({ notice: "Le service ne répond pas : modification non enregistrée." });
-    return sent;
+    return id !== null && gesteFile({ type: "queue_edit", sessionId: id, queueId, text, ...(keep ? { keep } : {}), images, drop: [] }, gesteTexte(queueId, text, keep), "Le service ne répond pas : modification non enregistrée.");
   },
   moveQueued: (queueId, toIndex) => {
     const id = get().activeId;
-    if (id && !say({ type: "queue_move", sessionId: id, queueId, toIndex })) set({ notice: "Le service ne répond pas : ordre inchangé." });
+    if (id) gesteFile({ type: "queue_move", sessionId: id, queueId, toIndex }, gesteRang(queueId, toIndex), "Le service ne répond pas : ordre inchangé.");
   },
   sendQueuedNow: (queueId) => {
     const id = get().activeId;
-    if (id && !say({ type: "queue_send_now", sessionId: id, queueId })) set({ notice: "Le service ne répond pas : envoi immédiat impossible." });
+    if (id) gesteFile({ type: "queue_send_now", sessionId: id, queueId }, gesteRang(queueId, 0), "Le service ne répond pas : envoi immédiat impossible.");
   },
   pauseQueue: (paused) => {
     const id = get().activeId;
-    if (id && !say({ type: "queue_pause", sessionId: id, paused })) set({ notice: "Le service ne répond pas : état de la file inchangé." });
+    if (id) gesteFile({ type: "queue_pause", sessionId: id, paused }, gestePause(paused), "Le service ne répond pas : état de la file inchangé.");
+  },
+  setQueuedTogether: (queueId, ensemble) => {
+    const id = get().activeId;
+    if (id) gesteFile({ type: "queue_together", sessionId: id, queueId, ensemble }, gesteCase(queueId, ensemble), "Le service ne répond pas : case inchangée.");
   },
   clearQueue: () => {
     const id = get().activeId;
-    if (id && !say({ type: "queue_clear", sessionId: id })) set({ notice: "Le service ne répond pas : file non vidée." });
+    if (id) gesteFile({ type: "queue_clear", sessionId: id }, gesteVide((get().timelines[id]?.queued ?? []).map((q) => q.queueId)), "Le service ne répond pas : file non vidée.");
   },
   files: async (cwd, query) => {
     try {
@@ -1244,8 +1660,9 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  send: async (text, images = [], now = false) => {
+  send: async (text, images = [], maintenant = false) => {
     let id = get().activeId;
+    if (id) fermePar.delete(id); // son message : le panneau peut de nouveau s'ouvrir d'office
     if (!id && get().draftChat) {
       // Une conversation : ni dossier ni mode à choisir, le service lui ouvre le sien.
       try {
@@ -1259,13 +1676,13 @@ export const useStore = create<State>((set, get) => ({
       }
     }
     if (!id) {
-      const { draftProvider, draftCwd, draftIsolate, projects, modes } = get();
+      const { draftProvider, draftCwd, draftIsolate, projects } = get();
       if (!draftCwd) {
         set({ notice: "Choisis d'abord un dossier." });
         return false;
       }
       try {
-        const s = await api<SessionSummary>("/api/sessions", { method: "POST", body: JSON.stringify({ provider: draftProvider, cwd: draftCwd, ...(modes[modeKey(draftProvider, draftCwd)] ? { mode: modes[modeKey(draftProvider, draftCwd)] } : {}), ...(draftIsolate && projects.find((p) => p.path === draftCwd)?.git ? { isolate: true } : {}) }) });
+        const s = await api<SessionSummary>("/api/sessions", { method: "POST", body: JSON.stringify({ provider: draftProvider, cwd: draftCwd, ...depart(draftProvider, draftCwd), ...(draftIsolate && projects.find((p) => p.path === draftCwd)?.git ? { isolate: true } : {}) }) });
         set({ sessions: { ...get().sessions, [s.id]: s } });
         get().select(s.id);
         id = s.id;
@@ -1274,7 +1691,10 @@ export const useStore = create<State>((set, get) => ({
         return false;
       }
     }
-    sendTracked({ type: "prompt", sessionId: id, text, images, clientId: newClientId(), host: get().activeHostId, at: Date.now(), ...(now ? { now: true } : {}) });
+    const clientId = newClientId();
+    sendTracked({ type: "prompt", sessionId: id, text, images, clientId, ...(maintenant ? { now: true } : {}), host: get().activeHostId, at: Date.now() });
+    // Sans liaison, il attend sous le fil (« en attente du réseau ») : on ne le montre pas comme parti.
+    if (get().connected) prevoirPour(id, (p) => ajouteEnvoi(p, clientId, text, images, maintenant));
     if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
     return true;
   },
@@ -1308,9 +1728,23 @@ export const useStore = create<State>((set, get) => ({
     set({ collapsed: next });
   },
   toggleRail: () => {
-    const open = get().panel !== "rail";
+    // Un fichier ouvert tient la place du Suivi : le demander le referme.
+    const masque = get().openFiles.length > 0;
+    if (masque) get().closeAllFiles();
+    const open = masque || get().panel !== "rail";
     keep("rail", open);
     set({ panel: open ? "rail" : null });
+  },
+  paralleleVu: null,
+  voirParallele: (id, arret) => {
+    const sid = get().activeId;
+    // Le Suivi et le détail d'un sous-agent se montrent à la place du fichier ouvert.
+    if (get().openFiles.length) get().closeAllFiles();
+    if (sid) set({ panel: "rail", paralleleVu: id ? { sid, id, ...(arret ? { arret: true as const } : {}) } : null });
+  },
+  arreterSousAgent: (id) => {
+    const sid = get().activeId;
+    if (sid && !say({ type: "cancel_subagent", sessionId: sid, id })) set({ notice: "Le service ne répond pas : l'arrêt n'est pas parti." });
   },
   cancel: () => {
     const id = get().activeId;
@@ -1407,9 +1841,10 @@ export const useStore = create<State>((set, get) => ({
   },
   search: async (query) => {
     try {
-      return (await api<{ hits: SearchHit[] }>(`/api/search?q=${encodeURIComponent(query)}`)).hits;
+      const r = await api<{ hits: SearchHit[]; partiel?: boolean }>(`/api/search?q=${encodeURIComponent(query)}`);
+      return { hits: r.hits, partiel: r.partiel === true };
     } catch {
-      return [];
+      return { hits: [], partiel: false };
     }
   },
   step: (delta) => {
@@ -1462,6 +1897,116 @@ export const useStore = create<State>((set, get) => ({
     const qs = q.toString();
     return api<HarnaisRepetitionsReport>(`/api/harnais/repetitions${qs ? "?" + qs : ""}`).catch(() => null);
   },
+  loadSante: async () => {
+    const hote = get().activeHostId;
+    const rep = await api<HarnaisHealthReport>("/api/harnais/sante").catch((e): HarnaisHealthReport => ({ etat: "erreur", version: null, racine: null, mesure: null, error: (e as Error).message }));
+    if (get().activeHostId === hote) set({ sante: rep });
+    return rep;
+  },
+  loadMonitoring: async () => {
+    const hote = get().activeHostId;
+    try {
+      const rep = await api<MonitoringReport>("/api/harnais/verifications");
+      if (get().activeHostId === hote) set({ monitoring: rep });
+      return rep;
+    } catch (e) {
+      return { etat: "erreur", version: null, error: (e as Error).message, liste: [], resultats: {}, illisibles: {}, enCours: {}, cibles: {}, envois: {} };
+    }
+  },
+  lancerVerification: async (nom) => {
+    try {
+      return await api<{ ok: true; resultat: ResultatVerification }>(`/api/harnais/verifications/${encodeURIComponent(nom)}/lancer`, { method: "POST", body: "{}" });
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+  envoyerEcart: async (nom, i, quand) => {
+    try {
+      return await api<{ ok: true; envoi: EnvoiEcart }>(`/api/harnais/verifications/${encodeURIComponent(nom)}/ecarts/${i}/envoyer`, { method: "POST", body: JSON.stringify({ quand }) });
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+  loadSauvegarde: async () => {
+    const hote = get().activeHostId;
+    const lire = (frais: boolean) => api<SauvegardeReport>("/api/harnais/sauvegarde" + (frais ? "?frais=1" : "")).catch((e): SauvegardeReport => ({ etat: "erreur", version: null, racine: null, inventaire: null, error: (e as Error).message }));
+    // Le dernier inventaire gardé tout de suite, puis le frais : la relecture prend une vingtaine de secondes.
+    let rep = await lire(false);
+    if (get().activeHostId === hote) set({ sauvegardeInventaire: rep });
+    if (rep.lu && Date.now() - rep.lu > 60_000) {
+      set({ sauvegardeRelit: true });
+      const neuf = await lire(true);
+      // Une relecture ratée n'efface pas une liste bonne : elle le dit.
+      rep = neuf.inventaire ? neuf : { ...rep, error: neuf.error };
+      if (get().activeHostId === hote) set({ sauvegardeInventaire: rep });
+      set({ sauvegardeRelit: false });
+    }
+    return rep;
+  },
+  loadSauvegardeEtat: async () => {
+    const hote = get().activeHostId;
+    try {
+      const e = await api<SauvegardeEtat>("/api/sauvegarde/etat");
+      if (get().activeHostId === hote) set({ sauvegardeEtat: e });
+      return e;
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  },
+  choisirSauvegarde: async (choix) => {
+    const hote = get().activeHostId;
+    const avant = get().sauvegardeEtat;
+    // La case répond au clic ; le service confirme ensuite, et un refus la remet.
+    if (avant) set({ sauvegardeEtat: { ...avant, choix } });
+    const n = ++choixEnVol;
+    try {
+      const e = await api<SauvegardeEtat>("/api/sauvegarde/choix", { method: "PUT", body: JSON.stringify({ choix }) });
+      // Un clic plus récent est parti : sa réponse à lui fera foi.
+      if (get().activeHostId === hote && n === choixEnVol) set({ sauvegardeEtat: e });
+      return e;
+    } catch (e) {
+      if (get().activeHostId === hote && n === choixEnVol) void get().loadSauvegardeEtat();
+      return { error: (e as Error).message };
+    }
+  },
+  preparerSauvegarde: async (go) => {
+    try {
+      return await api<SauvegardeResultat>("/api/sauvegarde/preparer", { method: "POST", body: JSON.stringify({ go }) });
+    } catch (e) {
+      return { ok: false, quand: maintenantLocal(), preparation: null, error: (e as Error).message };
+    }
+  },
+  ouvrirEnvoi: async () => {
+    const hote = get().activeHostId;
+    try {
+      await api("/api/sauvegarde/ouvrir", { method: "POST", body: "{}" });
+    } catch (e) {
+      return (e as Error).message;
+    }
+    // La fenêtre met une à trois secondes à venir : on l'attend, et on dit si elle ne vient pas.
+    for (let i = 0; i < 20 && get().activeHostId === hote; i++) {
+      const e = await get().loadSauvegardeEtat();
+      if (!("error" in e) && e.fenetre === "ouverte") {
+        void get().suivreEnvoi();
+        return null;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return get().activeHostId === hote ? "La fenêtre d'envoi ne s'est pas ouverte sur le poste." : null;
+  },
+  suivreEnvoi: async () => {
+    if (envoiSuivi) return;
+    envoiSuivi = true;
+    const hote = get().activeHostId;
+    try {
+      while (get().activeHostId === hote && get().sauvegardeEtat?.fenetre === "ouverte") {
+        await new Promise((r) => setTimeout(r, 2000));
+        if (get().activeHostId === hote) await get().loadSauvegardeEtat();
+      }
+    } finally {
+      envoiSuivi = false;
+    }
+  },
   runHarnaisTool: async (req) => {
     try {
       return await api<HarnaisToolRunResult>("/api/harnais/run", { method: "POST", body: JSON.stringify(req) });
@@ -1494,34 +2039,35 @@ export const useStore = create<State>((set, get) => ({
       return { ok: false, dryRun: req.dryRun, cwd: "", alreadyExists: false, files: [], deniedTools: [], savedTokensEstimate: 0, harnaisApplied: false, createdAgents: [], error: (e as Error).message };
     }
   },
-  openAgentSession: async (cwd, provider, title) => {
+  openAgentSession: async (cwd, provider, title, message) => {
     try {
       const s = await api<SessionSummary>("/api/sessions", {
         method: "POST",
-        body: JSON.stringify({ provider, cwd, ...(title ? { title } : {}) }),
+        body: JSON.stringify({ provider, cwd, ...depart(provider, cwd), ...(title ? { title } : {}) }),
       });
       const b = await api<{ projects?: Project[] }>("/api/bootstrap").catch(() => null);
       set({ sessions: { ...get().sessions, [s.id]: s }, ...(b?.projects ? { projects: b.projects } : {}), sheet: null, tab: "code" });
+      if (message) ecrireTexte(s.id, message);
       get().select(s.id);
       return null;
     } catch (e) {
       return (e as Error).message;
     }
   },
-  openTeamSessions: async (members, provider) => {
+  openTeamSessions: async (members, provider, message) => {
     if (!members.length) return "aucun membre d'équipe à ouvrir";
     try {
       const ordered = [...members].sort((a, b) => Number(Boolean(b.isParent)) - Number(Boolean(a.isParent)));
       const head = ordered[0]!;
       const parent = await api<SessionSummary>("/api/sessions", {
         method: "POST",
-        body: JSON.stringify({ provider, cwd: head.cwd, title: head.title }),
+        body: JSON.stringify({ provider, cwd: head.cwd, ...depart(provider, head.cwd), title: head.title }),
       });
       const added: Record<string, SessionSummary> = { [parent.id]: parent };
       for (const m of ordered.slice(1)) {
         const child = await api<SessionSummary>("/api/sessions", {
           method: "POST",
-          body: JSON.stringify({ provider, cwd: m.cwd, title: m.title }),
+          body: JSON.stringify({ provider, cwd: m.cwd, ...depart(provider, m.cwd), title: m.title }),
         });
         added[child.id] = child;
         await get().place(child.id, { parentId: parent.id });
@@ -1529,6 +2075,7 @@ export const useStore = create<State>((set, get) => ({
       }
       const b = await api<{ projects?: Project[] }>("/api/bootstrap").catch(() => null);
       set({ sessions: { ...get().sessions, ...added }, ...(b?.projects ? { projects: b.projects } : {}), sheet: null, tab: "code" });
+      if (message) ecrireTexte(parent.id, message);
       get().select(parent.id);
       return null;
     } catch (e) {
@@ -1556,23 +2103,6 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   git: async (id) => api<GitState>(`/api/sessions/${id}/git`).catch(() => null),
-  commit: async (id, message) => {
-    try {
-      await api(`/api/sessions/${id}/commit`, { method: "POST", body: JSON.stringify({ message }) });
-      return true;
-    } catch (e) {
-      set({ notice: (e as Error).message });
-      return false;
-    }
-  },
-  publish: async (id) => {
-    try {
-      return await api<{ remote: string; url: string | null }>(`/api/sessions/${id}/publish`, { method: "POST", body: "{}" });
-    } catch (e) {
-      set({ notice: (e as Error).message });
-      return null;
-    }
-  },
 
   openFile: (path) => {
     const cur = get().openFiles;
@@ -1586,8 +2116,14 @@ export const useStore = create<State>((set, get) => ({
     const prevActive = get().activeFile;
     const nextActive = prevActive === path ? (next[Math.min(idx, next.length - 1)] ?? null) : prevActive;
     set({ openFiles: next, activeFile: nextActive, viewing: nextActive });
+    const id = get().activeId;
+    if (!next.length && id) fermePar.add(id);
   },
-  closeAllFiles: () => set({ openFiles: [], activeFile: null, viewing: null }),
+  closeAllFiles: () => {
+    set({ openFiles: [], activeFile: null, viewing: null });
+    const id = get().activeId;
+    if (id) fermePar.add(id);
+  },
   tree: async (id, opts = {}) => {
     const qs = new URLSearchParams();
     if (opts.path) qs.set("path", opts.path);
@@ -1638,7 +2174,7 @@ export const useStore = create<State>((set, get) => ({
       if (!(get().terminals[activeId] ?? []).some((t) => t.alive)) await get().openTerminal(activeId);
     })();
   },
-  runCommand: async (sessionId, command) => {
+  runCommand: async (sessionId, command, sansLancer) => {
     if (get().terminals[sessionId] === undefined) await get().loadTerminals(sessionId);
     const st = get();
     const list = (st.terminals[sessionId] ?? []).filter((t) => t.alive);
@@ -1649,7 +2185,7 @@ export const useStore = create<State>((set, get) => ({
     if (!t) return;
     // Un terminal neuf : on attend que son shell ait parlé (son invite), trois secondes au plus.
     for (let i = 0; i < 30 && !heard.has(t.id); i++) await new Promise((r) => setTimeout(r, 100));
-    termInput(t.id, commandKeys(command));
+    termInput(t.id, sansLancer ? command : commandKeys(command));
   },
   file: async (id, path) =>
     api<FileView>(`/api/sessions/${id}/file?path=${encodeURIComponent(path)}`)
@@ -1698,12 +2234,38 @@ export const useStore = create<State>((set, get) => ({
 
   set: (patch) => {
     for (const k of ["theme", "compact", "ctrlEnter", "logo"] as const) {
-      if (k in patch) keep(k === "compact" ? "densite-compacte" : k === "ctrlEnter" ? "ctrl-entree" : k, patch[k]);
+      if (k in patch) keep(k === "compact" ? "densite-compacte" : k === "ctrlEnter" ? "ctrl-entree" : k === "logo" ? "logo-choisi" : k, patch[k]);
     }
+    if (isLogo(patch.logo)) void garderLogo(patch.logo);
     if ("draftProvider" in patch) keep("provider", patch.draftProvider);
     if ("draftCwd" in patch) keep("cwd", patch.draftCwd);
     if ("draftIsolate" in patch) keep("isolate", patch.draftIsolate);
     if ("tab" in patch) keep("onglet", patch.tab);
+    if ("atelierEntree" in patch) keep("atelier-entree", patch.atelierEntree);
     set(patch);
   },
 }));
+
+/**
+ * Prend ces clés de l'état, et ne redessine que si l'une d'elles change. Jamais `useStore()` nu : le composant
+ * se redessinerait à chaque morceau de texte de chaque agent.
+ */
+export function usePick<K extends keyof State>(...cles: K[]): Pick<State, K> {
+  return useStore(useShallow((s) => Object.fromEntries(cles.map((k) => [k, s[k]])) as Pick<State, K>));
+}
+
+const FIL_VIDE = emptyTimeline();
+
+/** Le fil d'une session, à chaque morceau de texte : pour ce qui montre ce texte. */
+const filVu = (s: State, id: string | null): Timeline => (id ? prevoir(s.timelines[id] ?? FIL_VIDE, s.prevus[id]) : FIL_VIDE);
+export const useFil = (id: string | null): Timeline => useStore((s) => filVu(s, id));
+
+/** Le même fil, pour ce qui ne montre pas le texte en train de s'écrire : ne change que quand autre chose change. */
+export function useFilCalme(id: string | null): Timeline {
+  const vu = useRef<{ id: string | null; tl: Timeline } | null>(null);
+  return useStore((s) => {
+    const tl = filVu(s, id);
+    if (!vu.current || vu.current.id !== id || !memeSaufTexte(vu.current.tl, tl)) vu.current = { id, tl };
+    return vu.current.tl;
+  });
+}

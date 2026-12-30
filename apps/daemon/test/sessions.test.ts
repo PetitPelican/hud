@@ -23,7 +23,7 @@ function manager(over: Record<string, unknown> = {}): SessionManager {
     claudeProjectsDir: null,
     antigravityBrainDir: null, antigravitySummaries: null,
     initTimeoutMs: 10000,
-    queueDir: join(dir, "files"),
+    filesDir: join(dir, "files"),
     command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, ...extraEnv } } }),
     ...over,
   });
@@ -129,7 +129,7 @@ test("une autorisation attend l'humain, puis l'agent repart", async () => {
   assert.throws(() => mgr.resolvePermission(s.id, p.requestId, "allow"), /n'attend plus/);
 });
 
-test("la sortie du mode plan : la demande porte le plan, son titre et son fichier ; ses choix restent ceux de l'agent", async () => {
+test("la sortie du mode plan : la demande porte le plan, son titre et son fichier ; ses choix restent ceux de l'agent, sauf le contournement que le réglage éteint interdit", async () => {
   const s = await mgr.create({ provider: "claude", cwd: dir });
   await mgr.prompt(s.id, "planifie");
   const ask = await until((e) => e.type === "permission_request" && e.sessionId === s.id);
@@ -138,7 +138,8 @@ test("la sortie du mode plan : la demande porte le plan, son titre et son fichie
   assert.match(p.plan.path, /plan-essai.md$/);
   assert.match(p.plan.content, /Écrire le fichier/);
   // L'agent propose déjà ses « oui » durables : le cockpit n'ajoute pas le sien.
-  assert.deepEqual(p.options.map((o: any) => o.optionId), ["exit-plan-default", "exit-plan-auto", "exit-plan-bypass", "reject"]);
+  assert.deepEqual(p.options.map((o: any) => o.optionId), ["exit-plan-default", "exit-plan-auto", "reject"]);
+  assert.throws(() => mgr.resolvePermission(s.id, p.requestId, "exit-plan-bypass"), /réponse inconnue/, "ni offert, ni accepté");
   mgr.resolvePermission(s.id, p.requestId, "exit-plan-default");
   await until((e) => e.type === "turn_complete" && e.sessionId === s.id);
   assert.ok(events.some((e) => e.type === "assistant_text_delta" && (e.payload as any).text === "plan approuvé"));
@@ -158,6 +159,7 @@ test("« toujours autoriser » vaut pour la suite de la session, pas pour une au
   const s = await mgr.create({ provider: "antigravity", cwd: dir });
   await mgr.prompt(s.id, "permission");
   const ask = await until((e) => e.type === "permission_request");
+  assert.match((ask.payload as any).options.find((o: any) => o.optionId === ALWAYS).name, /l'outil |ce genre d'action/, "le bouton dit ce qu'il couvre");
   mgr.resolvePermission(s.id, (ask.payload as any).requestId, ALWAYS);
   await until((e) => e.type === "turn_complete");
   events.length = 0;
@@ -309,8 +311,9 @@ test("ce qui attend en file s'écrit pour le harnais, au nom de la conversation,
   assert.equal(existsSync(file), false, "rien n'attend");
   await mgr.prompt(s.id, "x".repeat(300));
   await mgr.prompt(s.id, "ensuite");
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { paused: false, messages: ["x".repeat(200), "ensuite"] });
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { paused: false, messages: ["x".repeat(100), "ensuite"] });
+  // Windows n'a pas ces droits : le dossier de l'utilisateur l'y protège.
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
   mgr.pauseQueue(s.id, true);
   assert.equal(JSON.parse(readFileSync(file, "utf8")).paused, true);
   // Le service relancé la réécrit : le fichier d'avant a pu se perdre.
@@ -540,10 +543,31 @@ test("bascule d'agent (Claude ↔ Antigravity) sur le même fil : contexte repri
 
   // Retour vers Claude : son identifiant précédent avait bien été mémorisé.
   extraEnv = { FAKE_KNOWN: claudeSid };
+  events.length = 0;
   const back = await mgr.switchProvider(s.id, "claude");
   assert.equal(back.provider, "claude");
   assert.equal(store.getSession(s.id)!.providerSessionId, claudeSid);
-  await until(() => events.filter((e) => e.type === "turn_complete").length >= 2);
+  // Le retour lance aussi sa reprise ; elle redit « lent », on l'arrête une fois commencée.
+  await until((e) => e.type === "assistant_text_delta");
+  mgr.cancel(s.id);
+  await until((e) => e.type === "turn_complete");
+
+  // Un message envoyé pendant le passage part chez le nouvel agent, jamais chez l'ancien qui se ferme.
+  events.length = 0;
+  extraEnv = { FAKE_KNOWN: store.getSession(s.id)!.providerSessions.antigravity! };
+  const passage = mgr.switchProvider(s.id, "antigravity");
+  await mgr.prompt(s.id, "envoye pendant le passage");
+  await passage;
+  // La reprise redit « lent » : le faux agent commence à répondre puis traîne, le début suffit.
+  await until((e) => e.type === "assistant_text_delta" || e.type === "error");
+  assert.deepEqual(events.filter((e) => e.type === "error").map((e) => e.payload), []);
+  assert.ok(events.filter((e) => e.type === "assistant_text_delta").every((e) => e.provider === "antigravity"));
+  mgr.cancel(s.id);
+  await until((e) => e.type === "turn_complete");
+  // Le message a emporté la reprise : un seul tour, pas un second pour redire la même chose.
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(events.filter((e) => e.type === "turn_complete").length, 1);
+  assert.equal(store.getSession(s.id)!.handoffPending, false);
 });
 
 test("la reprise garde tout : ce qui s'est écrit hors de HUD, et rien n'est perdu si le tour échoue", async () => {

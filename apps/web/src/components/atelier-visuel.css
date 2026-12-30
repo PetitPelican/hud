@@ -1,0 +1,1297 @@
+/* L'Atelier visuel (forme de Designer du 29/12) : le cadran, les règles en tableau, les agents sur la même grille.
+   Tout se mesure sur la largeur de la page (`.atv`), pas sur celle de la fenêtre : la barre latérale se redimensionne. */
+:root {
+  --piste: #d9d9e0;
+  --s1: #c26a00;
+  --s2: #2f74e0;
+  --s3: #0f8f7a;
+  --av-l: 0.91;
+  --av-c: 0.045;
+  --avt-l: 0.4;
+  --avt-c: 0.1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --piste: #2a2a2f;
+    --s1: #c97a00;
+    --s2: #3b82f6;
+    --s3: #12a18a;
+    --av-l: 0.3;
+    --av-c: 0.05;
+    --avt-l: 0.87;
+    --avt-c: 0.07;
+  }
+}
+:root[data-theme="dark"] {
+  --piste: #2a2a2f;
+  --s1: #c97a00;
+  --s2: #3b82f6;
+  --s3: #12a18a;
+  --av-l: 0.3;
+  --av-c: 0.05;
+  --avt-l: 0.87;
+  --avt-c: 0.07;
+}
+
+.atv {
+  container: atv / inline-size;
+}
+
+/* pièces */
+.atv-bl {
+  margin-top: 30px;
+}
+.atv-h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.atv-h2 > span {
+  font-weight: 400;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.atv-ca {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.atv-pic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--sel);
+  color: var(--ink);
+}
+.atv-pic.acc {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent-text);
+}
+.atv-pic.bad {
+  background: color-mix(in srgb, var(--bad) 16%, transparent);
+  color: var(--bad);
+}
+.atv-pic.ok {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok);
+}
+.atv-ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.atv-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13px;
+}
+.atv-seg button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.atv-seg button[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--ink);
+  font-weight: 500;
+}
+.atv-seg i {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+}
+.atv-champ {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 180px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 11px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+}
+.atv-champ:focus-within {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.atv-champ input {
+  flex: 1;
+  min-width: 0;
+  outline: 0;
+  color: var(--ink);
+  background: none;
+}
+.atv-barre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+/* le cadran autour d'un agent */
+.atv-av {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.atv-av > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+.atv-av > i {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-style: normal;
+  font-weight: 600;
+  background: oklch(var(--av-l) var(--av-c) var(--h));
+  color: oklch(var(--avt-l) var(--avt-c) var(--h));
+}
+.atv-vit {
+  animation: atv-vit 1.8s ease-in-out infinite;
+}
+@keyframes atv-vit {
+  50% {
+    opacity: 0.95;
+  }
+}
+.atv-pas {
+  display: flex;
+  gap: 4px;
+}
+.atv-pas span {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--piste);
+}
+.atv-pas .f {
+  background: var(--ok);
+}
+.atv-pas .c {
+  background: color-mix(in srgb, var(--ok) 45%, var(--piste));
+}
+.atv-piste {
+  display: block;
+  height: 6px;
+  min-width: 40px;
+  border-radius: 3px;
+  background: var(--piste);
+  overflow: hidden;
+}
+.atv-piste i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.atv-jau {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-jau .atv-piste {
+  flex: 1;
+}
+.atv-jau b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.atv-jau .num {
+  min-width: 98px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* une seule grille : les règles puis les agents */
+.atv-tb {
+  display: grid;
+  grid-template-columns: minmax(142px, 1.2fr) 132px 110px minmax(170px, 1.2fr) 110px 96px 86px;
+  gap: 0 12px;
+  align-items: center;
+  padding: 0 16px;
+}
+.atv-tb + .atv-tb,
+.atv-com {
+  border-top: 1px solid var(--line);
+}
+.atv-th {
+  height: 38px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-th > :last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+.atv-rg {
+  min-height: 66px;
+  font-size: 14px;
+}
+.atv-tb .atv-sel {
+  gap: 3px;
+  padding-left: 7px;
+  padding-right: 5px;
+  font-size: 13px;
+}
+/* Rien de coupé dans le tableau : la ligne sous un nom passe à la ligne. */
+.atv-tb .atv-sub {
+  overflow: visible;
+  white-space: normal;
+}
+.atv-ro {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.atv-ro > span:last-child {
+  min-width: 0;
+}
+.atv-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-dep,
+.atv-tel,
+.atv-apart {
+  display: none;
+}
+.atv-apa {
+  justify-self: end;
+}
+.atv-pl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.atv-pl .atv-piste {
+  flex: 1;
+}
+.atv-pl .atv-piste i {
+  background: var(--ink);
+}
+.atv-pl .atv-sel {
+  width: 104px;
+}
+.atv-pl:has(.atv-suit) .atv-piste i {
+  background: var(--muted);
+}
+.atv-cel {
+  min-width: 0;
+}
+.atv-sel {
+  width: 100%;
+  min-width: 0;
+}
+.atv-com {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 26px;
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.atv-com > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.atv-com .fin {
+  margin-left: auto;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.atv-grp {
+  margin-top: 20px;
+}
+.atv-grp h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.atv-li2 {
+  position: relative;
+  min-height: 62px;
+  font-size: 14px;
+}
+.atv-li2:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.atv-li2.pris {
+  background: var(--sel);
+}
+.atv-li2 .atv-nom::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.atv-li2 .atv-mo,
+.atv-li2 .atv-ef,
+.atv-li2 .atv-ac,
+.atv-li2 .atv-ina {
+  padding-left: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-li2 .propre {
+  color: var(--ink);
+  font-weight: 500;
+}
+.atv-li2 .atv-fin {
+  position: relative;
+  justify-self: end;
+}
+.atv-co {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 44px;
+  margin: 0 -8px;
+  cursor: pointer;
+}
+.atv-co input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.atv-co i {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+  color: transparent;
+}
+.atv-co i svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3.4;
+}
+.atv-co input:checked + i {
+  background: var(--ink);
+  box-shadow: none;
+  color: var(--bg);
+}
+.atv-co input:focus-visible + i {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.atv-grp h3 .atv-co {
+  height: 32px;
+  margin: 0 0 0 8px;
+}
+.atv-lot {
+  position: sticky;
+  bottom: 16px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 18px;
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(0, 0, 0, 0.28);
+}
+.atv-lot .n {
+  align-self: center;
+  margin-right: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.atv-lot .n > span {
+  display: block;
+  font-weight: 400;
+  font-size: 13px;
+}
+.atv-lot fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.atv-lot legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-lot fieldset > div {
+  display: flex;
+  gap: 8px;
+}
+.atv-lot fieldset .atv-sel {
+  width: 150px;
+}
+.atv-lot .fin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* l'accueil */
+.atv-af {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  gap: 12px;
+}
+.atv-af > div {
+  display: flex;
+  flex-direction: column;
+  min-height: 184px;
+  padding: 16px;
+}
+.atv-af h3 {
+  margin-top: 14px;
+  font-size: 14.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.atv-af p {
+  margin: 3px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-af .atv-geste {
+  margin-top: auto;
+  align-self: flex-start;
+}
+.atv-rien {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+}
+/* Première lecture : la place d'une carte, pour que rien ne descende quand elle arrive. */
+.atv-lecture {
+  min-height: 184px;
+}
+@media (max-width: 767px) {
+  .atv-lecture {
+    min-height: 142px;
+  }
+}
+.atv-poste {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 12px;
+}
+.atv-po {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 16px;
+  text-align: left;
+}
+.atv-po:hover,
+.atv-sa:hover,
+.atv-ge button:hover,
+.atv-avc:hover,
+.atv-top button:hover {
+  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.atv-po > div {
+  flex: 1;
+  min-width: 0;
+}
+.atv-po h3 {
+  font-size: 15px;
+  font-weight: 500;
+}
+.atv-po p {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-repos {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 9px;
+  padding: 16px;
+}
+.atv-repos > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.atv-ge {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.atv-ge button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+}
+.atv-tuiles {
+  display: none;
+}
+
+/* un agent */
+.atv-id {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.atv-id > div:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.atv-id h1 {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.atv-enc {
+  display: block;
+  width: 100%;
+  margin-top: 24px;
+  padding: 18px;
+  text-align: left;
+}
+.atv-sait {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.atv-sa {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  text-align: left;
+}
+.atv-sa svg {
+  flex: none;
+  width: 52px;
+  height: 56px;
+}
+.atv-duo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 0 22px;
+  align-items: start;
+}
+.atv-poids {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+.atv-poids .atv-piste {
+  flex: 1;
+  height: 8px;
+}
+.atv-poids .atv-piste i {
+  background: var(--ink);
+}
+.atv-og {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.atv-og button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 78px;
+  padding: 6px 4px;
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.atv-og button[aria-checked="true"] {
+  background: var(--sel);
+  color: var(--ink);
+  box-shadow: none;
+}
+.atv-og button[aria-checked="true"] > svg:first-child {
+  color: var(--accent-text);
+}
+.atv-og button:disabled {
+  opacity: 0.5;
+}
+.atv-og .marque {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.6;
+  color: var(--accent-text);
+}
+.atv-li > * {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 14px;
+  text-align: left;
+}
+.atv-li > * + * {
+  border-top: 1px solid var(--line);
+}
+.atv-li > * > .atv-ico {
+  color: var(--muted);
+}
+.atv-li .x {
+  flex: 1;
+  min-width: 0;
+}
+.atv-li .x > b {
+  display: block;
+  font-weight: 500;
+}
+.atv-li .x .mu {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-li > * .atv-sel {
+  width: 150px;
+  flex: none;
+}
+.atv-li > .atv-deux {
+  flex-wrap: wrap;
+}
+.atv-deux > span:last-child {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 8px;
+  padding-left: 30px;
+}
+.atv-li .atv-deux > span:last-child .atv-sel {
+  flex: 1;
+  width: auto;
+}
+
+/* outils, avancé */
+.atv-grille {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+}
+.atv-oc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 176px;
+  padding: 16px;
+}
+.atv-oc h3 {
+  margin-top: 12px;
+  font-size: 14.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.atv-oc p {
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-oc .bas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-avc {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 150px;
+  padding: 18px;
+  text-align: left;
+}
+.atv-avc b {
+  margin-top: 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.atv-avc p {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* modèles */
+.atv-top {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 22px;
+}
+.atv-top button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 16px;
+  text-align: left;
+}
+.atv-top span span,
+.atv-top b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.atv-top b {
+  font-size: 15px;
+  font-weight: 500;
+}
+.atv-gr {
+  position: relative;
+  margin-top: 14px;
+  padding: 16px;
+}
+.atv-gr svg.g {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.atv-gr text {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.atv-gr text.n {
+  fill: var(--ink);
+  font-weight: 500;
+}
+.atv-leg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.atv-leg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-leg button[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--ink);
+  box-shadow: none;
+}
+.atv-leg i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+/* entretien */
+.atv-cad {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  margin-top: 24px;
+  padding: 26px 30px;
+}
+.atv-cad .r {
+  position: relative;
+  flex: none;
+  width: 152px;
+  height: 152px;
+}
+.atv-cad .r svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  overflow: visible;
+}
+.atv-cad .r div {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+.atv-cad .r b {
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.atv-cad .r span {
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-cad h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.atv-cad .leg3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-cad .leg3 span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.atv-cad .leg3 svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.2;
+}
+
+@container atv (width < 1050px) {
+  .atv-tb {
+    grid-template-columns: minmax(146px, 1.2fr) 124px 108px minmax(100px, 0.7fr) 110px 96px 78px;
+    gap: 0 10px;
+  }
+  .atv-th .lg,
+  .atv-pl .atv-piste,
+  .atv-li2 .atv-ac,
+  .atv-li2 .atv-ina {
+    display: none;
+  }
+  .atv-pl .atv-sel {
+    width: 100%;
+  }
+  .atv-tb.atv-li2 {
+    grid-template-columns: minmax(200px, 1.4fr) 126px 98px minmax(170px, 1fr) 100px;
+  }
+  .atv-li2 .atv-apart {
+    display: inline;
+  }
+  .atv-li2 .atv-mo,
+  .atv-li2 .atv-ef {
+    padding: 0;
+  }
+}
+@container atv (width < 860px) {
+  .atv-tb {
+    grid-template-columns: minmax(84px, 1fr) 116px 98px 96px 104px 96px;
+    gap: 0 8px;
+  }
+  .atv-th > :last-child,
+  .atv-rg .atv-apa,
+  .atv-rg .atv-pic {
+    display: none;
+  }
+  .atv-tb.atv-li2 {
+    grid-template-columns: minmax(150px, 1.1fr) 104px 88px minmax(120px, 1fr) 100px;
+  }
+  .atv-lot .n {
+    flex: 1 1 100%;
+  }
+  .atv-ge {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .atv-duo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .atv-sa {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@container atv (width < 660px) {
+  .atv-th {
+    display: none;
+  }
+  .atv-th + .atv-rg {
+    border-top: 0;
+  }
+  .atv-tb.atv-rg {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 14px;
+  }
+  .atv-rg > [data-l] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .atv-rg > [data-l]::before {
+    content: attr(data-l);
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .atv-rg:not(.ouv) > [data-l] {
+    display: none;
+  }
+  .atv-rg .atv-pic,
+  .atv-rg .atv-apa {
+    display: grid;
+  }
+  .atv-rg > .atv-apa {
+    display: flex;
+  }
+  .atv-rg:not(.ouv) > .atv-apa {
+    display: none;
+  }
+  .atv-rg .atv-sel,
+  .atv-pl .atv-sel {
+    width: 170px;
+    flex: none;
+  }
+  .atv-rg .atv-ro {
+    padding-right: 44px;
+  }
+  .atv-rg .atv-pc {
+    display: none;
+  }
+  .atv-rg .atv-tel {
+    display: block;
+  }
+  .atv-dep {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: var(--muted);
+  }
+  .atv-dep::after {
+    content: "";
+    position: absolute;
+    top: -14px;
+    right: -14px;
+    width: calc(100cqw - 2px);
+    height: 64px;
+  }
+  .atv-dep[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
+  .atv-com > span {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .atv-com .fin {
+    justify-content: flex-start;
+  }
+  .atv-tb.atv-li2 {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
+    padding: 12px 14px;
+  }
+  .atv-li2 .atv-mo,
+  .atv-li2 .atv-ef {
+    grid-row: 2;
+  }
+  .atv-li2 .atv-ef {
+    justify-self: end;
+  }
+  .atv-li2 > .atv-ctx {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+  .atv-li2 .atv-fin {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .atv-lot {
+    bottom: 8px;
+    padding: 14px;
+  }
+  .atv-lot fieldset {
+    flex: 1 1 100%;
+  }
+  .atv-lot fieldset .atv-sel {
+    flex: 1;
+    width: auto;
+  }
+  .atv-lot .fin {
+    flex: 1 1 100%;
+  }
+  .atv-lot .fin > button:first-child {
+    flex: 1;
+  }
+  .atv-af {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .atv-af > div {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 0 14px;
+    min-height: 0;
+    padding: 14px;
+  }
+  .atv-af h3 {
+    margin: 0;
+  }
+  .atv-af p {
+    grid-column: 2;
+    margin: 2px 0 0;
+  }
+  .atv-af > div > :first-child {
+    grid-row: 1 / 3;
+    align-self: start;
+  }
+  .atv-af .atv-geste {
+    grid-column: 1 / 3;
+    align-self: stretch;
+    margin-top: 12px;
+  }
+  .atv-af .atv-geste > button {
+    width: 100%;
+  }
+  .atv-poste {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .atv-ge {
+    gap: 10px;
+  }
+  .atv-ge button {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .atv-tuiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .atv-tuiles button {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    padding: 14px;
+    text-align: left;
+  }
+  .atv-id {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .atv-id > button {
+    flex: 1 1 100%;
+  }
+  .atv-id h1 {
+    font-size: 25px;
+  }
+  .atv-sait,
+  .atv-top {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .atv-sa {
+    flex-direction: row;
+    align-items: center;
+  }
+  .atv-og {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .atv-li > * {
+    flex-wrap: wrap;
+  }
+  .atv-li .x {
+    flex: 1 1 60%;
+  }
+  .atv-li > :has(.atv-sel):not(.atv-deux) {
+    flex-wrap: nowrap;
+  }
+  .atv-li > * .atv-sel {
+    width: 140px;
+  }
+  .atv-gr {
+    padding: 12px 8px;
+  }
+  .atv-cad {
+    flex-direction: column;
+    gap: 20px;
+    padding: 22px;
+    text-align: center;
+  }
+  .atv-cad .leg3 {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atv *,
+  .atv *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* la sauvegarde en schéma : les agents, leurs traits, le dépôt */
+.atv-flux {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px minmax(0, 300px);
+  margin-top: 26px;
+  align-items: start;
+}
+.atv-flux .traits {
+  display: block;
+  width: 100%;
+  margin-top: 27px;
+}
+.atv-flux .traits path {
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.atv-flux .depot {
+  margin-top: 27px;
+  overflow: hidden;
+}
+.atv-reste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 22px;
+  margin: 18px 4px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-reste span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+}
+.atv-bons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.atv-bons span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13px;
+}
+.atv-bons .atv-ico {
+  width: 14px;
+  height: 14px;
+  color: var(--ok);
+}
+@container atv (width < 860px) {
+  .atv-flux {
+    grid-template-columns: minmax(0, 1fr) 70px minmax(0, 240px);
+  }
+}
+@container atv (width < 660px) {
+  .atv-flux {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .atv-flux .traits {
+    display: none;
+  }
+  .atv-flux .depot {
+    margin-top: 14px;
+  }
+}
+
+.atv-note {
+  grid-column: 4 / -1;
+  justify-self: end;
+  text-align: right;
+  font-size: 13px;
+  color: var(--muted);
+}
+@container atv (width < 660px) {
+  .atv-note {
+    text-align: left;
+    justify-self: start;
+  }
+}
+
+/* Une ligne faite ailleurs (version, copie) posée telle quelle dans une liste de la fiche. */
+.atv-li > div.atv-nu { display: block; padding: 0; }
+
+/* au doigt, une liste se touche sans viser */
+@media (max-width: 767px) {
+  .atv-li .atv-sel {
+    min-height: 44px;
+  }
+}

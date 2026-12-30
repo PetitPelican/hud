@@ -1,4 +1,4 @@
-#define MyAppName "HUD"
+﻿#define MyAppName "HUD"
 #define MyAppExeName "HUD.exe"
 #ifndef MyAppVersion
   #define MyAppVersion "0.1.0"
@@ -51,7 +51,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 // jugement est d'abord interrogé sur ses sessions. Rien ne tourne : l'installation continue.
 
 const
-  PasAuRepos = 'Des sessions de HUD travaillent ou attendent ta réponse. Termine-les ou réponds-leur, puis relance l''installation : rien n''a été touché.';
+  PasAuRepos = 'Des sessions de HUD travaillent ou attendent ta réponse. Termine-les ou réponds-leur, puis recommence : rien n''a été touché.';
 
 function Appel(const Verbe, Url, Jeton, Corps: String; var Statut: Integer; var Texte: String): Boolean;
 var
@@ -111,7 +111,8 @@ begin
   Result := (Pos('"running"', Texte) > 0) or (Pos('"waiting_permission"', Texte) > 0) or (Pos('"waiting_question"', Texte) > 0);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+// Arrête HUD s'il tourne et qu'il est au repos ; rend la raison de ne pas continuer, vide si la voie est libre.
+function ArreterHud(): String;
 var
   Port, Base, Jeton, Texte: String;
   Statut, I: Integer;
@@ -124,7 +125,7 @@ begin
   Jeton := LireJeton();
   if Jeton = '' then
   begin
-    Result := 'HUD tourne, mais son jeton est introuvable : quitte HUD (menu « Quitter »), puis relance l''installation.';
+    Result := 'HUD tourne, mais son jeton est introuvable : quitte HUD (menu « Quitter »), puis recommence.';
     Exit;
   end;
   // Un service d'avant le jugement du repos : ses sessions d'abord.
@@ -142,7 +143,7 @@ begin
   end;
   if Statut <> 200 then
   begin
-    Result := 'HUD n''a pas accepté de s''arrêter (code ' + IntToStr(Statut) + ') : quitte HUD (menu « Quitter »), puis relance l''installation.';
+    Result := 'HUD n''a pas accepté de s''arrêter (code ' + IntToStr(Statut) + ') : quitte HUD (menu « Quitter »), puis recommence.';
     Exit;
   end;
   // Le service éteint ses agents, puis sort : on attend qu'il ne réponde plus.
@@ -151,5 +152,27 @@ begin
     if not Appel('GET', Base + '/api/health', '', '', Statut, Texte) then Exit;
     Sleep(250);
   end;
-  Result := 'HUD ne s''est pas arrêté à temps : quitte HUD (menu « Quitter »), puis relance l''installation.';
+  Result := 'HUD ne s''est pas arrêté à temps : quitte HUD (menu « Quitter »), puis recommence.';
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := ArreterHud();
+end;
+
+// Désinstaller suit la même règle : sans arrêt, Windows garderait les fichiers tenus et HUD resterait à moitié là.
+// Les données (`.agent-cockpit`) ne sont pas touchées.
+function InitializeUninstall(): Boolean;
+var
+  Raison: String;
+begin
+  Raison := ArreterHud();
+  Result := Raison = '';
+  if Result then
+    Sleep(3000) // la fenêtre s'en va juste après son service
+  else
+  begin
+    Log(Raison);
+    if not UninstallSilent() then MsgBox(Raison, mbError, MB_OK);
+  end;
 end;

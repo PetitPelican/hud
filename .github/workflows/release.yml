@@ -7,28 +7,36 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version tag (ex. v0.2.0)"
+        description: "Étiquette, égale à la version de l'app (ex. v0.4.34)"
         required: true
-        default: "v0.2.0"
 
 # Lecture seule par défaut ; seule la publication écrit (audit du CTO, 22/12). Actions épinglées par empreinte.
 permissions:
   contents: read
 
 jobs:
-  # Rien ne se construit si les essais ou le typage échouent. Sous Windows : la plateforme visée, et des
-  # essais qui en dépendent (arrêt d'un arbre de processus).
-  verify:
-    runs-on: windows-latest
+  # L'étiquette publiée et la version que l'app affiche sont la même : une étiquette oubliée ne part pas.
+  version:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "26"
-          cache: "npm"
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+          persist-credentials: false
+      - env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          [ "$TAG" = "$v" ] || { echo "::error::étiquette $TAG, mais l'app est en $v"; exit 1; }
+
+  # Rien ne se construit si les essais ou le typage échouent, sous Windows comme sous Mac.
+  verify:
+    needs: version
+    uses: ./.github/workflows/verifie.yml
+
+  # La version épinglée du réseau privé n'a pas trop de retard : sinon rien ne se publie.
+  tailscale:
+    needs: version
+    uses: ./.github/workflows/version-tailscale.yml
 
   build-macos:
     needs: verify
@@ -51,6 +59,7 @@ jobs:
           done
           iconutil -c icns /tmp/hud.iconset -o apps/desktop/assets/icon.icns
       - run: npm run app:build
+      - run: npm run app:essai
       - name: Package .dmg
         run: |
           mkdir -p release-assets /tmp/dmg-stage
@@ -73,6 +82,7 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npm run app:build
+      - run: npm run app:essai
       - name: Build Windows .exe installer (Inno Setup)
         shell: pwsh
         # La version passe par l'environnement, jamais interpolée dans le script.
@@ -81,15 +91,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release-assets | Out-Null
           $ver = "$env:TAG".TrimStart("v")
-          if (-not $ver) { $ver = "0.1.0" }
           iscc "/DMyAppVersion=$ver" scripts\installer.iss
+      - run: node scripts/essai-installeur.ts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-asset
           path: release-assets/HUD-Setup-Windows-x64.exe
 
   publish-release:
-    needs: [build-macos, build-windows]
+    needs: [build-macos, build-windows, tailscale]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -98,6 +108,10 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+      # De quoi vérifier que le fichier téléchargé est bien celui fabriqué ici.
+      - name: Empreintes
+        working-directory: release-assets
+        run: sha256sum HUD-* | tee SHA256SUMS.txt
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
@@ -107,3 +121,4 @@ jobs:
           files: |
             release-assets/HUD-macOS-AppleSilicon.dmg
             release-assets/HUD-Setup-Windows-x64.exe
+            release-assets/SHA256SUMS.txt

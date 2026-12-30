@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupSessions, groupState, place, reorderIds, sectionRows } from "../src/lib/groups.ts";
-import { emptyTimeline, reduce, reduceAll, results, usagePercent } from "../src/lib/timeline.ts";
+import { partContexte } from "../src/lib/contexte.ts";
+import { emptyTimeline, reduce, reduceAll, results } from "../src/lib/timeline.ts";
 import type { EventType, NormalizedEvent, Project, SessionSummary } from "../../../packages/protocol/src/index.ts";
 
 const PROJETS: Project[] = [
@@ -77,13 +78,13 @@ test("la jauge de contexte garde la dernière valeur dite, et se lit en pour cen
   seq = 0;
   let tl = reduceAll([ev("context_usage", { used: 0, size: 1000 }), ev("context_usage", { used: 254, size: 1000 })]);
   assert.deepEqual(tl.usage, { used: 254, size: 1000 });
-  assert.equal(usagePercent(tl.usage), 25);
+  assert.equal(partContexte(tl.usage, null), 25);
   // La fin du tour ne l'efface pas.
   tl = reduce(tl, ev("turn_complete", { stopReason: "end_turn", durationMs: 1 }));
-  assert.equal(usagePercent(tl.usage), 25);
-  assert.equal(usagePercent(emptyTimeline().usage), null);
-  assert.equal(usagePercent({ used: 5000, size: 1000 }), 100);
-  assert.equal(usagePercent({ used: 1, size: 0 }), null);
+  assert.equal(partContexte(tl.usage, null), 25);
+  assert.equal(partContexte(emptyTimeline().usage, null), null);
+  assert.equal(partContexte({ used: 5000, size: 1000 }, null), 100);
+  assert.equal(partContexte({ used: 1, size: 0 }, null), null);
 });
 
 test("les résultats : les fichiers réellement écrits par l'agent, chacun une fois, le plus récent d'abord", () => {

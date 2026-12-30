@@ -30,7 +30,7 @@
 //   « /compact »   → compacte et dit sa fenêtre : 18 000 jetons, ou FAKE_COMPACT_USED ;
 //                    FAKE_COMPACT_USED=aucun : ne dit rien de sa fenêtre après
 //   sinon          → pense, lit un fichier, répond en deux morceaux
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -41,7 +41,36 @@ import { createInterface } from "node:readline";
 // attend un code collé : « bon-code » connecte, autre chose échoue.
 // Le protocole aussi : sans ce fichier, une session ne s'ouvre pas, et
 // `authenticate` le crée (comme Antigravity).
-const AUTH = process.env.FAKE_AUTH_FILE;
+// FAKE_AUTH_PAR_DOSSIER : chaque compte ajouté a son propre fichier, dans son dossier, comme la vraie commande.
+const AUTH = process.env.FAKE_AUTH_PAR_DOSSIER && process.env.CLAUDE_CONFIG_DIR ? join(process.env.CLAUDE_CONFIG_DIR, "connecte") : process.env.FAKE_AUTH_FILE;
+// Les gestes de compte d'OpenCode, sortie copiée de la vraie commande (2.6.7, 28/12/2026, codes et adresse changés).
+// FAKE_LOGIN_AUTO : la page est validée d'elle-même ; FAKE_LOGIN_REFUS : elle est refusée ; sinon, elle attend.
+const OC = process.argv.indexOf("auth");
+if (OC > 0 && !process.argv.includes("--cli")) {
+  const a = process.argv.slice(OC).join(" ");
+  const la = !!AUTH && existsSync(AUTH);
+  if (a === "auth list --format json") {
+    process.stdout.write(JSON.stringify(la ? [{ id: "opencode", name: "OpenCode", connections: [{ type: "credential", id: "cred_essai", label: "a@b.fr", method: "oauth" }] }] : []));
+    process.exit(0);
+  } else if (a === "auth logout opencode cred_essai") {
+    rmSync(AUTH, { force: true });
+    process.exit(0);
+  } else if (a === "auth login opencode --method device") {
+    const E = "\u001b[";
+    process.stdout.write(`${E}90m┌${E}39m  Connect an integration\n${E}32m◇${E}39m  Authorization started\n${E}?25h${E}34m●${E}39m  Enter code: ABCD-1234\n${E}90m│${E}39m\n${E}34m●${E}39m  https://opencode.ai/console/device?user_code=ABCD-1234&client_id=opencode-cli\n${E}90m│${E}39m\n${E}32m◇${E}39m  Waiting for authorization...\n`);
+    if (process.env.FAKE_LOGIN_AUTO) setTimeout(() => (writeFileSync(AUTH, "1"), process.exit(0)), 300);
+    else if (process.env.FAKE_LOGIN_REFUS) setTimeout(() => (process.stdout.write(`${E}31m■${E}39m  Authorization denied\n`), process.exit(1)), 100);
+    else setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  } else {
+    process.stdout.write("commande inconnue : " + a + "\n");
+    process.exit(2);
+  }
+}
+if (process.argv.at(-1) === "--version" && !process.argv.includes("--cli")) {
+  process.stdout.write("2.6.7\n");
+  process.exit(0);
+}
 if (process.argv.includes("--cli")) {
   const a = process.argv.slice(process.argv.indexOf("--cli") + 1).join(" ");
   const done = (code, text) => {
@@ -78,9 +107,41 @@ const ask = (method, params) =>
     out({ jsonrpc: "2.0", id, method, params });
   });
 const cancelled = new Set();
+/** Les sous-agents au travail, et comment chacun prend son arrêt. */
+const enParallele = new Map();
+let filles = 0;
 const quotaFailed = new Set();
 /** Ce que le client a annoncé savoir faire. */
 let capacites = null;
+/** Les sessions de l'agent d'aide : reconnues à leur consigne. */
+const aides = new Set();
+/** FAKE_AIDE_FILE : une ligne JSON par demande reçue pour l'aide, que les essais relisent. */
+const noteAide = (m) => process.env.FAKE_AIDE_FILE && appendFileSync(process.env.FAKE_AIDE_FILE, JSON.stringify(m) + "\n");
+/** L'aide répond selon les mots de la question (le dernier bloc envoyé). */
+function aide(id, params) {
+  const q = params.prompt.at(-1).text;
+  const fin = (text) => {
+    update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+    out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  };
+  const bloc = (json) => "```proposition\n" + json + "\n```";
+  const propose = (o) => bloc(JSON.stringify(o));
+  if (/épuisé/i.test(q)) return out({ jsonrpc: "2.0", id, error: { code: -32603, message: "You've hit your usage limit" } });
+  if (/outil/i.test(q)) {
+    update(params.sessionId, { sessionUpdate: "tool_call", toolCallId: "a1", title: "Read", kind: "read", status: "in_progress" });
+    return fin("j'ai lu le fichier");
+  }
+  if (/plante/i.test(q)) return process.exit(3);
+  if (/forme inconnue/i.test(q)) return fin("Voici mon conseil.\n\n" + propose({ forme: "essaim", nom: "Ruche", profil: "dev" }));
+  if (/illisible/i.test(q)) return fin("Voici mon conseil, sans bouton.\n\n" + bloc('{"forme": "seul", "nom": '));
+  if (/kiné|impayé/i.test(q)) return fin("Un agent seul suffit : c'est une seule mission.\n\n" + propose({ forme: "seul", nom: "Impayés", profil: "expert", objectif: "Suivre les factures en retard et préparer les relances.", premier_message: "Présente-toi en trois lignes. Puis pose-moi les questions qu'il te faut pour suivre mes factures impayées.", en_plus: 1 }) + "\n\nGuide : Choisir un profil");
+  if (/équipe|réserv/i.test(q)) return fin("Ton site aura de vrais clients : une équipe convient.\n\nElle consomme plus de forfait qu'un agent seul.\n\n" + propose({ forme: "equipe", nom: "Réservations", profil: "", objectif: "Construire le site de réservation et le tenir en ligne sans casse.", premier_message: "Présente l'équipe en trois lignes." }) + "\nGuide : Un agent seul, ou une équipe");
+  if (/sans me demander|autoris/i.test(q)) return fin("C'est le **mode d'autorisation**, sous la saisie.\n\nPour découvrir, choisis « Manuel » : il demande avant chaque modification.\n\nGuide : Les autorisations");
+  if (/lentement/i.test(q)) return void setTimeout(() => fin("Voilà, après une longue attente."), 8000);
+  if (/rôle/i.test(q)) return fin("C'est dans l'Atelier, page « Agents ».\n\n```montrer\natelier-roles\n```");
+  return fin("reçu : " + q);
+}
+
 const sessions = new Set((process.env.FAKE_KNOWN || "").split(",").filter(Boolean));
 const OPTIONS = process.env.FAKE_ALWAYS
   ? [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "always", name: "Always", kind: "allow_always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }]
@@ -93,6 +154,18 @@ const DEUX = [
 ];
 
 /** Le formulaire tel qu'Antigravity l'écrit (vu le 08/12/2026) : q1, q2…, valeurs "1", "2"…, le titre porte la question. */
+/** La consommation comme l'annonce le connecteur de Claude 0.120.1 (relevée le 29/12/2026, chiffres d'essai). */
+function quota(session) {
+  const meter = (meterId, window, usedPercent, heures) => ({ meterId, label: "limite", usedPercent, window, resetsAt: new Date(Date.now() + heures * 3600000).toISOString() });
+  return {
+    pools: [
+      { poolId: "plan", label: "Plan usage", state: "available", meters: [meter("five_hour", "PT5H", session, 3), meter("seven_day", "P7D", 15.8, 100)] },
+      { poolId: "seven_day_fable", label: "Fable weekly", state: "available", meters: [meter("seven_day", "P7D", 0, 100)] },
+      { poolId: "extra_usage", label: "Extra usage", state: "unavailable", meters: [] },
+    ],
+  };
+}
+
 function formulaireAntigravity(qs) {
   const properties = {};
   qs.forEach((q, i) => {
@@ -164,7 +237,13 @@ async function pair(sid, text) {
   if (text.includes("retire")) update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [] });
 }
 
+/** Les sessions dont un tour « lent » est en cours, et les messages qui y ont été glissés. */
+const enTour = new Set();
+const glisses = [];
+
 let nom = "";
+/** Ce que HUD demande de redire des messages bruts de Claude (`emitRawSDKMessages`), à la dernière ouverture. */
+let bruts = null;
 
 async function prompt(id, params) {
   const sid = params.sessionId;
@@ -172,8 +251,19 @@ async function prompt(id, params) {
   cancelled.delete(sid);
   // Les mots déclencheurs ne comptent pas dans le passé transmis à la bascule.
   const dit = text.replace(/<reprise-conversation[\s\S]*<\/reprise-conversation>/g, "");
+  // Les variables de sous-agents et de contexte avec lesquelles il est parti.
+  if (dit === "mon-env") {
+    const { CLAUDE_CODE_SUBAGENT_MODEL: modele = null, CLAUDE_CODE_SUBAGENT_EFFORT: effort = null, CLAUDE_CODE_AUTO_COMPACT_WINDOW: fenetre = null } = process.env;
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `env=${JSON.stringify({ modele, effort, fenetre, pid: process.pid })}` } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
   if (dit === "mon-nom") {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `nom=${nom}` } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  // « répète » → redit tout ce qu'il a reçu, pour voir ce que le service joint à un message.
+  if (dit.includes("répète")) {
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "reçu : " + text } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
   if (dit.startsWith("pair")) {
@@ -191,8 +281,10 @@ async function prompt(id, params) {
   if (dit.includes("figé")) return void update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "je commence" } });
   if (dit.includes("lent")) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "j'attends…" } });
+    enTour.add(sid);
     const t = setInterval(() => {
       if (cancelled.has(sid)) {
+        enTour.delete(sid);
         clearInterval(t);
         out({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
       }
@@ -228,6 +320,9 @@ async function prompt(id, params) {
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
   if (dit.startsWith("question")) return question(id, sid, text); // au début seulement : une réponse tardive cite le mot
+  // « quota 37 » : l'annonce de consommation que l'adaptateur de Claude envoie pendant un tour.
+  const annonce = /^quota (\d+)/.exec(dit);
+  if (annonce) out({ jsonrpc: "2.0", method: "quota/status_update", params: quota(Number(annonce[1])) });
   if (dit.startsWith("publie")) {
     // Une page publiée en artefact : le fichier reste sur le disque, l'outil rend le lien claude.ai.
     const page = join(process.cwd(), "maquette", "index.html");
@@ -304,6 +399,44 @@ async function prompt(id, params) {
     const apres = process.env.FAKE_COMPACT_USED;
     if (apres !== "aucun") update(sid, { sessionUpdate: "usage_update", used: Number(apres || 18000), size: 350000 });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  // Un sous-agent, avec les formes du vrai connecteur de Claude (0.120.1, relevé du 29/12/2026).
+  if (dit.startsWith("délègue") && capacites?.subagents) {
+    const fille = "fille-" + ++filles;
+    const dire = (u) => update(sid, { sessionUpdate: "subagent_update", sessionId: fille, ...u });
+    const parle = (de, vers, t) => [sid, fille].forEach((s) => update(s, { sessionUpdate: "session_message", senderSessionId: de, recipientSessionId: vers, content: [{ type: "text", text: t }] }));
+    const finir = (state) => dire({ state: { state: "idle", ...state } });
+    dire({ title: "Étudie le marché", description: "Explore", capabilities: { cancel: {} }, state: { state: "running" } });
+    parle(sid, fille, "Compare les trois offres.");
+    const chemin = dit.includes("écrit") ? "/tmp/etude.md" : "/tmp/offres.html";
+    update(fille, { sessionUpdate: "tool_call", toolCallId: "f1", name: dit.includes("écrit") ? "Write" : "Read", title: "Lit offres.html", kind: dit.includes("écrit") ? "edit" : "read", status: "pending", rawInput: { file_path: chemin }, locations: [{ path: chemin }] });
+    update(fille, { sessionUpdate: "tool_call_update", toolCallId: "f1", _meta: { claudeCode: {} } });
+    update(fille, { sessionUpdate: "tool_call_update", toolCallId: "f1", status: "completed", content: [{ type: "content", content: { type: "text", text: "x".repeat(9000) } }] });
+    update(fille, { sessionUpdate: "config_option_update", configOptions: [] });
+    const choix = (id, value, name) => ({ id, name: id, type: "select", currentValue: value, options: [{ value, name }] });
+    if (!dit.includes("anonyme")) update(fille, { sessionUpdate: "config_option_update", configOptions: [choix("mode", "default", "Default"), choix("model", "opus", "Opus 5.6"), choix("effort", "high", "High")] });
+    update(fille, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Je termine mon étude." } });
+    if (dit.includes("permission")) {
+      dire({ state: { state: "requires_action" } });
+      await ask("session/request_permission", { sessionId: fille, toolCall: { toolCallId: "f2", title: "Lancer npm test", kind: "execute", rawInput: { command: "npm test" } }, options: OPTIONS });
+      dire({ state: { state: "running" } });
+    }
+    if (dit.includes("longue")) enParallele.set(fille, dit.includes("sourde") ? () => {} : () => finir({ stopReason: "cancelled" }));
+    else if (dit.includes("échoue")) finir({ stopReason: "error", error: { message: "limite atteinte" } });
+    else
+      setTimeout(() => {
+        update(fille, { sessionUpdate: "tool_call", toolCallId: "f9", name: "SubagentHandback", title: "SubagentHandback", kind: "other", status: "pending", rawInput: {} });
+        if (!dit.includes("muette")) parle(fille, sid, "L'offre B est la moins chère.");
+        finir({ stopReason: "end_turn" });
+      }, 60);
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Une étude tourne à côté." } });
+    return void out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+  // Une commande en arrière-plan : le protocole n'en dit que le départ.
+  if (dit.startsWith("fond")) {
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "b1", name: "Bash", title: "npm run dev", kind: "execute", status: "pending", rawInput: { command: "npm run dev", description: "Lance le serveur", run_in_background: true } });
+    update(sid, { sessionUpdate: "tool_call_update", toolCallId: "b1", status: "completed", _meta: { claudeCode: { toolResponse: { backgroundTaskId: "bfond1", backgroundOutputPath: process.env.FAKE_SORTIE } } } });
+    return void out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
   if (dit.startsWith("planifie")) {
     // Le mode plan de Claude Code, comme l'adaptateur 0.119.0 le montre (relevé le 22/12/2026) :
@@ -426,6 +559,9 @@ async function prompt(id, params) {
   }
   const jetons = /\bcontexte (\d+)/.exec(text);
   if (jetons) update(sid, { sessionUpdate: "usage_update", used: Number(jetons[1]), size: 350000 });
+  // Comme le vrai connecteur : passé le premier résultat, la taille du modèle entier remplace celle du réglage.
+  const brut = /\bmodèle entier (\d+)/.exec(text);
+  if (brut) update(sid, { sessionUpdate: "usage_update", used: Number(brut[1]), size: 1000000 });
   update(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "je réfléchis" } });
   update(sid, { sessionUpdate: "tool_call", toolCallId: "t-read", title: "Lire note.txt", kind: "read", status: "in_progress", locations: [{ path: "note.txt" }] });
   update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t-read", status: "completed" });
@@ -437,7 +573,7 @@ async function prompt(id, params) {
 
 let gestes = 0;
 const MODELS ={ availableModels: [{ modelId: "petit", name: "Petit" }, { modelId: "grand", name: "Grand" }], currentModelId: "petit" };
-const MODES = { availableModes: [{ id: "default", name: "Default" }, ...(process.env.FAKE_GEMINI ? [{ id: "auto", name: "Auto" }] : []), { id: "plan", name: "Plan" }], currentModeId: process.env.FAKE_MODE || "default" };
+const MODES = { availableModes: [{ id: "default", name: "Default" }, ...(process.env.FAKE_GEMINI ? [{ id: "auto", name: "Auto" }] : []), { id: "plan", name: "Plan" }, ...(process.env.FAKE_MODE_LIBRE ? [{ id: "bypassPermissions", name: "Bypass" }] : [])], currentModeId: process.env.FAKE_MODE || "default" };
 const COMMANDES = [
   { name: "goal", description: "Run until the goal is finished.", input: { hint: "le but" } },
   { name: "/compact", description: "Compact the conversation." },
@@ -457,7 +593,7 @@ const configOptions = () => [
   { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] },
 ];
 
-createInterface({ input: process.stdin }).on("line", (line) => {
+createInterface({ input: process.stdin }).on("line", async (line) => {
   let m;
   try {
     m = JSON.parse(line);
@@ -475,9 +611,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const ok = (result) => out({ jsonrpc: "2.0", id: m.id, result });
   // Le nom que HUD donne à la conversation en l'ouvrant : « mon-nom » le fait redire.
   if (m.method === "session/new" || m.method === "session/load") nom = m.params?._meta?.claudeCode?.options?.extraArgs?.name ?? "";
+  if (m.method === "session/new" || m.method === "session/load" || m.method === "session/resume") bruts = m.params?._meta?.claudeCode?.emitRawSDKMessages ?? null;
   switch (m.method) {
+    case "quota/status":
+      return ok(quota(Number(process.env.FAKE_QUOTA)));
     case "initialize":
       capacites = m.params?.clientCapabilities ?? null;
+      // FAKE_DEMARRAGE_MS : un agent lent à démarrer.
+      if (process.env.FAKE_DEMARRAGE_MS) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_DEMARRAGE_MS)));
       // FAKE_NO_IMAGE : un agent qui n'annonce pas savoir lire les images.
       // FAKE_AUTH_LOGOUT : comme agy 1.5.27, annonce la méthode ACP `logout`.
       return ok({
@@ -486,8 +627,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           loadSession: process.env.FAKE_NO_LOAD ? false : true,
           promptCapabilities: process.env.FAKE_NO_IMAGE ? {} : { image: true, embeddedContext: true },
           ...(process.env.FAKE_AUTH_LOGOUT ? { auth: { logout: {} } } : {}),
+          // FAKE_QUOTA (un pourcentage) : comme l'adaptateur de Claude, dit la consommation de son compte.
+          ...(process.env.FAKE_QUOTA ? { quota: {} } : {}),
+          // FAKE_RESUME : comme l'adaptateur de Claude, sait reprendre une conversation sans la redire.
+          ...(process.env.FAKE_RESUME ? { sessionCapabilities: { resume: {} } } : {}),
         },
         agentInfo: { name: "faux", version: "0" },
+        // FAKE_STEER : comme l'adaptateur de Claude, annonce qu'un message peut être glissé dans un tour en cours.
+        ...(process.env.FAKE_STEER ? { _meta: { steering: { supported: true } } } : {}),
       });
     case "authenticate":
       if (AUTH) writeFileSync(AUTH, "1");
@@ -496,6 +643,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (AUTH) rmSync(AUTH, { force: true });
       return ok({});
     case "session/new": {
+      if (m.params?._meta?.systemPrompt?.startsWith?.("Tu es l'agent d'aide")) {
+        if (AUTH && !existsSync(AUTH)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } });
+        const sid = "aide-" + Math.random().toString(36).slice(2, 10);
+        aides.add(sid);
+        noteAide(m);
+        return ok({ sessionId: sid });
+      }
       if (AUTH && !existsSync(AUTH)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } });
       // FAKE_MCP_FILE : garde les serveurs d'outils reçus, pour que l'essai les relise.
       if (process.env.FAKE_MCP_FILE) writeFileSync(process.env.FAKE_MCP_FILE, JSON.stringify(m.params?.mcpServers ?? null));
@@ -510,7 +664,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       update(sid, { sessionUpdate: "available_commands_update", availableCommands: COMMANDES });
       return;
     }
+    case "session/resume":
+      if (process.env.FAKE_LOAD_ANY) sessions.add(m.params.sessionId);
+      if (!sessions.has(m.params.sessionId)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "session inconnue" } });
+      return ok(process.env.FAKE_CONFIG ? { modes: MODES, configOptions: configOptions() } : { models: MODELS, modes: MODES });
     case "session/load":
+      // FAKE_LOAD_MS : une longue conversation, redite lentement (une ligne toutes les 20 ms, puis la réponse).
+      if (process.env.FAKE_LOAD_MS)
+        for (const fin = Date.now() + Number(process.env.FAKE_LOAD_MS); Date.now() < fin; await new Promise((r) => setTimeout(r, 20)))
+          update(m.params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "REJEU LENT" } });
+      // FAKE_LOAD_ERREUR : la reprise échoue pour une autre raison que l'absence de la conversation.
+      if (process.env.FAKE_LOAD_ERREUR) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "erreur interne" } });
       // FAKE_LOAD_ANY : comme un vrai agent, qui garde ses conversations sur le disque d'un lancement à l'autre.
       if (process.env.FAKE_LOAD_ANY) sessions.add(m.params.sessionId);
       if (!sessions.has(m.params.sessionId)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "session inconnue" } });
@@ -550,8 +714,27 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/set_mode":
       return ok({});
     case "session/prompt":
+      if (aides.has(m.params.sessionId)) {
+        noteAide(m);
+        return void aide(m.id, m.params);
+      }
+
+      // FAKE_PAQUET_CHARGE : comme l'adaptateur de Claude, redit l'initialisation du tour, qui nomme le paquet chargé.
+      if (process.env.FAKE_PAQUET_CHARGE && bruts?.some((f) => f.type === "system" && f.subtype === "init"))
+        out({ jsonrpc: "2.0", method: "_claude/sdkMessage", params: { sessionId: m.params.sessionId, message: { type: "system", subtype: "init", plugins: [{ name: "harnais", source: "harnais@atelier", version: process.env.FAKE_PAQUET_CHARGE }] } } });
       return void prompt(m.id, m.params);
+    case "_session/steering": {
+      // Dans un tour « lent » en cours : le message y entre, l'agent le dit ; sinon, comme l'adaptateur avec
+      // `idleBehavior: promptRequired`, rien ne part et le client garde la main.
+      const sid = m.params?.sessionId;
+      const recu = (m.params?.prompt ?? []).map((p) => p.text || "").join("");
+      if (!enTour.has(sid)) return ok({ outcome: "promptRequired", reason: "noRunningTurn" });
+      glisses.push(recu);
+      update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "glissé en cours : " + recu } });
+      return ok({ outcome: "injected" });
+    }
     case "session/cancel":
+      if (enParallele.has(m.params.sessionId)) return enParallele.get(m.params.sessionId)();
       cancelled.add(m.params.sessionId);
       for (const [id, w] of waiting) {
         waiting.delete(id);

@@ -2,7 +2,7 @@
 // commandes « / », les réglages, le message proposé. Fonctions pures, sans agent.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandsOf, exitPlan, fromUpdate, permissionDetail, readConfig } from "../src/normalize.ts";
+import { commandsOf, exitPlan, fromUpdate, permissionDescription, permissionOptions, permissionDetail, permissionDiffs, permissionParams, readConfig } from "../src/normalize.ts";
 
 const types = (u: unknown) => fromUpdate(u).map((d) => d.type);
 
@@ -129,4 +129,33 @@ test("la sortie du mode plan : le plan se reconnaît, avec son titre et son fich
   assert.equal(exitPlan({ name: "Write", rawInput: { plan: "x", file_path: "a" } }), null);
   assert.equal(exitPlan({ name: "ExitPlanMode", rawInput: { plan: "  " } }), null);
   assert.equal(exitPlan(null), null);
+});
+
+test("une demande d'autorisation porte l'explication, les lignes changées, ou les paramètres d'un outil inconnu", () => {
+  assert.equal(permissionDescription({ rawInput: { command: "npm test", description: " Lancer\n les essais " } }), "Lancer les essais");
+  assert.equal(permissionDescription({ rawInput: { command: "npm test" } }), undefined);
+  // Ce que l'agent joint l'emporte ; sinon, son appel est relu : Edit, MultiEdit, Write.
+  assert.deepEqual(permissionDiffs({ content: [{ type: "diff", path: "a", oldText: "x", newText: "y" }], rawInput: { file_path: "a", old_string: "?", new_string: "?" } }), [{ path: "a", oldText: "x", newText: "y" }]);
+  assert.deepEqual(permissionDiffs({ rawInput: { file_path: "a", old_string: "x", new_string: "" } }), [{ path: "a", oldText: "x", newText: "" }]);
+  assert.equal(permissionDiffs({ rawInput: { file_path: "a", edits: [{ old_string: "1", new_string: "2" }, { old_string: "3", new_string: "4" }] } }).length, 2);
+  assert.deepEqual(permissionDiffs({ rawInput: { file_path: "a", content: "neuf" } }), [{ path: "a", oldText: null, newText: "neuf" }]);
+  assert.deepEqual(permissionDiffs({ rawInput: { file_path: "a" } }), []);
+  const long = permissionDiffs({ rawInput: { file_path: "a", content: "x".repeat(30_000) } })[0]!;
+  assert.deepEqual([long.newText.length, long.coupe], [20_000, true], "coupé, et dit");
+  assert.match(permissionParams({ rawInput: { projet: "A", titre: "b" } })!, /"projet": "A"/);
+  assert.equal(permissionParams({ rawInput: {} }), undefined);
+});
+
+test("un « toujours » que Claude ne sait plus nommer ne se propose pas ; les autres choix restent", () => {
+  const o = (optionId: string, name: string, kind: string) => ({ optionId, name, kind });
+  const ids = (nom: string) => permissionOptions([o("allow-once", "Yes", "allow_once"), o("allow-with-updates", nom, "allow_always"), o("reject", "No", "reject_once")]).map((x) => x.optionId);
+  assert.deepEqual(ids("Yes, and don't ask again for similar commands"), ["allow-once", "reject"]);
+  assert.deepEqual(ids("Yes, and allow access to docs/ and similar commands"), ["allow-once", "reject"]);
+  assert.deepEqual(ids("Yes, and don't ask again for git push commands"), ["allow-once", "allow-with-updates", "reject"]);
+});
+
+test("une mise à jour d'outil porte l'entrée complète, sans le texte des fichiers", () => {
+  const [u] = fromUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t", rawInput: { command: "npm test", description: "Lancer les essais", content: "x", new_string: "y" } });
+  assert.deepEqual((u!.payload as { input?: unknown }).input, { command: "npm test", description: "Lancer les essais" });
+  assert.equal((fromUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t", rawInput: {}, status: "completed" })[0]!.payload as { input?: unknown }).input, undefined);
 });

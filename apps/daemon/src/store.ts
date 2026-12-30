@@ -2,8 +2,11 @@
 // Chaque événement porte un numéro (seq) propre à sa session, sans trou : c'est
 // ce qui permet à l'écran de dire « j'en suis au 42 » et de recevoir la suite.
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { IndexJournal, type Geste } from "./index-journal.ts";
+import { Tranches } from "./tranches.ts";
+import { Modeles } from "./modeles.ts";
 import { isQuotaLimitMessage } from "./normalize.ts";
-import { searchSegments, segments, type Hit } from "./search.ts";
+import type { Hit } from "./search.ts";
 import type {
   Choice,
   Command,
@@ -22,7 +25,7 @@ import type {
 /** `titleFixed` : l'humain a nommé la session, le titre proposé par l'agent ne le remplace plus. */
 /** `providerSessions` : dernier identifiant de session connu par fournisseur (permet la bascule aller-retour). */
 /** `handoffPending` : un changement d'agent a eu lieu ; le prochain message embarque le contexte du fil. */
-export type SessionRow = SessionSummary & {
+export type SessionRow = Omit<SessionSummary, "sousAgents"> & {
   providerSessionId: string | null;
   providerSessions: Partial<Record<ProviderId, string>>;
   handoffPending: boolean;
@@ -40,16 +43,23 @@ type Patch = Partial<
 
 export class Store {
   private db: DatabaseSync;
+  /** Ce qu'on tire du journal pour chercher et retrouver les fichiers écrits, sans le relire. */
+  private readonly index: IndexJournal;
+  private readonly tranches: Tranches;
+  /** Favoris et plis du menu des modèles, et les messages envoyés par modèle. */
+  readonly modeles: Modeles;
   /** Les requêtes de l'écriture d'un événement, préparées une fois (audit du CTO, 22/12 : 1,2 à 1,4 ms par événement). */
   private ecriture?: { seq: StatementSync; insert: StatementSync; update: StatementSync };
 
-  constructor(file: string) {
+  constructor(file: string, signaler: (ligne: string) => void = (l) => console.error(l)) {
     this.db = new DatabaseSync(file);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       -- En WAL, NORMAL ne force le disque qu'aux points de contrôle : un plantage du service ne perd rien, une
       -- coupure de courant peut perdre les toutes dernières écritures. Le prix d'un fsync par événement en moins.
       PRAGMA synchronous = NORMAL;
+      -- La base tenue un instant par un autre lecteur (l'installation, une sauvegarde) : attendre au lieu d'échouer.
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY, provider TEXT NOT NULL, title TEXT NOT NULL, cwd TEXT NOT NULL,
         model TEXT, mode TEXT, status TEXT NOT NULL, provider_session_id TEXT,
@@ -75,10 +85,90 @@ export class Store {
     for (const col of ["parent_id", "section_id", "origin", "effort", "effort_seen"]) if (!have.has(col)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${col} TEXT`);
     if (!have.has("provider_sessions")) this.db.exec("ALTER TABLE sessions ADD COLUMN provider_sessions TEXT NOT NULL DEFAULT '{}'");
     if (!have.has("handoff_pending")) this.db.exec("ALTER TABLE sessions ADD COLUMN handoff_pending INTEGER NOT NULL DEFAULT 0");
+    this.colonnesDeChoix(have);
+    // Ce qu'une annulation reste à rendre à l'agent, et ce que l'app Claude disait à la dernière reprise.
+    for (const col of ["model_rendre", "effort_rendre", "model_app", "effort_app"])
+      if (!have.has(col)) {
+        this.db.exec(`ALTER TABLE sessions ADD COLUMN ${col} TEXT`);
+        if (col.endsWith("_app")) this.db.exec(`UPDATE sessions SET ${col} = ${col.slice(0, -4)} WHERE origin IS NOT NULL`);
+      }
     // Les sections de la liste, rangées par l'humain (ou reprises de l'app Claude).
     this.db.exec(`CREATE TABLE IF NOT EXISTS sections (id TEXT PRIMARY KEY, name TEXT NOT NULL, position REAL NOT NULL, collapsed INTEGER NOT NULL DEFAULT 0, origin TEXT)`);
     // Réglages persistants du service (politique de contexte par profil / agent, etc.).
     this.db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+    this.index = new IndexJournal(this.db, signaler);
+    this.tranches = new Tranches(this.db, signaler);
+    this.modeles = new Modeles(this.db, this, signaler);
+  }
+
+  /**
+   * Ce qui a été choisi à la main dans une conversation (le réglage par défaut ne le touche pas), et ce que l'agent
+   * avait de lui-même avant qu'un réglage s'applique (`model_avant`, `effort_avant`).
+   */
+  private colonnesDeChoix(have: Set<string>): void {
+    if (have.has("model_manual")) return;
+    // Ajoutées et remplies d'un seul tenant : une coupure au milieu recommence tout.
+    this.db.exec(`
+      BEGIN;
+      ALTER TABLE sessions ADD COLUMN model_manual INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sessions ADD COLUMN effort_manual INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sessions ADD COLUMN model_avant TEXT;
+      ALTER TABLE sessions ADD COLUMN effort_avant TEXT;
+      -- Une base d'avant : un modèle changé en route, ou repris de l'app Claude, compte comme choisi à la main.
+      UPDATE sessions SET model_manual = 1 WHERE (origin IS NOT NULL AND model IS NOT NULL) OR EXISTS
+        (SELECT 1 FROM events WHERE events.session_id = sessions.id AND events.type = 'session_info' AND json_extract(events.payload, '$.model') IS NOT NULL);
+      -- L'effort n'est noté que sur un choix, sauf celui qu'Antigravity reçoit à sa création.
+      UPDATE sessions SET effort_manual = 1 WHERE effort IS NOT NULL AND NOT (provider = 'antigravity' AND effort = 'medium');
+      COMMIT;
+    `);
+  }
+
+  choix(id: string): { modelManuel: boolean; effortManuel: boolean; modelAvant: string | null; effortAvant: string | null; modelRendre: string | null; effortRendre: string | null } {
+    const r = this.db.prepare("SELECT model_manual, effort_manual, model_avant, effort_avant, model_rendre, effort_rendre FROM sessions WHERE id = ?").get(id) as any;
+    return {
+      modelManuel: Number(r?.model_manual ?? 0) === 1,
+      effortManuel: Number(r?.effort_manual ?? 0) === 1,
+      modelAvant: r?.model_avant ?? null,
+      effortAvant: r?.effort_avant ?? null,
+      modelRendre: r?.model_rendre ?? null,
+      effortRendre: r?.effort_rendre ?? null,
+    };
+  }
+
+  /** Un choix posé ou levé oublie ce qui restait à rendre, sauf s'il le dit lui-même. */
+  poserChoix(id: string, patch: Partial<ReturnType<Store["choix"]>>): void {
+    const colonnes = { modelManuel: "model_manual", effortManuel: "effort_manual", modelAvant: "model_avant", effortAvant: "effort_avant", modelRendre: "model_rendre", effortRendre: "effort_rendre" } as const;
+    const tout = { ...(patch.modelManuel !== undefined ? { modelRendre: null } : {}), ...(patch.effortManuel !== undefined ? { effortRendre: null } : {}), ...patch };
+    for (const [k, v] of Object.entries(tout)) this.db.prepare(`UPDATE sessions SET ${colonnes[k as keyof typeof colonnes]} = ? WHERE id = ?`).run(typeof v === "boolean" ? Number(v) : v, id);
+  }
+
+  /**
+   * Ce que la reprise de l'app Claude apporte de neuf. Une conversation qui suit les réglages ne se laisse pas
+   * ramener à l'ancien choix de là-bas : seul un choix qui y a changé depuis compte.
+   */
+  nouveautes<T extends { model: string | null; effort: string | null }>(id: string, s: T): T {
+    const r = this.db.prepare("SELECT model_app, effort_app FROM sessions WHERE id = ?").get(id) as any;
+    const c = this.choix(id);
+    const out = { ...s, model: !c.modelManuel && s.model === r?.model_app ? null : s.model, effort: !c.effortManuel && s.effort === r?.effort_app ? null : s.effort };
+    this.noterApp(id, s);
+    return out;
+  }
+
+  private noterApp(id: string, s: { model?: string | null; effort?: string | null }): void {
+    this.db.prepare("UPDATE sessions SET model_app = COALESCE(?, model_app), effort_app = COALESCE(?, effort_app) WHERE id = ?").run(s.model ?? null, s.effort ?? null, id);
+  }
+
+  /** Tout ou rien. */
+  ensemble<T>(faire: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = faire();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   getSetting<T>(key: string): T | null {
@@ -138,6 +228,12 @@ export class Store {
     return Boolean(this.db.prepare("SELECT 1 FROM events WHERE session_id = ? AND type = ? LIMIT 1").get(sessionId, type));
   }
 
+  /** Le dernier état dit d'une chose que ses événements redisent en entier (`id` dans leur contenu), ou `null`. */
+  dernierDe(sessionId: string, type: EventType, id: string): unknown {
+    const r = this.db.prepare("SELECT payload FROM events WHERE session_id = ? AND type = ? AND json_extract(payload, '$.id') = ? ORDER BY seq DESC LIMIT 1").get(sessionId, type, id) as { payload: string } | undefined;
+    return r ? JSON.parse(r.payload) : null;
+  }
+
   /** Le dernier événement d'un type donné pour cette session, ou `null`. */
   lastEvent(sessionId: string, type: EventType, provider: ProviderId): NormalizedEvent | null {
     const r = this.db.prepare("SELECT seq, ts, type, payload FROM events WHERE session_id = ? AND type = ? ORDER BY seq DESC LIMIT 1").get(sessionId, type) as any;
@@ -150,7 +246,17 @@ export class Store {
     return r ? this.row(r) : null;
   }
 
+  /** Range en arrière-plan ce que le journal a d'avance sur l'index : une base d'avant, un arrêt en plein tour. */
+  preparerIndex(): void {
+    this.index.preparer();
+    this.tranches.preparer();
+    this.modeles.preparer();
+  }
+
   close(): void {
+    this.index.fermer();
+    this.tranches.fermer();
+    this.modeles.fermer();
     this.db.close();
   }
 
@@ -232,15 +338,33 @@ export class Store {
         s.providerSessionId ?? null,
         s.titleFixed ? 1 : 0,
       );
+    // Reprise de l'app Claude : son modèle et son effort y ont été choisis.
+    if (s.origin) {
+      this.choisiAilleurs(s.id, s);
+      this.noterApp(s.id, s);
+    }
     return this.getSession(s.id)!;
   }
 
+  private choisiAilleurs(id: string, s: { model?: string | null; effort?: string | null }): void {
+    this.poserChoix(id, { ...(s.model ? { modelManuel: true, modelAvant: null } : {}), ...(s.effort ? { effortManuel: true, effortAvant: null } : {}) });
+  }
+
   /** Range une session (section, parent, réglages repris) sans toucher à son heure : la liste ne la remonte pas pour autant. */
-  placeSession(id: string, patch: { sectionId?: string | null; parentId?: string | null; title?: string; model?: string | null; mode?: string | null; effort?: string | null }): SessionRow | null {
-    for (const k of ["model", "mode", "effort"] as const) if (patch[k] !== undefined) this.db.prepare(`UPDATE sessions SET ${k} = ? WHERE id = ?`).run(patch[k], id);
-    if (patch.sectionId !== undefined) this.db.prepare("UPDATE sessions SET section_id = ? WHERE id = ?").run(patch.sectionId, id);
-    if (patch.parentId !== undefined) this.db.prepare("UPDATE sessions SET parent_id = ? WHERE id = ?").run(patch.parentId, id);
-    if (patch.title !== undefined) this.db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run(patch.title, id);
+  placeSession(id: string, patch: { sectionId?: string | null; parentId?: string | null; title?: string; model?: string | null; mode?: string | null; effort?: string | null }, suite: string[] = []): SessionRow | null {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const k of ["model", "mode", "effort"] as const) if (patch[k] !== undefined) this.db.prepare(`UPDATE sessions SET ${k} = ? WHERE id = ?`).run(patch[k], id);
+      if (patch.sectionId !== undefined) for (const x of [id, ...suite]) this.db.prepare("UPDATE sessions SET section_id = ? WHERE id = ?").run(patch.sectionId, x);
+      if (patch.parentId !== undefined) this.db.prepare("UPDATE sessions SET parent_id = ? WHERE id = ?").run(patch.parentId, id);
+      if (patch.title !== undefined) this.db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run(patch.title, id);
+      // Repris de l'app Claude : choisi là-bas.
+      this.choisiAilleurs(id, patch);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
     return this.getSession(id);
   }
 
@@ -297,9 +421,17 @@ export class Store {
   deleteSession(id: string): void {
     // Ses filles restent, rangées à sa place : elles remontent d'un cran.
     const parent = (this.db.prepare("SELECT parent_id FROM sessions WHERE id = ?").get(id) as { parent_id?: string | null } | undefined)?.parent_id ?? null;
-    this.db.prepare("UPDATE sessions SET parent_id = ? WHERE parent_id = ?").run(parent, id);
-    this.db.prepare("DELETE FROM events WHERE session_id = ?").run(id);
-    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("UPDATE sessions SET parent_id = ? WHERE parent_id = ?").run(parent, id);
+      this.index.oublier(id);
+      this.db.prepare("DELETE FROM events WHERE session_id = ?").run(id);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   /** Ajoute un événement à la suite de sa session et rend l'événement numéroté. */
@@ -310,19 +442,33 @@ export class Store {
       insert: this.db.prepare("INSERT INTO events (session_id, seq, ts, type, payload) VALUES (?, ?, ?, ?, ?)"),
       update: this.db.prepare("UPDATE sessions SET last_seq = ?, updated_at = ? WHERE id = ?"),
     });
+    let seq: number;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const r = w.seq.get(sessionId) as any;
       if (!r) throw new Error("session inconnue : " + sessionId);
-      const seq = Number(r.last_seq) + 1;
+      seq = Number(r.last_seq) + 1;
       w.insert.run(sessionId, seq, ts, type, JSON.stringify(payload ?? null));
       w.update.run(seq, ts, sessionId);
       this.db.exec("COMMIT");
-      return { seq, sessionId, provider, timestamp: ts, type, payload };
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;
     }
+    this.index.noter(sessionId, type, seq);
+    if (type === "turn_complete") this.tranches.preparer();
+    return { seq, sessionId, provider, timestamp: ts, type, payload };
+  }
+
+  /** Le contenu d'un événement précis du fil. */
+  payloadAt(sessionId: string, seq: number): unknown {
+    const r = this.db.prepare("SELECT payload FROM events WHERE session_id = ? AND seq = ?").get(sessionId, seq) as { payload: string } | undefined;
+    return r ? JSON.parse(r.payload) : null;
+  }
+
+  /** Ce que l'écran doit rejouer après `lastSeq` : des lots condensés, déjà en JSON. */
+  historiqueDepuis(sessionId: string, lastSeq: number, provider: ProviderId): string[] {
+    return this.tranches.depuis(sessionId, lastSeq, provider);
   }
 
   /** Les événements d'une session après `lastSeq`, dans l'ordre. */
@@ -470,22 +616,18 @@ export class Store {
   }
 
   /** Les passages des conversations qui répondent à une recherche, les sessions les plus récentes d'abord. */
-  search(query: string, limit = 20): Hit[] {
-    const rows = this.db
-      .prepare(
-        "SELECT e.session_id AS id, e.seq AS seq, e.type AS type, e.payload AS payload FROM events e JOIN sessions s ON s.id = e.session_id " +
-          "WHERE e.type IN ('user_message', 'assistant_text_delta', 'tool_use_start', 'turn_complete', 'error', 'question_request') " +
-          "ORDER BY s.updated_at DESC, e.session_id, e.seq",
-      )
-      .iterate() as Iterable<{ id: string; seq: number; type: string; payload: string }>;
-    return searchSegments(segments(rows), query, limit);
+  search(query: string, limit = 20): { hits: Hit[]; partiel: boolean } {
+    return this.index.chercher(query, limit);
   }
 
-  /** Les gestes d'outil de toutes les sessions, dans l'ordre : de quoi retrouver les fichiers que les agents ont écrits. */
-  toolEvents(): Iterable<{ id: string; type: string; payload: string }> {
-    return this.db
-      .prepare("SELECT session_id AS id, type, payload FROM events WHERE type IN ('tool_use_start', 'tool_use_update') ORDER BY ts, session_id, seq")
-      .iterate() as Iterable<{ id: string; type: string; payload: string }>;
+  /** Les gestes d'écriture de toutes les sessions, dans l'ordre : de quoi retrouver les fichiers que les agents ont écrits. */
+  toolEvents(): { rows: Geste[]; partiel: boolean } {
+    return this.index.gestes();
+  }
+
+  /** Les gestes d'écriture d'une session, dans l'ordre de son fil. */
+  toolEventsOf(sessionId: string): Geste[] {
+    return this.index.gestesDe(sessionId);
   }
 
   /** Ce qui a arrêté la session, si la dernière chose qu'elle a dite ou reçue est une erreur. */
@@ -535,24 +677,39 @@ export class Store {
   /**
    * La file d'attente d'une session telle que le fil la laisse : les messages jamais partis ni retirés, dans
    * l'ordre du dernier réarrangement, et si elle était en pause. Relue au démarrage (audit du CTO, 22/12).
+   * `ancienUnParUn` : la file était sous l'ancien interrupteur « un par tour » ; ses messages sont rendus décochés.
    */
-  queueState(sessionId: string): { items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown; info?: true }[]; paused: boolean } {
+  queueState(sessionId: string): { items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown; info?: true; muet?: true; answer?: true; seul?: true }[]; paused: boolean; ancienUnParUn: boolean } {
     const rows = this.db
       .prepare("SELECT type, payload FROM events WHERE session_id = ? AND type IN ('message_queued', 'message_unqueued', 'queue_updated') ORDER BY seq")
       .all(sessionId) as { type: string; payload: string }[];
-    let items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown }[] = [];
+    let items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown; info?: true; muet?: true; answer?: true; seul?: true }[] = [];
     let paused = false;
+    let ancienUnParUn = false;
     for (const r of rows) {
       const p = JSON.parse(r.payload);
-      if (r.type === "message_queued") items.push({ queueId: p.queueId, text: p.text ?? "", ...(p.attachments ? { attachments: p.attachments } : {}), ...(p.from ? { from: p.from } : {}), ...(p.info === true ? { info: true as const } : {}) });
+      if (r.type === "message_queued") items.push({ queueId: p.queueId, text: p.text ?? "", ...(p.attachments ? { attachments: p.attachments } : {}), ...(p.from ? { from: p.from } : {}), ...(p.info === true ? { info: true as const } : {}), ...(p.muet === true ? { muet: true as const } : {}), ...(p.answer === true ? { answer: true as const } : {}) });
       else if (r.type === "message_unqueued") items = items.filter((i) => i.queueId !== p.queueId);
       else {
         paused = Boolean(p.paused);
-        const ordre = new Map<string, number>((p.queued ?? []).map((q: { queueId: string }, i: number) => [q.queueId, i]));
-        items = [...items].sort((a, b) => (ordre.get(a.queueId) ?? Infinity) - (ordre.get(b.queueId) ?? Infinity));
+        ancienUnParUn = p.unParUn === true;
+        const vus = (p.queued ?? []) as { queueId: string; text?: string; attachments?: unknown[]; seul?: boolean }[];
+        const ordre = new Map<string, number>(vus.map((q, i) => [q.queueId, i]));
+        // L'état dit aussi le texte et les images, modifiés depuis l'entrée en file : sans eux, un redémarrage
+        // rendait le message d'origine, et des images déjà retirées du disque.
+        const par = new Map(vus.map((q) => [q.queueId, q]));
+        items = [...items]
+          .map((i) => {
+            const v = par.get(i.queueId);
+            if (!v) return i;
+            const { attachments: _a, seul: _s, ...reste } = i;
+            return { ...reste, text: typeof v.text === "string" ? v.text : i.text, ...(v.attachments?.length ? { attachments: v.attachments } : {}), ...(v.seul === true ? { seul: true as const } : {}) };
+          })
+          .sort((a, b) => (ordre.get(a.queueId) ?? Infinity) - (ordre.get(b.queueId) ?? Infinity));
       }
     }
-    return { items, paused: paused && items.length > 0 };
+    if (ancienUnParUn) items = items.map((i) => (i.from ? i : { ...i, seul: true as const }));
+    return { items, paused: paused && items.length > 0, ancienUnParUn };
   }
 
   /** Tous les tours terminés avec relevé d'usage depuis `since` (ms), pour l'analyse de consommation de jetons. */
@@ -567,9 +724,25 @@ export class Store {
   }
 
   /** Au démarrage : plus aucun tour ne tourne, les états « en cours » d'avant sont faux. */
-  resetRunning(): number {
-    const r = this.db.prepare("UPDATE sessions SET status = 'idle' WHERE status IN ('running', 'waiting_permission')").run();
-    return Number(r.changes);
+  /** Au lancement, plus aucun tour ne vit : rend les sessions dont le tour a été coupé, remises au repos. */
+  resetRunning(): { id: string; provider: ProviderId }[] {
+    const coupees = this.db
+      .prepare(
+        `SELECT id, provider FROM sessions WHERE status IN ('running', 'waiting_permission')
+         OR (status = 'waiting_question' AND 'user_message' = (SELECT type FROM events WHERE session_id = sessions.id AND type IN ('user_message', 'turn_complete', 'error') ORDER BY seq DESC LIMIT 1))`,
+      )
+      .all() as { id: string; provider: ProviderId }[];
+    this.db.prepare("UPDATE sessions SET status = 'idle' WHERE status IN ('running', 'waiting_permission')").run();
+    return coupees;
+  }
+
+  /** L'agent a-t-il mené un tour jusqu'à sa fin ? Un départ interrompu ou un tour coupé par un arrêt n'en est pas un. */
+  aTourne(id: string): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM events WHERE session_id = ? AND type = 'turn_complete' AND json_extract(payload, '$.stopReason') NOT IN ('cancelled_unsent', 'service_stopped') LIMIT 1")
+        .get(id),
+    );
   }
 }
 
@@ -591,9 +764,11 @@ function compactReplayEvent(ev: NormalizedEvent): NormalizedEvent {
     const raw = JSON.stringify(next.input);
     if (raw.length > 800) {
       const keep: Record<string, unknown> = {};
-      for (const k of ["file_path", "path", "title", "command", "pattern"]) {
+      for (const k of ["file_path", "path", "title", "command", "pattern", "description", "to"]) {
         if (k in next.input) keep[k] = next.input[k];
       }
+      // Le début d'un message envoyé titre sa ligne.
+      if (typeof next.input.message === "string") keep.message = next.input.message.slice(0, 300);
       next.input = keep;
       changed = true;
     }

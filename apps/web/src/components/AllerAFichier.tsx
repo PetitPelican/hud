@@ -1,13 +1,13 @@
 // « Accéder à un fichier » (Ctrl+P) : taper un bout de nom, choisir au clavier ou à la souris,
 // le fichier s'ouvre dans la visionneuse. Sans rien tapé : les onglets déjà ouverts.
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../lib/store.ts";
+import { usePick } from "../lib/store.ts";
 import { splitPath } from "../lib/compose.ts";
 
 type Trouve = { name: string; path: string };
 
 export function AllerAFichier({ sessionId, fermer }: { sessionId: string; fermer: () => void }) {
-  const { tree, openFile, openFiles } = useStore();
+  const { tree, openFile, openFiles } = usePick("tree", "openFile", "openFiles");
   const [q, setQ] = useState("");
   const [trouves, setTrouves] = useState<Trouve[] | null>(null);
   const [i, setI] = useState(0);
@@ -76,7 +76,7 @@ export function AllerAFichier({ sessionId, fermer }: { sessionId: string; fermer
           aria-label="Nom du fichier à ouvrir"
           className="w-full border-b border-line bg-transparent px-3.5 py-2.5 text-sm placeholder:text-muted focus:outline-none"
         />
-        <div role="listbox" aria-label="Fichiers" className="max-h-[50vh] overflow-y-auto p-1">
+        <div role="listbox" aria-label="Fichiers" className="max-h-[50vh] overflow-x-hidden overflow-y-auto p-1">
           {liste.length === 0 && <p className="px-2.5 py-2 text-muted">{trouves ? "Aucun fichier trouvé." : "Tapez un bout de nom."}</p>}
           {!trouves && liste.length > 0 && <p className="px-2.5 pb-1 pt-1.5 text-2xs uppercase tracking-wide text-muted">Ouverts</p>}
           {liste.map((f, n) => {
@@ -89,10 +89,11 @@ export function AllerAFichier({ sessionId, fermer }: { sessionId: string; fermer
                 aria-selected={n === choisi}
                 onMouseEnter={() => setI(n)}
                 onClick={() => ouvrir(f.path)}
+                title={f.path}
                 className={`flex w-full items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-left ${n === choisi ? "bg-sel text-ink" : "text-ink/90"}`}
               >
-                <span className="shrink-0 font-medium">{f.name}</span>
-                <span className="min-w-0 truncate font-mono text-[10px] text-muted">{dir}</span>
+                <span className="min-w-0 truncate font-medium">{f.name}</span>
+                <span className="min-w-0 shrink-[999] truncate font-mono text-[10px] text-muted">{dir}</span>
               </button>
             );
           })}

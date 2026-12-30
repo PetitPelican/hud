@@ -10,10 +10,13 @@
 //   16 et 20      le tube néon dessiné au pixel par le Designer (hud-tube-16/20.svg), rendu à sa
 //                 taille native : choix de l'humain, « tube au pixel »
 //   24 à 64       le h en tube néon, contour large (choix de l'humain, « Néon large partout »)
-//   96 et plus    le mot sur sa tuile, celui du défaut (« large ») : c'est figé à la fabrication
+//   96 et plus    le h sur sa tuile
 // Chaque taille est rendue à part depuis le dessin, jamais réduite d'une plus grande : un écran
 // à 125 % (celui de l'humain) affiche 20 et 40 points, et une image réduite y devient floue.
 //   au-delà       le mot sur sa tuile
+// Ce script fabrique la série du contour. Celle de l'inline (le réglage « Logo », 28/12) est livrée
+// rendue par le Designer, chaque taille depuis son dessin : apps/web/public/logo/inline/ et
+// apps/desktop/assets/inline/, mêmes noms ; ses dessins sont les hud-inline-*.svg.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +28,6 @@ const racine = join(import.meta.dirname, "..");
 const dessins = join(racine, "apps", "web", "public", "logo");
 const ecran = join(racine, "apps", "web", "public");
 const bureau = join(racine, "apps", "desktop", "assets");
-const DEFAUT = "large";
 
 const edge = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA]
   .filter((d): d is string => Boolean(d))
@@ -193,7 +195,8 @@ try {
   pose(ecran, "icon.svg", appTile);
   pose(ecran, "icon-192.png", png(rends(appTile, 192)));
   pose(ecran, "icon-512.png", png(rends(appTile, 512)));
-  pose(ecran, "icon-512-maskable.png", png(rends(appTile, 512)));
+  // La maskable a son dessin (Designer, 28/12) : le h ramené à 0,8 dans la zone sûre, sinon le masque rond d'Android coupe le point et les pieds.
+  pose(ecran, "icon-512-maskable.png", png(rends(lis("hud-large-icone-maskable.svg"), 512)));
   pose(ecran, "icon-180.png", png(rends(appTile, 180)));
 
   // La fenêtre : le h en tube néon, à chaque taille d'un écran à 100 %, 125 % et 150 %.

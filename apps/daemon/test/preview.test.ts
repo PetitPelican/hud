@@ -33,7 +33,11 @@ before(async () => {
   writeFileSync(join(dir, "hors.txt"), "hors du dossier de la session");
   store = new Store(":memory:");
   mgr = new SessionManager(store, { roots: [dir], command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env } } }) });
-  app = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token: TOKEN, roots: [dir], webDir: null }, manager: mgr, providers: () => [{ id: "claude", name: "Claude", available: true }] });
+  const ecran = join(dir, "ecran");
+  mkdirSync(ecran);
+  writeFileSync(join(ecran, "index.html"), "<!doctype html><title>HUD</title>");
+  writeFileSync(join(ecran, "sw.js"), "/* rien */");
+  app = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token: TOKEN, roots: [dir], webDir: ecran }, manager: mgr, providers: () => [{ id: "claude", name: "Claude", available: true }] });
   await app.listen({ host: "127.0.0.1", port: 0 });
   base = `127.0.0.1:${(app.server.address() as { port: number }).port}`;
   const r = await fetch(`http://${base}/api/sessions`, { method: "POST", headers: auth, body: JSON.stringify({ provider: "claude", cwd: projet }) });
@@ -114,4 +118,24 @@ test("une session supprimée emporte son adresse d'aperçu", async () => {
   assert.equal((await fetch(`http://${base}${f.raw}`)).status, 200);
   assert.equal((await fetch(`http://${base}/api/sessions/${sid}`, { method: "DELETE", headers: { authorization: auth.authorization } })).status, 200);
   assert.equal((await fetch(`http://${base}${f.raw}`)).status, 404);
+});
+
+test("toute page de l'écran porte sa politique de contenu ; un aperçu garde la sienne, même dans sa fenêtre", async () => {
+  for (const adresse of ["/", "/index.html", "/session/quelconque"]) {
+    const r = await fetch(`http://${base}${adresse}`);
+    assert.match(await r.text(), /<title>HUD/);
+    const csp = r.headers.get("content-security-policy") ?? "";
+    assert.match(csp, /default-src 'self'; img-src 'self' data: blob:;/, adresse);
+    assert.ok(csp.includes(`ws://${base} `) && csp.includes("frame-ancestors 'none'"), adresse);
+  }
+  assert.equal((await fetch(`http://${base}/sw.js`)).headers.get("content-security-policy"), null);
+
+  const autre = (await (await fetch(`http://${base}/api/sessions`, { method: "POST", headers: auth, body: JSON.stringify({ provider: "claude", cwd: join(dir, "Projet") }) })).json()) as { id: string };
+  const f = (await (await fetch(`http://${base}/api/sessions/${autre.id}/file?path=site/index.html`, { headers: auth })).json()) as { raw: string };
+  assert.match((await fetch(`http://${base}${f.raw}`)).headers.get("content-security-policy") ?? "", /^sandbox /);
+  const fenetre = await fetch(`http://${base}/fenetre${f.raw}`);
+  assert.equal(fenetre.status, 200);
+  assert.match(fenetre.headers.get("content-security-policy") ?? "", /^default-src 'none'; frame-src 'self';/);
+  assert.ok((await fenetre.text()).includes(`src="${f.raw}"`));
+  assert.equal((await fetch(`http://${base}/fenetre/api/sessions`)).status, 404);
 });

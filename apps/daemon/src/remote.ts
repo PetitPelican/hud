@@ -4,7 +4,7 @@
 import { tuerArbre } from "./arbre.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { ecrireReglages } from "./atomique.ts";
+import { ecrireReglages, lireReglages } from "./atomique.ts";
 import { homedir, networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentCommand } from "./acp.ts";
@@ -80,17 +80,7 @@ export function readClaudeRemoteAuto(homeDir = homedir()): boolean {
 /** Active ou désactive `remoteControlAtStartup` dans `~/.claude/settings.json` en préservant toutes les autres clés. */
 export function setClaudeRemoteAuto(enabled: boolean, homeDir = homedir()): boolean {
   const file = join(homeDir, ".claude", "settings.json");
-  let data: Record<string, unknown> = {};
-  if (existsSync(file)) {
-    try {
-      const parsed = JSON.parse(readFileSync(file, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
-    } catch {
-      throw new Error("impossible de lire les réglages Claude existants (JSON invalide)");
-    }
-  } else {
-    mkdirSync(dirname(file), { recursive: true });
-  }
+  const data = lireReglages(file);
   data.remoteControlAtStartup = Boolean(enabled);
   ecrireReglages(file, JSON.stringify(data, null, 2) + "\n");
   return Boolean(enabled);

@@ -17,7 +17,7 @@ const TOOLS = [
   {
     name: "list_sessions",
     description:
-      "Liste les sessions de HUD que tu peux joindre : ta session mère (celle qui te gère et reçoit tes rapports de fin de tour), tes filles (les sessions que tu as lancées), tes sœurs, et tous les autres agents de HUD (relation « agent » : Designer, Editor, CTO…). Donne pour chacune son id, son nom, son agent (claude, ou antigravity pour Gemini), son lien avec toi, son dossier et son état (idle : libre ; running : au travail ; waiting_* : attend l'humain). Pour confier quelque chose à un agent qui existe, c'est ici qu'on le trouve, puis send_message.",
+      "Liste les sessions de HUD que tu peux joindre : ta session mère (celle qui te gère et reçoit tes rapports de fin de tour), tes filles (les sessions que tu as lancées), tes sœurs, et tous les autres agents de HUD (relation « agent » : Designer, Editor, CTO…). Donne pour chacune son id, son nom, son agent (claude ; antigravity pour Gemini ; opencode pour OpenCode Go), son lien avec toi, son dossier et son état (idle : libre ; running : au travail ; waiting_* : attend l'humain). Pour confier quelque chose à un agent qui existe, c'est ici qu'on le trouve, puis send_message.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -30,22 +30,35 @@ const TOOLS = [
         title: { type: "string", description: "Son nom dans la liste, court (« ALPHA-PO », « Revue des essais »)." },
         prompt: { type: "string", description: "Son premier message : la tâche, complète, qui se suffit à elle-même." },
         cwd: { type: "string", description: "Son dossier, absolu ou relatif au tien ; par défaut le tien. Il doit être dans les dossiers autorisés de HUD." },
-        agent: { type: "string", enum: ["claude", "antigravity"], description: "Son agent : claude (Claude Code) ou antigravity (Gemini). Par défaut le tien. Chacun tourne sur son propre abonnement ; vous vous parlez par messages." },
+        agent: { type: "string", enum: ["claude", "antigravity", "opencode"], description: "Son agent : claude (Claude Code), antigravity (Gemini) ou opencode (OpenCode Go). Par défaut le tien. Chacun tourne sur son propre abonnement ; vous vous parlez par messages." },
       },
       required: ["title", "prompt"],
       additionalProperties: false,
     },
   },
   {
+    name: "show_artifact",
+    description:
+      "Montre à l'humain un fichier de ton dossier, comme un artefact de l'app Claude : une maquette ou une page HTML, une image, un SVG, un texte Markdown, un PDF. Une carte apparaît dans ta conversation et l'ouvre dans le panneau d'aperçu de HUD, sur le poste comme au téléphone ; la page s'y affiche pour de vrai. Rien ne quitte le poste. Écris d'abord le fichier, puis appelle cet outil, et rappelle-le à chaque nouvelle version à montrer. Ne donne pas un chemin ou un lien en texte à la place : l'humain ne peut pas l'ouvrir depuis son téléphone.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Le fichier, absolu ou relatif à ton dossier. Il doit être dans ton dossier, ou écrit par toi dans cette session." },
+        title: { type: "string", description: "Son titre sur la carte, court (« Maquette de la file, sombre »). Par défaut, le nom du fichier." },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "send_message",
     description:
-      "Envoie un message à une session que list_sessions montre (son id) : ta famille ou un autre agent de HUD. Le message apparaît dans sa session, à ton nom ; si elle travaille, il attend la fin de son tour. Une fille te renvoie son rapport de fin de tour ; un autre agent te répond par send_message. Pour rendre compte à ta mère d'un tour qu'elle t'a demandé, inutile : ton rapport lui remonte de lui-même.",
+      "Envoie un message à une session que list_sessions montre (son id) : ta famille ou un autre agent de HUD. Le message apparaît dans sa session, à ton nom ; si elle travaille, il lui est remis pendant son tour (à sa prochaine étape) quand son agent le permet, sinon il attend la fin de son tour. Une fille te renvoie son rapport de fin de tour ; un autre agent te répond par send_message. Pour rendre compte à ta mère d'un tour qu'elle t'a demandé, inutile : ton rapport lui remonte de lui-même. Un message réveille toujours son destinataire : seulement pour une action à faire ou une question qui bloque. Une information s'écrit en note : harnais note \"<agent>\" \"<texte>\".",
     inputSchema: {
       type: "object",
       properties: {
         to: { type: "string", description: "L'id de la session." },
         message: { type: "string", description: "Le message, qui se suffit à lui-même." },
-        information: { type: "boolean", description: "true pour un message qui n'appelle pas de travail tout de suite (un constat, un avis) : il ne réveille pas la session, il part avec son prochain tour." },
       },
       required: ["to", "message"],
       additionalProperties: false,
@@ -70,10 +83,12 @@ async function run(name: string, args: Record<string, unknown>): Promise<string>
     const s = (await call("POST", "/api/relay/start", { title: args.title, prompt: args.prompt, ...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}), ...(typeof args.agent === "string" ? { agent: args.agent } : {}) })) as { id: string; title: string };
     return `Session « ${s.title} » lancée (id ${s.id}). Son rapport te reviendra à la fin de son tour.`;
   }
+  if (name === "show_artifact") {
+    const r = (await call("POST", "/api/relay/show", { path: args.path, ...(typeof args.title === "string" ? { title: args.title } : {}) })) as { path: string; name: string };
+    return `« ${r.name} » est montré à l'humain : une carte dans ta conversation l'ouvre dans le panneau d'aperçu de HUD.`;
+  }
   if (name === "send_message") {
-    const information = args.information === true;
-    const r = (await call("POST", "/api/relay/send", { to: args.to, message: args.message, ...(information ? { information } : {}) })) as { queued: boolean; title: string };
-    if (information) return `Information pour « ${r.title} » posée : elle partira avec son prochain tour, sans la réveiller.`;
+    const r = (await call("POST", "/api/relay/send", { to: args.to, message: args.message, ...("information" in args ? { information: args.information } : {}) })) as { queued: boolean; title: string }; // l'option retirée passe telle quelle : c'est le service qui la refuse
     return r.queued ? `Message pour « ${r.title} » mis en attente : elle travaille, il partira à la fin de son tour.` : `Message envoyé à « ${r.title} ».`;
   }
   throw new Error("outil inconnu : " + name);

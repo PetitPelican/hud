@@ -1,22 +1,16 @@
 // Analyse détaillée de la fenêtre de contexte (inspirée de l'app Claude) :
-// barre segmentée par catégorie, répartition en tokens et %, listes dépliables
+// barre par catégorie, répartition en tokens et %, listes dépliables
 // (Outils MCP, Fichiers mémoire, Skills…) et bouton « Compacter la session ».
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../lib/store.ts";
-import { usagePercent } from "../lib/timeline.ts";
+import { usePick, useStore } from "../lib/store.ts";
+import { couleurContexte, partContexte, vueContexte, type Jauge, type VueContexte } from "../lib/contexte.ts";
+import { couper } from "../lib/modeles.ts";
 import type { AgentProfileEntry, ContextBreakdown, ContextCategory, ContextPolicyState, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
 function findAgentPolicy(cp: ContextPolicyState | null, cwd: string): AgentProfileEntry | null {
   if (!cp || !cwd) return null;
   const norm = cwd.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   return cp.agents.find((a) => a.key.toLowerCase() === norm || a.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === norm) ?? null;
-}
-
-/** Applique le plafond de contexte HUD (s'il est plus bas que la fenêtre native du modèle). */
-function applyEffectiveUsage(liveUsage: { used: number; size: number } | null, cap: number | null): { used: number; size: number } | null {
-  if (!liveUsage) return null;
-  if (cap === null || cap <= 0) return liveUsage;
-  return { used: liveUsage.used, size: Math.min(liveUsage.size, cap) };
 }
 
 /** Formate un nombre de tokens de façon compacte en français (« 150,9 k », « 350 k », « 982 »). */
@@ -37,40 +31,22 @@ function formatPct(p: number | null): string {
   return `${Number.isInteger(r) ? r : r.toFixed(1).replace(".", ",")} %`;
 }
 
-const COLOR: Record<string, string> = {
-  messages: "#3b82f6",
-  system_prompt: "#f97316",
-  system_tools: "#10b981",
-  memory_files: "#eab308",
-  skills: "#9ca3af",
-  mcp_tools: "#71717a",
-  mcp_instructions: "#a1a1aa",
-  custom_agents: "#a855f7",
-  used: "#3b82f6",
-  autocompact_buffer: "#52525b",
-  free_space: "#27272a",
-  mcp_tools_deferred: "#52525b",
-  system_tools_deferred: "#52525b",
-};
+/** Les messages, seuls à grandir, portent la couleur du contexte ; ce qui pèse d'avance reste en gris, du plus clair au plus éteint. */
+const GRIS: Record<string, number> = { system_prompt: 62, system_tools: 50, memory_files: 40, skills: 31, mcp_tools: 24, mcp_instructions: 19, custom_agents: 45, autocompact_buffer: 11 };
+const gris = (part: number) => `color-mix(in srgb, var(--ink) ${part}%, var(--raised))`;
+const teinte = (c: ContextCategory, pct: number): string => (c.id === "messages" ? couleurContexte(pct) : gris(GRIS[c.id] ?? (c.role === "free" ? 6 : c.role === "used" ? 35 : 11)));
 
-const dotColor = (c: ContextCategory): string => COLOR[c.id] ?? (c.role === "free" ? "#27272a" : c.role === "buffer" || c.role === "deferred" ? "#52525b" : "#8b5cf6");
-
-function SegmentedBar({ data, fallbackPct }: { data: ContextBreakdown | null; fallbackPct: number | null }) {
-  if (data && data.size > 0 && data.categories.length > 0) {
-    const segs = data.categories.filter((c) => c.role !== "deferred" && c.role !== "free" && c.tokens > 0);
-    return (
-      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface" role="progressbar" aria-label="Occupation du contexte" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(data.percent ?? 0)}>
-        {segs.map((c) => {
-          const w = Math.max(0.6, (c.tokens / data.size) * 100);
-          return <div key={c.id} style={{ width: `${w}%`, background: dotColor(c) }} title={`${c.label} : ${formatTokens(c.tokens)}`} />;
-        })}
-      </div>
-    );
-  }
-  const pct = data?.percent ?? fallbackPct ?? 0;
+function BarreContexte({ vue }: { vue: VueContexte }) {
+  const pct = vue.pct ?? 0;
+  const parts = vue.categories.filter((c) => (c.role === "used" || c.role === "buffer") && c.tokens > 0);
+  // La marge gardée pour résumer est au bout de la fenêtre, pas à la suite de ce qui est pris.
+  const prises = parts.filter((c) => c.role === "used");
+  const marge = parts.find((c) => c.role === "buffer");
+  const large = (n: number) => `${Math.max(0.6, (n / vue.size) * 100)}%`;
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface" role="progressbar" aria-label="Occupation du contexte" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-      <div className={`h-full rounded-full ${pct >= 85 ? "bg-bad" : pct >= 65 ? "bg-accent" : "bg-live"}`} style={{ width: `${Math.max(pct, pct > 0 ? 2 : 0)}%` }} />
+    <div className="flex h-1.5 w-full overflow-hidden rounded-full" style={{ background: gris(6) }} role="progressbar" aria-label="Occupation du contexte" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      {prises.length ? prises.map((c) => <div key={c.id} style={{ width: large(c.tokens), background: teinte(c, pct) }} title={`${c.label} : ${formatTokens(c.tokens)}`} />) : pct > 0 && <div className="rounded-full" style={{ width: `${Math.max(pct, 2)}%`, background: couleurContexte(pct) }} />}
+      {marge && <div className="ml-auto" style={{ width: large(marge.tokens), background: teinte(marge, pct) }} title={`${marge.label} : ${formatTokens(marge.tokens)}`} />}
     </div>
   );
 }
@@ -80,20 +56,25 @@ export function ContextDetails({
   session,
   liveUsage,
   running,
+  compactEnFile,
   onCompactDone,
+  titre = true,
 }: {
   session: SessionSummary;
-  liveUsage: { used: number; size: number } | null;
+  liveUsage: Jauge | null;
   running: boolean;
+  /** Une compaction attend déjà en tête de file. */
+  compactEnFile: boolean;
   onCompactDone?: () => void;
+  /** Faux : l'endroit qui l'accueille porte déjà le mot « Contexte ». */
+  titre?: boolean;
 }) {
-  const { loadContext, compactSession, contextPolicy, set } = useStore();
+  const { loadContext, compactSession, contextPolicy, set } = usePick("loadContext", "compactSession", "contextPolicy", "set");
   const [data, setData] = useState<ContextBreakdown | null>(null);
   const [loading, setLoading] = useState(true);
   const [compacting, setCompacting] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const agentPol = findAgentPolicy(contextPolicy, session.cwd);
-  const effectiveLive = applyEffectiveUsage(liveUsage, agentPol?.maxContextTokens ?? null);
 
   const refresh = async (fresh = false) => {
     setLoading(true);
@@ -107,16 +88,12 @@ export function ContextDetails({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id, session.provider]);
 
-  const rawUsed = data && data.size > 0 ? data.used : (effectiveLive?.used ?? 0);
-  const rawSize = data && data.size > 0 ? data.size : (effectiveLive?.size ?? 0);
   const cap = agentPol?.maxContextTokens ?? null;
-  const size = cap !== null && rawSize > 0 ? Math.min(rawSize, cap) : rawSize;
-  const used = rawUsed;
-  const pct = size > 0 ? Math.min(100, (used / size) * 100) : (data?.percent ?? usagePercent(effectiveLive));
-
-  const usedCats = data?.categories.filter((c) => c.role === "used") ?? [];
-  const metaCats = data?.categories.filter((c) => c.role === "buffer" || c.role === "free" || c.role === "deferred") ?? [];
-  const canCompact = Boolean((data?.canCompact ?? true) && !running && !session.archived && !compacting);
+  const vue = vueContexte(data, liveUsage, cap);
+  const { used, size, pct } = vue;
+  const usedCats = vue.categories.filter((c) => c.role === "used");
+  const metaCats = vue.categories.filter((c) => c.role !== "used");
+  const canCompact = Boolean((data?.canCompact ?? true) && !compactEnFile && !session.archived && !compacting);
 
   const doCompact = async () => {
     setCompacting(true);
@@ -129,9 +106,9 @@ export function ContextDetails({
   return (
     <div className="space-y-2.5 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium text-ink">Contexte</span>
-        <div className="flex items-center gap-1.5">
-          {data?.model && <span className="max-w-[9rem] truncate text-2xs text-muted">{data.model}</span>}
+        {titre && <span className="font-medium text-ink">Contexte</span>}
+        <div className={`flex items-center gap-1.5 ${titre ? "" : "min-w-0 flex-1 justify-between"}`}>
+          {data?.model && <span className="max-w-[9rem] truncate text-2xs text-muted">{couper(session.models.find((m) => m.id === data.model)?.name ?? data.model).nom}</span>}
           <button
             type="button"
             disabled={loading}
@@ -149,21 +126,21 @@ export function ContextDetails({
 
       <div>
         <div className="mb-1.5 flex items-baseline justify-between gap-2">
-          <span className="text-xs font-medium text-ink tabular-nums">{pct !== null ? `${Math.round(pct)} % utilisé` : loading ? "Analyse en cours…" : "Pas encore mesuré"}</span>
+          <span className="text-xs font-medium text-ink tabular-nums">{pct !== null ? `${pct} % utilisé` : loading ? "Analyse en cours…" : "Pas encore mesuré"}</span>
           {size > 0 && (
             <span className="text-xs text-muted tabular-nums">
               {formatTokens(used)} / {formatTokens(size)}
             </span>
           )}
         </div>
-        <SegmentedBar data={cap !== null && rawSize > cap ? null : data} fallbackPct={pct} />
+        <BarreContexte vue={vue} />
         {agentPol && (
           <div className="mt-1.5 flex items-center justify-between gap-2 text-2xs text-muted">
             <span>
               Profil {agentPol.profileClass === "conseiller" ? "Conseiller" : agentPol.profileClass === "executant" ? "Exécutant" : "Autre"}
-              {cap !== null ? ` · plafond ${formatTokens(cap)}` : " · fenêtre native"}
+              
             </span>
-            <span>{agentPol.autoCompact ? "Auto-compact actif" : "Compact manuel"}</span>
+            <span>{!agentPol.autoCompact ? "Compact manuel" : vue.resumeA !== null ? `Résumé automatique vers ${formatTokens(vue.resumeA)}` : "Résumé automatique"}</span>
           </div>
         )}
       </div>
@@ -174,7 +151,7 @@ export function ContextDetails({
         <div className="space-y-1 pt-0.5">
           {usedCats.map((c) => (
             <div key={c.id} className="flex items-center gap-2 text-xs">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: dotColor(c) }} aria-hidden />
+              <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: teinte(c, pct ?? 0) }} aria-hidden />
               <span className="min-w-0 flex-1 truncate text-muted">{c.label}</span>
               <span className="shrink-0 text-ink tabular-nums">{formatTokens(c.tokens)}</span>
               <span className="w-12 shrink-0 text-right text-muted tabular-nums">{formatPct(c.percent)}</span>
@@ -187,7 +164,7 @@ export function ContextDetails({
         <div className="space-y-1 border-t border-line pt-2">
           {metaCats.map((c) => (
             <div key={c.id} className="flex items-center gap-2 text-xs">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: dotColor(c) }} aria-hidden />
+              <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: teinte(c, pct ?? 0) }} aria-hidden />
               <span className="min-w-0 flex-1 truncate text-muted">{c.label}</span>
               <span className="shrink-0 text-muted tabular-nums">{formatTokens(c.tokens)}</span>
               <span className="w-12 shrink-0 text-right text-muted tabular-nums">{formatPct(c.percent)}</span>
@@ -215,7 +192,7 @@ export function ContextDetails({
                   <span className="shrink-0 tabular-nums">{g.count}</span>
                 </button>
                 {open && (
-                  <ul className="mb-1 max-h-36 space-y-0.5 overflow-y-auto pl-5 pr-1 text-2xs">
+                  <ul className="mb-1 max-h-36 space-y-0.5 overflow-x-hidden overflow-y-auto pl-5 pr-1 text-2xs">
                     {g.items.slice(0, 60).map((it, i) => (
                       <li key={it.name + i} className="flex items-baseline gap-2 py-0.5">
                         <span className="min-w-0 flex-1 truncate text-ink" title={it.name}>
@@ -236,10 +213,10 @@ export function ContextDetails({
 
       {data?.note && <p className="text-xs leading-snug text-muted">{data.note}</p>}
 
-      <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
-        <span className="min-w-0 truncate text-xs text-muted">
-          {data?.tokensBeforeCompact !== null && data?.tokensBeforeCompact !== undefined
-            ? `${formatTokens(data.tokensBeforeCompact)} tokens avant compaction`
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+        <span className="text-xs text-muted">
+          {vue.avantResume !== null
+            ? `${formatTokens(vue.avantResume)} avant le résumé`
             : session.provider === "antigravity"
               ? "Compaction via /compact"
               : ""}
@@ -250,22 +227,25 @@ export function ContextDetails({
           onClick={() => void doCompact()}
           className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-hover disabled:opacity-40"
         >
-          {compacting ? "Compaction…" : "Compacter la session"}
+          {compactEnFile ? "Compaction en attente" : compacting ? "Compaction…" : running ? "Compacter dès la fin du tour" : "Compacter la session"}
         </button>
       </div>
     </div>
   );
 }
 
+/** Le contexte de cette session en pour cent, sur le plafond de l'agent quand il en a un : c'est lui qui déclenche le résumé. Un seul calcul pour l'anneau et le panneau. */
+export function useContextePct(cwd: string, usage: Jauge | null): number | null {
+  const cp = useStore((s) => s.contextPolicy);
+  return partContexte(usage, findAgentPolicy(cp, cwd)?.maxContextTokens ?? null);
+}
+
 /** Bouton + popover d'analyse du contexte, placé sous la saisie à côté de la jauge du forfait. */
-export function ContextPop({ session, liveUsage, running }: { session: SessionSummary; liveUsage: { used: number; size: number } | null; running: boolean }) {
+export function ContextPop({ session, liveUsage, running, compactEnFile }: { session: SessionSummary; liveUsage: Jauge | null; running: boolean; compactEnFile: boolean }) {
   const [at, setAt] = useState<{ bottom: number; right: number; maxHeight: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const contextPolicy = useStore((s) => s.contextPolicy);
-  const agentPol = findAgentPolicy(contextPolicy, session.cwd);
-  const effectiveLive = applyEffectiveUsage(liveUsage, agentPol?.maxContextTokens ?? null);
-  const pct = usagePercent(effectiveLive);
+  const pct = useContextePct(session.cwd, liveUsage);
 
   const close = (back = false) => {
     setAt(null);
@@ -302,7 +282,6 @@ export function ContextPop({ session, liveUsage, running }: { session: SessionSu
 
   const r = 6.5;
   const c = 2 * Math.PI * r;
-  const tone = pct !== null && pct >= 85 ? "text-bad" : pct !== null && pct >= 65 ? "text-accent" : "text-ok";
 
   return (
     <>
@@ -318,9 +297,9 @@ export function ContextPop({ session, liveUsage, running }: { session: SessionSu
       >
         <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden className="-rotate-90 shrink-0">
           <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" className="text-muted" />
-          {pct !== null && pct > 0 && <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${(c * Math.min(100, pct)) / 100} ${c}`} className={tone} />}
+          {pct !== null && pct > 0 && <circle cx="9" cy="9" r={r} fill="none" stroke={couleurContexte(pct)} strokeWidth="2" strokeLinecap="round" strokeDasharray={`${(c * Math.min(100, pct)) / 100} ${c}`} />}
         </svg>
-        {pct !== null && <span className="tabular-nums">{pct} %</span>}
+        {pct !== null && <span className="tabular-nums group-data-etroit/pied:hidden">{pct} %</span>}
       </button>
       {at && (
         <div
@@ -328,9 +307,9 @@ export function ContextPop({ session, liveUsage, running }: { session: SessionSu
           role="dialog"
           aria-label="Analyse du contexte"
           style={{ position: "fixed", bottom: at.bottom, right: at.right, maxHeight: at.maxHeight }}
-          className="z-50 w-[23rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-line bg-raised p-3.5 shadow-2xl"
+          className="z-50 w-[23rem] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-3.5 shadow-2xl"
         >
-          <ContextDetails session={session} liveUsage={liveUsage} running={running} onCompactDone={() => close(false)} />
+          <ContextDetails session={session} liveUsage={liveUsage} running={running} compactEnFile={compactEnFile} onCompactDone={() => close(false)} />
         </div>
       )}
     </>

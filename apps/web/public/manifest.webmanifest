@@ -11,25 +11,25 @@
   "theme_color": "#FAF9F5",
   "icons": [
     {
-      "src": "/icon-192.png?v=cuivre-1",
+      "src": "/logo/inline/icon-192.png?v=inline-1",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png?v=cuivre-1",
+      "src": "/logo/inline/icon-512.png?v=inline-1",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512-maskable.png?v=cuivre-1",
+      "src": "/logo/inline/icon-512-maskable.png?v=inline-1",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icon.svg?v=cuivre-1",
+      "src": "/logo/hud-inline-icone-tuile.svg?v=inline-1",
       "sizes": "any",
       "type": "image/svg+xml"
     }

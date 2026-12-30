@@ -1,6 +1,8 @@
 // Les décisions de l'application de bureau, sans rien d'Electron : où trouver le
 // cockpit, ce qui a le droit de sortir de la fenêtre, où la rouvrir, quoi dire
 // dans la zone de notification. Fonctions pures, essayées telles quelles.
+import { join } from "node:path";
+import type { LogoChoisi } from "../../daemon/src/apparence.ts";
 import { worthTelling } from "../../daemon/src/push.ts";
 import type { ProviderId, SessionSummary } from "../../../packages/protocol/src/index.ts";
 
@@ -8,6 +10,24 @@ import type { ProviderId, SessionSummary } from "../../../packages/protocol/src/
 export const SERVICE = "agent-cockpit";
 /** Le témoin de connexion que le service attend. */
 export const COOKIE = "cockpit_token";
+
+// ── les icônes du logo choisi ───────────────────────────────────────────
+
+/**
+ * Les icônes de l'application pour le logo choisi : chaque version a sa série (l'inline dans son
+ * dossier, mêmes noms). La fenêtre prend le .ico sous Windows, où chaque taille est dessinée à part ;
+ * le raccourci, celle du programme pour l'inline (le défaut, son icône d'origine), le .ico pour le contour.
+ */
+export function iconesBureau(assets: string, logo: LogoChoisi, platform: NodeJS.Platform, programme: string) {
+  const d = logo === "inline" ? join(assets, "inline") : assets;
+  const png = join(d, "icon.png");
+  return {
+    fenetre: platform === "win32" ? join(d, "icon.ico") : png,
+    notification: png,
+    plateau: join(d, "tray.png"), // et tray@1.25x, @1.5x, @2x à côté : le système prend celle de son échelle
+    raccourci: logo === "large" ? join(d, "icon.ico") : programme,
+  };
+}
 
 // ── où est le cockpit ───────────────────────────────────────────────────
 
@@ -72,6 +92,9 @@ export function outside(url: string): boolean {
     return false;
   }
 }
+
+/** Une navigation suit-elle un geste de l'humain (clic, touche) ? Une seconde, pas plus. */
+export const gesteRecent = (geste: number, maintenant: number): boolean => geste > 0 && maintenant - geste >= 0 && maintenant - geste <= 1000;
 
 const GRANTED = new Set(["notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen"]);
 
@@ -161,7 +184,7 @@ export function trayText(sessions: Iterable<Pick<Seen, "status" | "archived">>):
   return parts.length ? `HUD — ${parts.join(", ")}` : "HUD";
 }
 
-const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Antigravity" };
+const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" };
 
 /**
  * La notification du système que mérite un changement d'état — la même règle

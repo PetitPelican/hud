@@ -1,0 +1,161 @@
+// L'accueil de l'Atelier (forme de Designer) : ce qui attend un geste en cartes, les agents au travail avec leur
+// étape, et ce qu'on peut faire ici. Au téléphone, c'est le sommaire : les entrées y sont en tuiles.
+import { PAGES, aideDe, attendUnClic, etatAgent, groupesAgents, nomCourt, normPath, SOMMAIRE, type Entree, type Point } from "../lib/atelier.ts";
+import { useStore } from "../lib/store.ts";
+import { sessionDe } from "./AtelierAgent.tsx";
+import { ouvrirPage, useGeste } from "./AtelierBase.tsx";
+import { useAFaire, useIndicateurs } from "./AtelierPage.tsx";
+import { useVersionsFraiches } from "./AtelierTaches.tsx";
+import { Avatar, Picto, type NomPicto } from "./AtelierVisuel.tsx";
+
+const pl = (n: number, mot: string) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+
+const GESTES: { titre: string; picto: NomPicto; fait: () => void }[] = [
+  { titre: "Créer un agent", picto: "plus", fait: () => useStore.getState().set({ sheet: "create_agent" }) },
+  { titre: "Changer ce qu'un agent sait", picto: "livre", fait: () => ouvrirPage("choisir-savoir") },
+  { titre: "Donner un outil à un agent", picto: "outils", fait: () => ouvrirPage("choisir-outils") },
+  { titre: "Choisir un modèle", picto: "modeles", fait: () => ouvrirPage("modeles") },
+];
+
+const TUILE: Partial<Record<Entree, NomPicto>> = { agents: "agents", outils: "outils", modeles: "modeles", sauvegarde: "sauvegarde", entretien: "entretien", avance: "avance" };
+
+/** Le dessin d'une carte : l'agent qui attend, sinon le sujet du geste. */
+function Dessin({ p }: { p: Point }) {
+  const fait = p.geste?.fait;
+  const session = useStore((s) => (fait?.quoi === "session" ? s.sessions[fait.id] : undefined));
+  const agent = useStore((s) => (session ? s.harnais?.agents.find((a) => normPath(a.cwd) === normPath(session.cwd)) : undefined));
+  if (session) return <Avatar nom={agent ? nomCourt(agent) : session.title} ton="accent" parcours={agent?.parcours} taille={40} />;
+  const cle = p.cle;
+  const picto: NomPicto = cle.startsWith("maj:") ? "maj" : cle === "copie" ? "sauvegarde" : "entretien";
+  return (
+    <span className={`atv-pic ${p.ton === "bad" ? "bad" : p.ton === "accent" ? "acc" : p.ton === "fait" ? "ok" : ""}`}>
+      <Picto nom={picto} />
+    </span>
+  );
+}
+
+function Carte({ p }: { p: Point }) {
+  const { dit, bouton } = useGeste(p);
+  return (
+    <div className="atv-ca" title={p.technique} data-point={p.cle}>
+      <Dessin p={p} />
+      <h3>{p.titre}</h3>
+      <p>
+        {p.phrase}
+        {dit && <span className="block text-bad">{dit}</span>}
+      </p>
+      {bouton && <span className="atv-geste flex flex-col">{bouton}</span>}
+    </div>
+  );
+}
+
+function EnCeMoment() {
+  const harnais = useStore((s) => s.harnais);
+  const sessions = useStore((s) => s.sessions);
+  const agents = groupesAgents(harnais?.agents ?? []).flatMap((g) => g.liste).map((a) => ({ a, ton: etatAgent(sessionDe(sessions, a.cwd)).ton }));
+  const travail = agents.filter((x) => x.ton === "ok");
+  const repos = agents.filter((x) => x.ton === "muted");
+  if (!travail.length && !repos.length) return null;
+  const voir = (cwd: string) => ouvrirPage("agent", { cwd, partie: null });
+  return (
+    <section className="atv-bl">
+      <h2 className="atv-h2">En ce moment</h2>
+      <div className="atv-poste">
+        {travail.map(({ a, ton }) => {
+          const p = a.parcours && a.parcours.total > 0 ? a.parcours : null;
+          return (
+            <button key={a.cwd} type="button" onClick={() => voir(a.cwd)} className="atv-ca atv-po">
+              <Avatar nom={nomCourt(a)} ton={ton} parcours={a.parcours} taille={60} />
+              <div>
+                <h3>{nomCourt(a)}</h3>
+                <p>{p?.current ?? "Au travail"}</p>
+                {p && p.done < p.total && (
+                  <p className="tabular-nums">
+                    Étape {p.done + 1} sur {p.total}
+                  </p>
+                )}
+              </div>
+            </button>
+          );
+        })}
+        {repos.length > 0 && (
+          <div className="atv-ca atv-repos">
+            <div>
+              {repos.map(({ a, ton }) => (
+                <button key={a.cwd} type="button" onClick={() => voir(a.cwd)} aria-label={`Ouvrir ${nomCourt(a)}`} title={nomCourt(a)} className="rounded-full">
+                  <Avatar nom={nomCourt(a)} ton={ton} parcours={a.parcours} taille={38} />
+                </button>
+              ))}
+            </div>
+            <span className="text-[13px] text-muted">{repos.length} au repos</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function Accueil({ maintenant }: { maintenant: number }) {
+  useVersionsFraiches();
+  const { points, lu, connu, calme } = useAFaire(maintenant);
+  const indicateurs = useIndicateurs(maintenant);
+  const harnais = useStore((s) => s.harnais);
+  const sessions = useStore((s) => s.sessions);
+  const travail = groupesAgents(harnais?.agents ?? []).flatMap((g) => g.liste).filter((a) => etatAgent(sessionDe(sessions, a.cwd)).ton === "ok").length;
+  const n = points.filter(attendUnClic).length;
+  return (
+    <div>
+      <header>
+        <h1 className="text-[22px] font-semibold tracking-[-0.015em] max-md:text-[26px]">Atelier</h1>
+        {harnais && lu && <p className="text-sm text-muted">{`${n ? `${pl(n, "chose")} à faire` : "Rien ne t'attend"}, ${pl(travail, "agent")} au travail.`}</p>}
+      </header>
+      <section className="atv-bl">
+        <h2 className="atv-h2">À faire</h2>
+        {points.length ? (
+          <div className="atv-af" inert={!lu}>
+            {points.map((p) => (
+              <Carte key={p.cle} p={p} />
+            ))}
+          </div>
+        ) : (
+          <div className={`atv-ca atv-rien ${connu ? "" : "atv-lecture"}`}>
+            {connu && (
+              <span className="atv-pic ok">
+                <Picto nom="ok" />
+              </span>
+            )}
+            <b className="font-medium">{!connu ? "Lecture de l'atelier…" : calme ? "Rien à faire. Tout est à jour." : "Rien à faire."}</b>
+          </div>
+        )}
+      </section>
+      <EnCeMoment />
+      <section className="atv-bl atv-tuiles">
+        {SOMMAIRE.filter((x) => x.id !== "accueil").map((x) => (
+          <button key={x.id} type="button" data-aide={aideDe(x.id)} onClick={() => ouvrirPage(x.id)} className="atv-ca">
+            <span className="flex min-h-[22px] w-full items-center justify-between">
+              <Picto nom={TUILE[x.id]!} taille={21} />
+              {indicateurs[x.id]}
+            </span>
+            <span>
+              <span className="block text-[15px] font-medium">{PAGES[x.id].titre}</span>
+              <span className="block text-[12.5px] leading-snug text-muted">{x.mot}</span>
+            </span>
+          </button>
+        ))}
+      </section>
+      <section className="atv-bl">
+        <h2 className="atv-h2">Que veux-tu faire ?</h2>
+        <div className="atv-ge">
+          {GESTES.map((g) => (
+            <button key={g.titre} type="button" onClick={g.fait}>
+              <span className="atv-pic">
+                <Picto nom={g.picto} />
+              </span>
+              {g.titre}
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

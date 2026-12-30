@@ -1,22 +1,33 @@
 // Ce qui entoure la conversation : barre latérale, panneau des modifications,
 // palette de commandes, écran de connexion.
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
 import { PROVIDER } from "./Composer.tsx";
+import { Marque, NOM } from "./Marque.tsx";
 import { HudWord } from "./Logo.tsx";
 import { MoreMenu } from "./Menu.tsx";
+import { D, Garde, Trait } from "./Pictos.tsx";
 import { when } from "../lib/comfort.ts";
 import { ICONES_V } from "../lib/logo.ts";
 import { how } from "../lib/selection.ts";
-import { archivedRows, chatRows, compare, computeTree, foldRows, followRows, groupSessions, groupState, isDefault, pinnedRows, reorderIds, rowLabel, rowsState, sectionRows, sessionDot, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, sideWidth, type Row, type TreeMeta } from "../lib/groups.ts";
+import { archivedRows, chatRows, compare, computeTree, foldRows, groupSessions, groupState, isDefault, pinnedRows, reorderIds, rowLabel, rowsState, sectionRows, sessionDot, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, sideWidth, type Row, type TreeMeta } from "../lib/groups.ts";
+import { attendHumain, avancer, avecVides, DOUBLE_CLIC_MS, etatsTenus, finTenue, MOTS, ordreSuivi, origine, repliSuivi, SUIVI_CLE, type Etat, type Suivi } from "../lib/a-suivre.ts";
 import { groupPages } from "../lib/pages.ts";
 import { RangementMenu } from "./Rangement.tsx";
+import { entreeRedemarrer } from "./Redemarrer.tsx";
+import { AtelierSommaire } from "./ALaDemande.tsx";
 import { DRAG_SECTION, DRAG_SESSION, dropPatch, swap, type Target } from "../lib/glisser.ts";
-import { railByDefault, useStore, type Tab } from "../lib/store.ts";
+import { railByDefault, usePick, useStore, type Tab } from "../lib/store.ts";
+import { ONGLETS_TRAVAIL } from "../lib/conversations.ts";
+import { EnTeteConversations, LigneConversations } from "./Conversations.tsx";
+import { useServices } from "../lib/services.ts";
 import { unread } from "../lib/seen.ts";
+import { useRelecture } from "../lib/relecture.ts";
 import { ActivityGlyph } from "./ActivityGlyph.tsx";
-import { UsageGauge } from "./Sheets.tsx";
+import { UsageGauge } from "./Jauge.tsx";
+import { BoutonAide } from "./aide/BoutonAide.tsx";
+import { aide } from "../lib/aide-cibles.ts";
 import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.tsx";
-import { commitHint, nextStep, standingText } from "../lib/worktree.ts";
+import { useDepot } from "../lib/depot.ts";
 import type { GitState, SearchHit, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
 const STATUS: Record<string, string> = { running: "en cours", waiting_permission: "attend ton autorisation", waiting_question: "te pose une question", error: "erreur", closed: "fermée", idle: "" };
@@ -40,8 +51,87 @@ function saveSideWidth(w: number): void {
   }
 }
 
+/**
+ * Qui est « à suivre », et dans quel ordre on le montre. Rien ne bouge pendant un geste de la souris ou du doigt sur la
+ * liste : l'ordre est gardé, seuls les états de ses lignes changent. Il se remet à jour dès que la main s'en va, ou
+ * se calme : retenu dix secondes, un agent au travail restait dans sa section sous les yeux de l'humain (29/12).
+ * Une conversation lue puis quittée, elle, part sans attendre la souris.
+ */
+function useASuivre(list: SessionSummary[], nom: (s: SessionSummary) => string): { ids: string[]; etats: Record<string, Etat>; main: React.HTMLAttributes<HTMLDivElement> } {
+  const { seen, activeId, splitId, sidebar } = usePick("seen", "activeId", "splitId", "sidebar");
+  // Au téléphone, revenir à la liste, c'est quitter la conversation.
+  const quittee = sidebar && window.innerWidth < 768;
+  const [suivi, setSuivi] = useState<Suivi | null>(null);
+  const [heure, setHeure] = useState(0);
+  useLayoutEffect(() => {
+    const { suivi: suite, prochain } = avancer(suivi, list, seen, quittee ? [] : [activeId, splitId], Date.now());
+    if (suite !== suivi) setSuivi(suite);
+    if (prochain === null) return;
+    const t = setTimeout(() => setHeure((n) => n + 1), Math.max(0, prochain - Date.now()));
+    return () => clearTimeout(t);
+  }, [suivi, list, seen, activeId, splitId, quittee, heure]);
+  const etats = suivi?.etats ?? {};
+  const ids = ordreSuivi(etats, list, nom);
+  const [tenue, setTenue] = useState<{ ids: string[]; etats: Record<string, Etat> } | null>(null);
+  const repos = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(repos.current), []);
+  const debut = useRef<number | null>(null);
+  const lacher = () => (clearTimeout(repos.current), (debut.current = null), setTenue(null));
+  const tenir = () => {
+    clearTimeout(repos.current);
+    const now = Date.now();
+    debut.current ??= now;
+    repos.current = setTimeout(lacher, Math.max(0, finTenue(debut.current, now) - now));
+    setTenue((t) => t ?? { ids, etats });
+  };
+  const main = {
+    onPointerMove: (e: React.PointerEvent) => e.pointerType === "mouse" && tenir(),
+    onPointerDown: tenir,
+    onPointerUp: (e: React.PointerEvent) => e.pointerType !== "mouse" && lacher(),
+    onPointerCancel: lacher,
+    onPointerLeave: lacher,
+  };
+  const parties = tenue ? tenue.ids.filter((id) => !etats[id]).join() : "";
+  useEffect(() => {
+    if (!parties) return;
+    const t = setTimeout(() => setTenue((x) => x && { ...x, ids: x.ids.filter((id) => !parties.split(",").includes(id)) }), DOUBLE_CLIC_MS);
+    return () => clearTimeout(t);
+  }, [parties]);
+  if (!tenue) return { ids, etats, main };
+  const la = new Set(list.map((s) => s.id)); // supprimée ou archivée entre-temps : sa ligne part quand même
+  return { ids: tenue.ids.filter((id) => la.has(id)), etats: etatsTenus(tenue.etats, etats), main };
+}
+
+/** Quand `cle` change, chaque ligne glisse de son ancienne place à la nouvelle, en 150 ms ; rien si Windows coupe les animations. */
+class Glissement extends Component<{ cle: string; className: string; children: ReactNode; main: React.HTMLAttributes<HTMLDivElement> }> {
+  private boite: HTMLDivElement | null = null;
+  private places(): Map<string, number> {
+    const haut = this.boite!.getBoundingClientRect().top - this.boite!.scrollTop;
+    return new Map(Array.from(this.boite!.querySelectorAll<HTMLElement>("[data-sid]"), (x) => [x.dataset.sid!, x.getBoundingClientRect().top - haut]));
+  }
+  override getSnapshotBeforeUpdate(avant: { cle: string }): Map<string, number> | null {
+    return avant.cle !== this.props.cle && this.boite && !matchMedia("(prefers-reduced-motion: reduce)").matches ? this.places() : null;
+  }
+  override componentDidUpdate(_p: unknown, _s: unknown, avant: Map<string, number> | null): void {
+    if (!avant) return;
+    const apres = this.places();
+    for (const x of this.boite!.querySelectorAll<HTMLElement>("[data-sid]")) {
+      const de = avant.get(x.dataset.sid!);
+      const ecart = de === undefined ? 0 : de - apres.get(x.dataset.sid!)!;
+      if (ecart) x.animate([{ transform: `translateY(${ecart}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
+    }
+  }
+  override render() {
+    return (
+      <div ref={(el) => void (this.boite = el)} className={this.props.className} {...this.props.main}>
+        {this.props.children}
+      </div>
+    );
+  }
+}
+
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
-  const { sessions, projects, activeId, splitId, beside, unsplit, select, remove, set, connected, collapsed, toggleGroup, push, togglePush, tab, start, sections, toggleSection, seen, rangement, logo, picked, pickRow, clearPick, remoteHosts, activeHostId, switchHost } = useStore();
+  const { sessions, projects, activeId, splitId, beside, unsplit, select, remove, set, connected, collapsed, toggleGroup, push, togglePush, tab, start, sections, toggleSection, seen, rangement, logo, picked, pickRow, clearPick, remoteHosts, activeHostId, switchHost, poste } = usePick("sessions", "projects", "activeId", "splitId", "beside", "unsplit", "select", "remove", "set", "connected", "collapsed", "toggleGroup", "push", "togglePush", "tab", "start", "sections", "toggleSection", "seen", "rangement", "logo", "picked", "pickRow", "clearPick", "remoteHosts", "activeHostId", "switchHost", "poste");
   // Échap vide la sélection de plusieurs sessions.
   useEffect(() => {
     if (!picked.sel.length) return;
@@ -55,13 +145,26 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const chat = tab === "chat";
   // Chaque onglet a ses sessions : le code, ou les conversations.
   const list = useMemo(() => Object.values(sessions).filter((s) => (s.kind === "chat") === chat), [sessions, chat]);
-  const groups = useMemo(() => (chat || rangement.hidden.includes("recents") ? [] : groupSessions(list, projects, rangement)), [list, projects, chat, rangement]);
+  // « À suivre » : les agents qui ne sont pas au repos, sortis de leur section tant qu'ils ont quelque chose à dire (demandé le 29/12).
+  const suivables = useMemo(() => (chat ? [] : list.filter((s) => !s.archived)), [list, chat]);
+  const { ids: suivis, etats: suiviEtats, main: mainListe } = useASuivre(suivables, (s) => rowLabel(s, projects));
+  const suivisCle = suivis.join();
+  const reste = useMemo(() => {
+    const partis = new Set(suivisCle.split(","));
+    return list.filter((s) => !partis.has(s.id));
+  }, [list, suivisCle]);
+  const groups = useMemo(() => {
+    if (chat || rangement.hidden.includes("recents")) return [];
+    const tous = groupSessions(list, projects, rangement);
+    const ici = groupSessions(reste, projects, rangement);
+    return (rangement.group === "dossier" ? avecVides(ici, tous) : ici).map((g) => ({ ...g, etat: groupState(tous.find((t) => t.name === g.name) ?? g) }));
+  }, [list, reste, projects, chat, rangement]);
   // Les conversations : la plus récente d'abord, tant que l'humain n'a pas choisi un autre tri.
   const chats = useMemo(() => (chat ? (isDefault(rangement) ? chatRows(list) : chatRows(list).filter((r) => rangement.launched || !r.s.parentId).sort(compare(rangement))) : []), [list, chat, rangement]);
-  const pinned = useMemo(() => pinnedRows(list, projects), [list, projects]);
+  const pinned = useMemo(() => pinnedRows(reste, projects), [reste, projects]);
   const shelved = useMemo(() => (rangement.hidden.includes("archives") ? [] : archivedRows(list, projects)), [list, projects, rangement]);
   // Les sections de l'humain, dans leur ordre, chacune avec ses sessions en arbre (onglet Code seulement).
-  const ranged = useMemo(() => (chat ? [] : sections.filter((sec) => !rangement.hidden.includes(sec.id)).map((sec) => ({ sec, rows: sectionRows(list, sec.id, rangement) }))), [list, sections, chat, rangement]);
+  const ranged = useMemo(() => (chat ? [] : sections.filter((sec) => !rangement.hidden.includes(sec.id)).map((sec) => ({ sec, rows: sectionRows(reste, sec.id, rangement), tous: sectionRows(list, sec.id, rangement) }))), [list, reste, sections, chat, rangement]);
   const [shelf, setShelf] = useState(false);
   // La session qu'on rattache sous une autre : le dialogue de choix est ouvert pour elle.
   const [attaching, setAttaching] = useState<SessionSummary | null>(null);
@@ -114,11 +217,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [more, setMore] = useState<string[]>([]);
   const [hoverFamily, setHoverFamily] = useState<string | null>(null);
   const fresh = (s: SessionSummary) => unread(s, seen, s.id === activeId || s.id === splitId);
-  // La ligne ouverte depuis « À suivre » y reste tant qu'on la regarde.
-  const [held, setHeld] = useState<string | null>(null);
-  const follow = chat ? [] : followRows(list, projects, fresh, held === activeId ? held : null);
-  const followed = new Set(follow.map((r) => r.s.id));
-  const elsewhere = (r: Row) => !followed.has(r.s.id);
   const needsEye = (r: Row) => r.s.id === activeId || r.s.id === splitId || r.s.status !== "idle" || fresh(r.s);
   const folded = (key: string, rows: Row[]) => {
     const all = more.includes(key);
@@ -165,7 +263,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
     if (ratio > 0.7) return "after";
     return "inside";
   };
-  const row = (r: Row, opts: { beside?: boolean; tree?: TreeMeta; activeFamily?: string | null } = {}) => {
+  const row = (r: Row, opts: { beside?: boolean; tree?: TreeMeta; activeFamily?: string | null; suivi?: { etat: Etat; section: string }; section?: string } = {}) => {
     const dropPos: "before" | "inside" | "after" | null =
       dragging && dragging !== r.s.id
         ? over === `s:${r.s.id}:before`
@@ -189,6 +287,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         side={r.s.id === splitId}
         fresh={fresh(r.s)}
         meta={rangement.meta}
+        suivi={opts.suivi}
+        section={opts.section}
         // Glisser une session : haut/bas de la cible = réordonner ; milieu = ranger dessous.
         drag={
           r.s.kind === "chat"
@@ -201,6 +301,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                   setDragging(r.s.id);
                 },
                 onDragEnd: () => (setDragging(null), setOver(null)),
+                // « À suivre » a son ordre à elle : on y prend une session pour la ranger ailleurs, on n'y range rien.
+                ...(opts.suivi ? {} : {
                 onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
                   if (!has(e, DRAG_SESSION)) return;
                   e.preventDefault();
@@ -225,6 +327,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                   if (mode === "inside") dropSession({ kind: "session", id: r.s.id })(id);
                   else reorderSession(id, r.s.id, mode);
                 },
+                }),
               }
         }
         dropPos={dropPos}
@@ -235,7 +338,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           const h = e ? how(e) : "one";
           if (h === "one") {
             if (picked.sel.length) clearPick();
-            setHeld(followed.has(r.s.id) ? r.s.id : null);
             select(r.s.id);
           } else pickRow(r.s.id, h, order());
         }}
@@ -289,11 +391,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         <div className="flex items-center rounded-full border border-line bg-raised shadow-sm">
           {/* La consommation, dès l'accueil : pas besoin d'ouvrir une session pour la voir. */}
           <UsageGauge />
-          {tab !== "pages" && <RangementMenu className="h-11 w-11 rounded-full text-ink" />}
-          <button onClick={onSearch} aria-label="Rechercher" className="grid h-11 w-11 place-items-center rounded-full text-ink">
+          {tab !== "pages" && tab !== "atelier" && <RangementMenu className="h-11 w-11 rounded-full text-ink" />}
+          <button onClick={onSearch} {...aide("rechercher")} aria-label="Rechercher" className="grid h-11 w-11 place-items-center rounded-full text-ink">
             <Glyph d="M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.5 10.5l3 3" size={20} />
           </button>
-          <button onClick={() => set({ sheet: "settings" })} aria-label="Réglages" className="grid h-11 w-11 place-items-center rounded-full text-ink">
+          <BoutonAide className="h-11 px-2.5 rounded-full text-ink" />
+          <button onClick={() => set({ sheet: "settings" })} {...aide("reglages")} aria-label="Réglages" className="grid h-11 w-11 place-items-center rounded-full text-ink">
             <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
               <circle cx="4.5" cy="10" r="1.5" fill="currentColor" />
               <circle cx="10" cy="10" r="1.5" fill="currentColor" />
@@ -302,7 +405,8 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           </button>
         </div>
       </div>
-      <h1 className="px-5 pt-4 pb-1 text-3xl font-medium tracking-tight md:hidden">{TAB_NAME[tab]}</h1>
+      {/* L'Atelier porte son titre dans sa page, qui défile avec elle : un second au-dessus le répétait. */}
+      {(tab !== "atelier" || poste) && <h1 className="px-5 pt-4 pb-1 text-3xl font-medium tracking-tight md:hidden">{TAB_NAME[tab]}</h1>}
 
       {/* Sur grand écran, comme l'app Claude : le nom, puis les onglets en petite pilule d'icônes (leur nom au survol). Au téléphone, en bas de l'écran. */}
       <div className="hidden min-w-0 items-center gap-2 overflow-hidden px-3.5 pt-4 pb-2 md:flex">
@@ -310,9 +414,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <HudWord logo={logo} height={22} />
         </span>
         <div role="tablist" aria-label="Onglets" className="ml-auto flex shrink-0 rounded-lg border border-line/60 bg-bg/70 p-0.5">
-          {TABS.map((t) => (
+          {ONGLETS_TRAVAIL.map((t) => (
             <button
               key={t}
+              {...cibleOnglet(t)}
               role="tab"
               aria-selected={tab === t}
               aria-label={TAB_NAME[t]}
@@ -320,7 +425,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               onClick={() => set({ tab: t })}
               className={`grid h-6 w-8 place-items-center rounded-md transition-all ${
                 tab === t
-                  ? "border border-transparent bg-sel text-accent-text"
+                  ? "border border-transparent bg-accent/22 text-accent-text"
                   : "border border-transparent text-muted hover:text-ink"
               }`}
             >
@@ -328,11 +433,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </button>
           ))}
         </div>
-        <UsageGauge className="-mr-1 shrink-0 hover:bg-hover" />
+        {!poste && <UsageGauge className="-mr-1 shrink-0 hover:bg-hover" />}
       </div>
+      {chat && <EnTeteConversations />}
       <div className="hidden min-w-0 overflow-hidden px-2 pb-2 md:block">
-        {/* Bascule Local (ce PC) ↔ Remote Control (poste HUD distant). */}
-        {(() => {
+        {/* Bascule Local (ce PC) ↔ Remote Control (poste HUD distant) ; les conversations disent leur poste en tête. */}
+        {!chat && (() => {
           const activeHost = remoteHosts.find((h) => h.id === activeHostId) ?? null;
           const primaryRemote = activeHost ?? remoteHosts[0] ?? null;
           return (
@@ -363,7 +469,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                     : "border border-transparent text-muted hover:text-ink"
                 }`}
               >
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeHostId ? "bg-accent" : primaryRemote ? "bg-muted/50" : "bg-white/20"}`} />
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${poste ? (poste.etat === "connexion" ? "bg-muted" : "bg-bad") : activeHostId ? "bg-accent" : primaryRemote ? "bg-muted/50" : "bg-muted/40"}`} />
                 <span className="truncate">{primaryRemote ? primaryRemote.name : "Remote"}</span>
               </button>
               <button
@@ -380,9 +486,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </div>
           );
         })()}
-        {tab !== "pages" ? (
+        {tab === "atelier" ? null : tab !== "pages" ? (
           <div className="flex min-w-0 items-center gap-0.5">
-            <button onClick={() => start(chat)} className={ACTION}>
+            <button data-aide="nouvelle-session" onClick={() => start(chat)} disabled={Boolean(poste)} className={`${ACTION} disabled:pointer-events-none disabled:opacity-50`}>
               {/* Le crayon dans un carré de l'app Claude. */}
               <Glyph d="M13.5 8.5v3.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h3.5M11.8 2.2l2 2L8.6 9.4l-2.6.6.6-2.6z" plain />
               <span className="min-w-0 truncate">{chat ? "Nouvelle conversation" : "Nouvelle session"}</span>
@@ -390,6 +496,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <button
               type="button"
               onClick={onSearch}
+              {...aide("rechercher")}
               title="Rechercher (Ctrl+K)"
               aria-label="Rechercher (Ctrl+K)"
               className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
@@ -402,55 +509,69 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <RangementMenu className="h-9 w-9 shrink-0" />
           </div>
         ) : (
-          <button onClick={onSearch} className={ACTION}>
+          <button onClick={onSearch} className={ACTION} {...aide("rechercher")}>
             <Glyph d="M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.5 10.5l3 3" />
             <span className="min-w-0 truncate">Rechercher</span>
             <kbd className="ml-auto shrink-0 font-mono text-2xs text-muted">Ctrl K</kbd>
           </button>
         )}
+        {/* Toujours ici, sous « Nouvelle session » : l'humain y tient (28/12), même si l'Atelier sait aussi en créer un. */}
         {tab === "code" && (
-          <button onClick={() => set({ sheet: "create_agent" })} className={ACTION}>
+          <button onClick={() => set({ sheet: "create_agent" })} data-aide="creer-agent" disabled={Boolean(poste)} className={`${ACTION} disabled:pointer-events-none disabled:opacity-50`}>
             <Glyph d="M8 3.5v9M3.5 8h9" />
             <span className="min-w-0 truncate">Créer agent / équipe</span>
           </button>
         )}
-        {tab === "code" && (
-          <>
-            <button onClick={() => set({ sheet: "atelier" })} className={ACTION}>
-              {/* Clé à molette pour Outils & Atelier */}
-              <Glyph d="M9.8 4.2a.67.67 0 0 0 0 .93l1.07 1.07a.67.67 0 0 0 .93 0l2.51-2.51a4 4 0 0 1-5.29 5.29l-4.61 4.61a1.41 1.41 0 0 1-2-2l4.61-4.61a4 4 0 0 1 5.29-5.29L9.8 4.2z" />
-              <span className="min-w-0 truncate">Outils & Atelier</span>
-            </button>
-            <button onClick={() => set({ sheet: "agents_memory" })} className={ACTION}>
-              {/* Cerveau pour Agents & Mémoire */}
-              <Glyph d="M8 3.2v9.6M8 4a2.2 2.2 0 0 0-4.1.6A2.1 2.1 0 0 0 2.5 6.6a2.2 2.2 0 0 0 .8 1.7 2.2 2.2 0 0 0-.3 2.3 2.1 2.1 0 0 0 2.1 1.5A2 2 0 0 0 8 11.8M8 4a2.2 2.2 0 0 1 4.1.6 2.1 2.1 0 0 1 1.4 2 2.2 2.2 0 0 1-.8 1.7 2.2 2.2 0 0 1 .3 2.3 2.1 2.1 0 0 1-2.1 1.5A2 2 0 0 1 8 11.8" />
-              <span className="min-w-0 truncate">Agents & Mémoire</span>
-            </button>
-            <button onClick={() => set({ sheet: "benchmarks" })} className={ACTION}>
-              <Glyph d="M3 13V8.5M8 13V3.5M13 13V6.5" />
-              <span className="min-w-0 truncate">Benchmark Modèles</span>
-            </button>
-          </>
-        )}
       </div>
-      {tab === "pages" ? (
+      {poste ? (
+        <div className="min-h-0 flex-1 max-md:hidden" />
+      ) : tab === "pages" ? (
         <Pages />
+      ) : tab === "atelier" ? (
+        <AtelierSommaire />
       ) : (
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-48">
+      <Glissement cle={suivisCle} main={mainListe} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-48">
         <QuotaResumeBanner />
-        {groups.length === 0 && chats.length === 0 && pinned.length === 0 && shelved.length === 0 && ranged.every((x) => x.rows.length === 0) && (
+        {suivis.length > 0 && (() => {
+          const ferme = collapsed.includes(SUIVI_CLE);
+          const { montres, caches } = more.includes(SUIVI_CLE) ? { montres: suivis, caches: 0 } : repliSuivi(suivis, suiviEtats, [activeId, splitId]);
+          const attendent = suivis.filter((id) => attendHumain(suiviEtats[id]!)).length;
+          return (
+            // Sans bloc : ce sont ses cartes, ceux qui attendent l'humain, qui la détachent des sections (Designer, 29/12, variante D).
+            <section data-section="À suivre" className="mb-[18px]">
+              <button onClick={() => toggleGroup(SUIVI_CLE)} {...aide("a-suivre")} aria-expanded={!ferme} className="flex min-h-8 w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[15px] leading-5 font-semibold text-ink max-md:text-[17px] transition-colors hover:bg-hover">
+                <span className="truncate">À suivre</span>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className={`shrink-0 text-muted transition-transform ${ferme ? "-rotate-90" : ""}`}>
+                  <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                {attendent > 0 ? (
+                  <span className="ml-auto grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--accent)_16%,var(--raised))] px-1.5 text-2xs font-semibold text-accent-text tabular-nums" role="img" aria-label={attendent > 1 ? `${attendent} agents t'attendent` : "un agent t'attend"}>
+                    {attendent}
+                  </span>
+                ) : (
+                  <span className="ml-auto text-2xs font-normal text-muted tabular-nums">{suivis.length}</span>
+                )}
+              </button>
+              {!ferme && (
+                <div className="mt-1.5 flex flex-col items-stretch gap-1.5">
+                  {montres.map((id) => row({ s: sessions[id]!, label: rowLabel(sessions[id]!, projects) }, { suivi: { etat: suiviEtats[id]!, section: origine(sessions[id]!, sections, projects) } }))}
+                  {(caches > 0 || more.includes(SUIVI_CLE)) && (
+                    <button onClick={() => setMore(caches > 0 ? [...more, SUIVI_CLE] : more.filter((k) => k !== SUIVI_CLE))} className="ml-[27px] self-start rounded-md px-2 py-0.5 text-2xs text-muted hover:bg-hover hover:text-ink max-md:min-h-11">
+                      {caches > 0 ? `Afficher plus (${caches})` : "Afficher moins"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })()}
+        {suivis.length === 0 && groups.length === 0 && chats.length === 0 && pinned.length === 0 && shelved.length === 0 && ranged.every((x) => x.rows.length === 0) && (
           <p className="px-3 py-6 text-sm text-muted">{chat ? "Aucune conversation pour l'instant. Une conversation ne touche à aucun projet : l'agent répond, et n'écrit que ses propres pages." : "Aucune session pour l'instant."}</p>
         )}
-        {follow.length > 0 && (
-          <section className="mb-3">
-            <h2 className={SECTION}>À suivre</h2>
-            {follow.map((r) => row(r))}
-          </section>
-        )}
-        {pinned.filter(elsewhere).length > 0 && (
-          <section className="mb-3">
-            <h2 className={SECTION}>Épinglées</h2>
-            {pinned.filter(elsewhere).map((r) => row(r))}
+        {pinned.length > 0 && (
+          // Pas de titre : le double chevron le dit, et chacun porte à droite sa vraie section.
+          <section className="mb-3" aria-label="Gardés en haut">
+            {pinned.map((r) => row(r, { section: r.s.kind === "chat" ? undefined : origine(r.s, sections, projects) }))}
           </section>
         )}
         {chats.length > 0 && (
@@ -460,10 +581,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           </section>
         )}
         {/* Les sections, en blocs étagés subtils quand elles sont ouvertes, compactes quand repliées. */}
-        {ranged.map(({ sec, rows: all }) => {
-          const rows = all.filter(elsewhere);
-          if (rows.length === 0) return null; // une section vide ne prend pas de place (elle se gère dans les réglages)
-          const state = rowsState(rows);
+        {ranged.map(({ sec, rows, tous }) => {
+          if (tous.length === 0) return null; // une section vide ne prend pas de place (elle se gère dans les réglages)
+          // Tous ses agents sont « à suivre » : elle garde son en-tête, avec 0. Repliée, elle dit encore que l'un d'eux attend.
+          const state = rowsState(tous);
           return (
             <section
               key={sec.id}
@@ -492,19 +613,17 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                   <span className="ml-auto text-2xs font-normal text-muted tabular-nums">{rows.length}</span>
                 )}
               </button>
-              {!sec.collapsed && <div className="mt-0.5">{folded("s:" + sec.id, rows)}</div>}
+              {!sec.collapsed && rows.length > 0 && <div className="mt-0.5">{folded("s:" + sec.id, rows)}</div>}
             </section>
           );
         })}
         <div className={over === "recents" ? LIT : ""} {...zone("recents", DRAG_SESSION, dropSession({ kind: "recents" }))}>
         {ranged.some((x) => x.rows.length > 0) && (groups.length > 0 || dragging) && <h2 className={SECTION}>Récents{dragging && groups.length === 0 ? " — lâcher ici pour sortir de la section" : ""}</h2>}
-        {groups.map((all) => {
-          const g = { ...all, rows: all.rows.filter(elsewhere) };
-          if (g.rows.length === 0) return null;
+        {groups.map((g) => {
           // Sans groupes : une seule liste, sans en-tête.
           if (!g.name) return <section key="tout" className="mb-3">{folded("g:", g.rows)}</section>;
           const closed = collapsed.includes(g.name);
-          const state = groupState(g);
+          const state = g.etat;
           return (
             <section key={g.name} className={closed ? "mb-1" : "mb-2.5 rounded-xl border border-line/70 bg-raised/55 p-1"}>
               <button onClick={() => toggleGroup(g.name)} aria-expanded={!closed} className={`flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors hover:bg-hover hover:text-ink ${closed ? "text-muted" : "text-ink/80"}`}>
@@ -519,7 +638,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                   <span className="ml-auto text-2xs font-normal text-muted tabular-nums">{g.rows.length}</span>
                 )}
               </button>
-              {!closed && <div className="mt-0.5">{folded("g:" + g.name, g.rows)}</div>}
+              {!closed && g.rows.length > 0 && <div className="mt-0.5">{folded("g:" + g.name, g.rows)}</div>}
             </section>
           );
         })}
@@ -537,15 +656,16 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             {shelf && <div className="mt-0.5">{shelved.map((r) => row(r, { beside: false }))}</div>}
           </section>
         )}
-      </div>
+      </Glissement>
       )}
+      <LigneConversations icone={<TabIcon t="chat" size={16} />} />
       <div className="hidden items-center gap-1 border-t border-line px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-meta text-muted md:flex">
         {/* La ligne du compte, comme au pied de l'app Claude : le service, son état, et les réglages. */}
-        <button className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover hover:text-ink" onClick={() => set({ sheet: "settings" })} title="Paramètres de HUD (Ctrl+,)" aria-label={`Paramètres de HUD — service ${connected ? "relié" : "injoignable"}`}>
+        <button data-aide="reglages" className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover hover:text-ink" onClick={() => set({ sheet: "settings" })} title="Paramètres de HUD (Ctrl+,)" aria-label={`Paramètres de HUD — service ${poste ? "non relié" : connected ? "relié" : "injoignable"}`}>
           {/* La marque quand le service répond ; une pastille rouge qui bat quand il ne répond plus. */}
-          {connected ? <img src={`/logo/hud-large-icone-petite.svg?v=${ICONES_V}`} alt="" width={24} height={24} className="h-6 w-6 shrink-0" /> : <span className="dot-live h-6 w-6 shrink-0 rounded-full bg-bad" aria-hidden />}
+          {connected || poste ? <img src={`/logo/hud-${logo}-icone-petite.svg?v=${ICONES_V}`} alt="" width={24} height={24} className="h-6 w-6 shrink-0" /> : <span className="dot-live h-6 w-6 shrink-0 rounded-full bg-bad" aria-hidden />}
           <span className="min-w-0 truncate text-ink">HUD</span>
-          <span className="shrink-0">· {connected ? "relié" : "injoignable"}</span>
+          <span className="shrink-0">· {poste ? (poste.etat === "connexion" ? "connexion" : "non relié") : connected ? "relié" : "injoignable"}</span>
           <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden className="ml-auto shrink-0 text-muted">
             <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
             <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.9" />
@@ -560,15 +680,16 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           </button>
         )}
       </div>
-      {tab !== "pages" && <StartBar chat={chat} />}
+      {tab !== "pages" && tab !== "atelier" && <StartBar chat={chat} />}
       <TabBar />
       {attaching && <AttachDialog s={attaching} onClose={() => setAttaching(null)} />}
     </nav>
   );
 }
 
-const TABS: Tab[] = ["code", "chat", "pages"];
-const TAB_NAME: Record<Tab, string> = { code: "Code", chat: "Conversations", pages: "Pages" };
+/** L'identifiant sous lequel l'aide éclaire un onglet. */
+const cibleOnglet = (t: Tab) => (t === "chat" ? aide("conversations") : t === "atelier" ? aide("atelier") : {});
+const TAB_NAME: Record<Tab, string> = { code: "Code", chat: "Conversations", pages: "Pages", atelier: "Atelier" };
 /**
  * Les icônes des onglets, pleines comme celles de l'app Claude (grille de 24) :
  * le code dans un carré, une bulle, deux pages l'une sur l'autre. Les creux sont
@@ -609,30 +730,38 @@ function TabIcon({ t, size = 24 }: { t: Tab; size?: number }) {
           <rect x="3.5" y="6.5" width="12" height="15" rx="2.6" fill="currentColor" transform="rotate(-8 9.5 14)" />
         </>
       )}
+      {/* La clé de l'atelier (Designer, 28/12), du même poids que les trois autres. */}
+      {t === "atelier" && (
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      )}
     </svg>
   );
 }
 
 /**
- * Au téléphone, en bas de l'écran : les trois onglets en icônes seules, posées
- * sur le fond comme dans l'app Claude ; l'onglet ouvert sur une pastille.
+ * Au téléphone, en bas de l'écran : les trois onglets de travail, un trait, puis
+ * les conversations ; l'icône et son nom dessous, l'onglet ouvert en ambre (Designer, 28/12).
  */
 function TabBar() {
-  const { tab, set } = useStore();
+  const { tab, set } = usePick("tab", "set");
   return (
-    <div role="tablist" aria-label="Onglets" className="absolute inset-x-0 bottom-0 z-10 grid grid-cols-3 bg-surface px-8 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden">
-      {TABS.map((t) => (
-        <button
-          key={t}
-          role="tab"
-          aria-selected={tab === t}
-          aria-label={TAB_NAME[t]}
-          title={TAB_NAME[t]}
-          onClick={() => set({ tab: t })}
-          className={`mx-auto grid h-12 w-20 place-items-center rounded-full transition-colors ${tab === t ? "bg-ink/10 text-ink" : "text-muted active:text-ink"}`}
-        >
-          <TabIcon t={t} size={26} />
-        </button>
+    <div role="tablist" aria-label="Onglets" className="absolute inset-x-0 bottom-0 z-10 grid grid-cols-[1fr_1fr_1fr_14px_1.25fr] border-t border-line bg-surface px-1.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden">
+      {[...ONGLETS_TRAVAIL, "chat" as const].map((t) => (
+        <Fragment key={t}>
+          {t === "chat" && <span aria-hidden className="h-[30px] w-px self-center justify-self-center bg-line" />}
+          <button
+            {...cibleOnglet(t)}
+            role="tab"
+            aria-selected={tab === t}
+            aria-label={TAB_NAME[t]}
+            title={TAB_NAME[t]}
+            onClick={() => set({ tab: t })}
+            className={`flex min-w-0 flex-col items-center gap-[3px] text-[11px] font-medium transition-colors ${tab === t ? "text-accent-text" : "text-muted active:text-ink"}`}
+          >
+            <TabIcon t={t} size={22} />
+            <span className="max-w-full truncate">{TAB_NAME[t]}</span>
+          </button>
+        </Fragment>
       ))}
     </div>
   );
@@ -640,16 +769,23 @@ function TabBar() {
 
 /** L'onglet « Pages » : les pages écrites par les agents, regroupées par projet / sous-projet, les plus récentes d'abord. */
 function Pages() {
-  const { pages, loadPages, sessions, openPage, activeId, viewing, projects } = useStore();
+  const { pages, pagesPartielles, loadPages, sessions, openPage, activeId, viewing, projects } = usePick("pages", "pagesPartielles", "loadPages", "sessions", "openPage", "activeId", "viewing", "projects");
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   // La liste se relit à l'ouverture de l'onglet et à chaque fin de tour d'un agent.
   const beat = useMemo(() => Object.values(sessions).map((s) => s.status).join(), [sessions]);
   useEffect(() => void loadPages(), [loadPages, beat]);
+  // Le service range encore les anciennes sessions : on relit jusqu'à ce que la liste soit complète.
+  useEffect(() => {
+    if (!pagesPartielles) return;
+    const t = setInterval(() => void loadPages(), 3000);
+    return () => clearInterval(t);
+  }, [pagesPartielles, loadPages]);
   const groups = useMemo(() => (pages ? groupPages(pages, sessions, projects) : []), [pages, sessions, projects]);
   if (pages === null) return <p className="px-5 py-6 text-sm text-muted">Lecture…</p>;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-24">
-      {pages.length === 0 && <p className="px-3 py-6 text-sm text-muted">Aucune page pour l'instant. Quand un agent écrit une page HTML ou un artefact, elle apparaît ici, et s'ouvre sans quitter HUD.</p>}
+      {pagesPartielles && <p className="px-3 py-2 text-xs text-muted">HUD range encore les anciennes sessions : la liste se complète.</p>}
+      {pages.length === 0 && !pagesPartielles && <p className="px-3 py-6 text-sm text-muted">Aucune page pour l'instant. Quand un agent écrit une page HTML ou un artefact, elle apparaît ici, et s'ouvre sans quitter HUD.</p>}
       {groups.map((g) => {
         const isClosed = Boolean(closed[g.id]);
         return (
@@ -706,11 +842,12 @@ const SECTION = "px-3 py-1.5 text-meta text-muted max-md:px-3 max-md:pt-4 max-md
  * « + » ouvre l'écran où choisir.
  */
 function StartBar({ chat }: { chat: boolean }) {
-  const { start, send, projects, draftCwd, providers, draftProvider } = useStore();
+  const { start, send, projects, draftCwd, providers, draftProvider } = usePick("start", "send", "projects", "draftCwd", "providers", "draftProvider");
   const [text, setText] = useState("");
   const where = chat ? null : (projects.find((p) => p.path === draftCwd)?.name ?? null);
   const who = providers.find((p) => p.id === draftProvider)?.name ?? null;
   const label = chat ? "Nouvelle conversation" : "Démarrer une session";
+  const { aucun } = useServices();
   const go = () => {
     const t = text.trim();
     if (!t) return;
@@ -719,15 +856,16 @@ function StartBar({ chat }: { chat: boolean }) {
     void send(t);
   };
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(3.25rem+max(0.5rem,env(safe-area-inset-bottom)))] bg-gradient-to-t from-surface from-60% to-transparent px-3 pt-8 pb-3 md:hidden">
+    // Le bouton plein repose sur un fond opaque, jusque sous la barre du bas : la liste ne se lit pas au travers.
+    <div className={`pointer-events-none absolute inset-x-0 px-3 md:hidden ${aucun ? "bottom-0 bg-surface pt-3 pb-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))]" : "bottom-[calc(3.25rem+max(0.5rem,env(safe-area-inset-bottom)))] bg-gradient-to-t from-surface from-60% to-transparent pt-8 pb-3"}`}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           go();
         }}
-        className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-line bg-raised p-1.5 shadow-lg"
+        className={`pointer-events-auto flex items-center gap-1.5 rounded-full border border-line bg-raised p-1.5 shadow-lg ${aucun ? "hidden" : ""}`}
       >
-        <button type="button" onClick={() => start(chat)} aria-label={chat ? "Nouvelle conversation : choisir l'agent" : "Nouvelle session : choisir l'agent et le dossier"} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-surface text-ink">
+        <button type="button" {...aide("nouvelle-session")} onClick={() => start(chat)} aria-label={chat ? "Nouvelle conversation : choisir l'agent" : "Nouvelle session : choisir l'agent et le dossier"} className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-surface text-ink">
           <Glyph d="M8 3.5v9M3.5 8h9" size={20} />
         </button>
         <input
@@ -743,6 +881,12 @@ function StartBar({ chat }: { chat: boolean }) {
           <Glyph d="M8 12.5v-9M4.5 7 8 3.5 11.5 7" size={20} plain />
         </button>
       </form>
+      {/* Personne pour prendre la demande : la barre mène aux cartes de connexion. */}
+      {aucun && (
+        <button type="button" onClick={() => start(chat)} className="pointer-events-auto min-h-12 w-full rounded-full bg-ink px-5 text-base font-medium text-bg shadow-lg">
+          Connecter un service
+        </button>
+      )}
     </div>
   );
 }
@@ -781,22 +925,11 @@ function StatusDot({ s, fresh = false }: { s: SessionSummary; fresh?: boolean })
   return <span className="h-2 w-2 shrink-0 rounded-full bg-bad" role="img" aria-label="erreur" title="Erreur" />;
 }
 
-/** Micro-glyphe du moteur IA à droite de chaque agent : étoile Claude (ambre) ou Gemini (bleu). */
+/** Micro-glyphe du moteur IA à droite de chaque agent. */
 function StateIcon({ s }: { s: SessionSummary }) {
-  if (s.provider === "claude") {
-    return (
-      <span title="Claude (Anthropic)" className="hidden shrink-0 items-center text-accent/75 md:inline-flex">
-        <svg width="12" height="12" viewBox="0 0 16 16" role="img" aria-label="Claude">
-          <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" />
-        </svg>
-      </span>
-    );
-  }
   return (
-    <span title="Antigravity (Gemini)" className="hidden shrink-0 items-center text-live/85 md:inline-flex">
-      <svg width="12" height="12" viewBox="0 0 16 16" role="img" aria-label="Antigravity · Gemini">
-        <path d="M8 1.2C8.6 5.2 10.8 7.4 14.8 8c-4 .6-6.2 2.8-6.8 6.8-.6-4-2.8-6.2-6.8-6.8 4-.6 6.2-2.8 6.8-6.8z" fill="currentColor" />
-      </svg>
+    <span title={NOM[s.provider]} className="hidden shrink-0 items-center opacity-80 md:inline-flex">
+      <Marque service={s.provider} />
     </span>
   );
 }
@@ -814,7 +947,7 @@ async function attach(id: string, parentId: string | null): Promise<void> {
  * rattachées, elles se voient par leurs outils « cockpit » et s'écrivent.
  */
 function AttachDialog({ s, onClose }: { s: SessionSummary; onClose: () => void }) {
-  const { sessions, projects } = useStore();
+  const { sessions, projects } = usePick("sessions", "projects");
   const [q, setQ] = useState("");
   const [i, setI] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -860,12 +993,12 @@ function AttachDialog({ s, onClose }: { s: SessionSummary; onClose: () => void }
           aria-label="Chercher la session mère"
           className="w-full border-b border-line bg-transparent px-4 py-3 outline-none placeholder:text-muted"
         />
-        <ul className="max-h-80 overflow-y-auto p-1.5">
+        <ul className="max-h-80 overflow-x-hidden overflow-y-auto p-1.5">
           {options.length === 0 && <li className="px-3 py-3 text-sm text-muted">Aucune session à qui la rattacher.</li>}
           {options.map(({ x, label }, k) => (
             <li key={x.id}>
               <button onClick={() => pick(k)} onMouseEnter={() => setI(k)} className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm ${k === i ? "bg-surface" : ""}`}>
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: PROVIDER[x.provider].dot }} title={PROVIDER[x.provider].name} />
+                <Marque service={x.provider} />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
                 <span className="max-w-[45%] shrink-0 truncate text-xs text-muted">{label === x.title ? PROVIDER[x.provider].name : `${x.title} · ${PROVIDER[x.provider].name}`}</span>
               </button>
@@ -895,7 +1028,7 @@ function TreeBranches({ tree, lit }: { tree: TreeMeta; lit: boolean }) {
     <span
       aria-hidden
       className={`pointer-events-none absolute inset-y-0 left-0 transition-[color,filter] duration-150 ${
-        lit ? "text-accent" : "text-white/25"
+        lit ? "text-accent" : "text-muted/40"
       }`}
     >
       {/* Rails verticaux des colonnes ancêtres qui continuent sous cette ligne */}
@@ -945,7 +1078,7 @@ function TreeBranches({ tree, lit }: { tree: TreeMeta; lit: boolean }) {
   );
 }
 
-function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHover, active, side, fresh = false, meta = true, drag, dropPos = null, held = false, picked = false, onOpen, onAttach, onBeside, onRemove }: { s: SessionSummary; label: string; depth?: number; tree?: TreeMeta; familyLit?: boolean; onFamilyHover?: (id: string | null) => void; active: boolean; side: boolean; fresh?: boolean; meta?: boolean; drag?: React.HTMLAttributes<HTMLDivElement> & { draggable?: boolean }; dropPos?: "before" | "inside" | "after" | null; held?: boolean; picked?: boolean; onOpen: (e?: React.MouseEvent) => void; onAttach?: () => void; onBeside: (() => void) | null; onRemove: () => void }) {
+function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHover, active, side, fresh = false, meta = true, suivi, section, drag, dropPos = null, held = false, picked = false, onOpen, onAttach, onBeside, onRemove }: { s: SessionSummary; label: string; depth?: number; tree?: TreeMeta; familyLit?: boolean; onFamilyHover?: (id: string | null) => void; active: boolean; side: boolean; fresh?: boolean; meta?: boolean; suivi?: { etat: Etat; section: string }; section?: string; drag?: React.HTMLAttributes<HTMLDivElement> & { draggable?: boolean }; dropPos?: "before" | "inside" | "after" | null; held?: boolean; picked?: boolean; onOpen: (e?: React.MouseEvent) => void; onAttach?: () => void; onBeside: (() => void) | null; onRemove: () => void }) {
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(s.title);
   const statusBadges = useStore((st) => st.agentPrefs.statusBadges);
@@ -967,6 +1100,10 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
     setRenaming(false);
     if (next && next !== s.title) void useStore.getState().rename(s.id, next);
   };
+  // « À suivre » : qui attend l'humain est une carte, qui travaille une ligne nue ; même contour, rien ne bouge de l'une à l'autre.
+  const carte = suivi && attendHumain(suivi.etat);
+  const CARTE = "bg-[color-mix(in_srgb,var(--accent)_4%,var(--raised))]";
+  const fond = dropPos === "inside" ? "bg-accent/12" : picked ? "bg-sel" : active ? `${carte ? CARTE : ""} md:bg-sel` : side ? "bg-sel/70" : carte ? `${CARTE} md:hover:bg-[color-mix(in_srgb,var(--accent)_8%,var(--raised))]` : "md:hover:bg-hover";
   return (
     <div
       {...(renaming ? {} : drag)}
@@ -974,7 +1111,7 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
       onMouseLeave={onFamilyHover && tree?.familyId ? () => onFamilyHover(null) : undefined}
       // Lâcher une session dessus : elle s'allume, et deviendra sa fille. Celle qu'on tient pâlit.
       title={drag && !renaming ? "Glisser haut/bas pour réordonner, au centre pour rattacher dessous" : undefined}
-      className={`group relative rounded-md ${dropPos === "inside" ? "bg-accent/12" : picked ? "bg-sel" : active ? "md:bg-sel" : side ? "bg-sel/70" : "md:hover:bg-hover"} ${held ? "opacity-50" : ""}`}
+      className={`group relative ${suivi ? `rounded-xl border ${carte ? "border-line" : "border-transparent"}` : "rounded-md"} ${fond} ${held ? "opacity-50" : ""}`}
       style={indentPx ? { paddingLeft: `${indentPx}px` } : undefined}
       data-depth={depth || undefined}
       data-sid={s.id}
@@ -1024,14 +1161,38 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
             onMouseDown={(e) => e.shiftKey && e.preventDefault()}
             aria-current={active ? "true" : undefined}
             aria-pressed={picked || undefined}
-            className="block w-full px-2.5 text-left active:bg-sel max-md:min-h-11 max-md:px-3 max-md:py-2.5 max-md:pr-12 md:min-h-[28px] md:py-[5px] md:pr-14"
+            className={`block w-full rounded-[inherit] px-2.5 text-left active:bg-sel max-md:min-h-11 max-md:px-3 max-md:py-2.5 md:min-h-[28px] md:py-[5px] ${suivi ? "" : "max-md:pr-12 md:pr-14"}`}
           >
-            <span className="flex items-center gap-2">
-              <StatusDot s={s} fresh={fresh} />
-              <span className="truncate text-[13px] leading-snug max-md:text-base">{label}</span>
-            </span>
+            {suivi && (
+              <span className="flex items-center gap-2.5">
+                <span className="grid w-3.5 shrink-0 place-items-center">
+                  {suivi.etat === "lu" ? <Trait d={D.ok} taille={12} className="text-muted" /> : <StatusDot s={s} fresh={suivi.etat === "fini"} />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="min-w-0 truncate text-[13px] leading-snug max-md:text-base">{label}</span>
+                    {s.pinned && <Garde />}
+                  </span>
+                  <span className="flex items-baseline gap-2 text-[11px] leading-tight max-md:text-sm">
+                    <span className={`shrink-0 ${MOTS[suivi.etat].ton}`}>{MOTS[suivi.etat].texte}</span>
+                    {/* La section d'origine se coupe la première, et laisse la place au « … » de la ligne survolée. */}
+                    <span className={`ml-auto min-w-0 truncate text-muted md:group-focus-within:invisible md:group-hover:invisible ${active ? "md:invisible" : ""}`}>{suivi.section}</span>
+                  </span>
+                </span>
+              </span>
+            )}
+            {!suivi && (
+              <span className="flex items-center gap-2">
+                <StatusDot s={s} fresh={fresh} />
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span className="min-w-0 truncate text-[13px] leading-snug max-md:text-base">{label}</span>
+                  {s.pinned && <Garde />}
+                  {section && <span className={`ml-auto max-w-[50%] shrink-0 truncate pl-2 text-[11px] text-muted max-md:text-sm md:group-focus-within:invisible md:group-hover:invisible ${active ? "md:invisible" : ""}`}>{section}</span>}
+                </span>
+              </span>
+            )}
             {/* Sous le nom : ce que la session attend ; sinon son aperçu si présent et non vide. */}
-            {(meta || waiting) && sub && (
+            {!suivi && (meta || waiting) && sub && (
               <>
                 <span className={`hidden truncate text-[11px] leading-tight md:block ${hasDot ? "pl-4" : ""} ${waiting ? "font-medium text-accent-text" : "text-muted/80"}`}>{sub}</span>
                 <span className={`block truncate text-sm md:hidden ${hasDot ? "pl-4" : ""} ${waiting ? "font-medium text-accent-text" : "text-muted"}`}>{said || s.preview || (named ? "" : s.title)}</span>
@@ -1039,29 +1200,32 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
             )}
           </button>
           <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 max-md:right-4">
-            <StateIcon s={s} />
+            {!suivi && <StateIcon s={s} />}
           </span>
-          {/* Le « … » de l'app Claude, sur la ligne survolée ou ouverte : renommer, à côté, épingler, archiver, supprimer. */}
-          <span className={`absolute inset-y-0 right-7 hidden items-center md:group-focus-within:flex md:group-hover:flex md:has-[[aria-expanded=true]]:flex ${active ? "md:flex" : ""}`}>
+          {/* Le « … » de l'app Claude, sur la ligne survolée ou ouverte : renommer, à côté, garder en haut, archiver, supprimer. */}
+          <span className={`absolute inset-y-0 ${suivi ? "right-1.5" : "right-7"} hidden items-center md:group-focus-within:flex md:group-hover:flex md:has-[[aria-expanded=true]]:flex ${active ? "md:flex" : ""}`}>
             <MoreMenu
               label={`Actions sur ${label} — ${s.title}`}
               className="grid h-6 w-6"
               items={[
-                { label: "Renommer", run: startRename },
-                ...(onBeside ? [{ label: side ? "Fermer la vue à côté" : "Ouvrir à côté", run: onBeside }] : []),
-                { label: s.pinned ? "Désépingler" : "Épingler en tête de la liste", run: () => void useStore.getState().pin(s.id, !s.pinned) },
+                { label: "Renommer", icone: "renommer", run: startRename },
+                ...(s.kind === "chat" ? [] : [{ label: "Réglages de l'agent…", icone: "reglages" as const, run: () => useStore.getState().set({ sheet: "agent", reglagesAgent: { cwd: s.cwd, partie: null } }) }]),
+                ...(s.kind === "chat" ? [] : [entreeRedemarrer(s, label)]),
+                ...(onBeside ? [{ label: side ? "Fermer la vue à côté" : "Ouvrir à côté", icone: side ? ("fermer" as const) : ("acote" as const), run: onBeside }] : []),
+                { label: s.pinned ? "Ne plus garder en haut" : "Garder en haut", icone: "garder", run: () => void useStore.getState().pin(s.id, !s.pinned) },
                 // Une seule entrée « Déplacer vers › » avec sous-menu des sections + création inline.
                 ...(s.kind === "chat"
                   ? []
                   : [
                       {
                         label: "Déplacer vers",
+                        icone: "deplacer" as const,
                         submenu: [
                           ...useStore
                             .getState()
                             .sections.filter((x) => x.id !== s.sectionId)
                             .map((x) => ({ label: x.name, run: () => void move(s.id, x.id) })),
-                          ...(s.sectionId ? [{ label: "Sortir de la section", run: () => void move(s.id, null) }] : []),
+                          ...(s.sectionId ? [{ label: "Sortir de la section", icone: "sortir" as const, run: () => void move(s.id, null) }] : []),
                         ],
                         createAction: {
                           label: "Nouvelle section",
@@ -1080,10 +1244,10 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
                       },
                     ]),
                 // Rattacher sous une autre session (de n'importe quel agent) : elles deviennent mère et fille, et peuvent se parler.
-                ...(s.kind === "chat" || !onAttach ? [] : [{ label: s.parentId ? "Rattacher à une autre session…" : "Rattacher à une session…", run: onAttach }]),
-                ...(s.parentId ? [{ label: "Détacher de sa session mère", run: () => void attach(s.id, null) }] : []),
-                { label: s.archived ? "Ressortir des archives" : "Archiver", run: () => void useStore.getState().archive(s.id, !s.archived) },
-                { label: "Supprimer", danger: true, confirm: "Supprimer pour de bon ?", run: onRemove },
+                ...(s.kind === "chat" || !onAttach ? [] : [{ label: s.parentId ? "Rattacher à une autre session…" : "Rattacher à une session…", icone: "rattacher" as const, run: onAttach }]),
+                ...(s.parentId ? [{ label: "Détacher de sa session mère", icone: "detacher" as const, run: () => void attach(s.id, null) }] : []),
+                { label: s.archived ? "Ressortir des archives" : "Archiver", icone: s.archived ? "ressortir" : "archiver", run: () => void useStore.getState().archive(s.id, !s.archived) },
+                { label: "Supprimer", icone: "supprimer", danger: true, confirm: "Supprimer pour de bon ?", run: onRemove },
               ]}
             />
           </span>
@@ -1108,84 +1272,25 @@ function splitDiff(diff: string): { path: string; lines: string[] }[] {
   return files;
 }
 
-/** La copie isolée d'une session : ce qu'il reste à valider, puis à pousser pour proposer la fusion. */
-function Isolated({ session, state, onDone }: { session: SessionSummary; state: GitState; onDone: () => void }) {
-  const { commit, publish } = useStore();
-  const w = session.worktree!;
-  const s = state.worktree!;
-  const step = nextStep(s);
-  const [message, setMessage] = useState(() => commitHint(session.title));
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<{ remote: string; url: string | null } | null>(null);
-  const turn = session.status === "running" || session.status === "waiting_permission";
-  const run = async (what: () => Promise<unknown>) => {
-    setBusy(true);
-    try {
-      await what();
-      onDone();
-    } finally {
-      setBusy(false);
-    }
-  };
-  const BTN = "hud-btn-neon min-h-10 shrink-0 rounded-xl px-4 text-sm font-medium";
-  return (
-    <section aria-label="Copie isolée" className="shrink-0 space-y-2.5 border-t border-line p-4">
-      <div className="text-sm">
-        <span className="font-medium">Copie isolée</span> <span className="font-mono text-xs text-muted">{w.branch}</span>
-      </div>
-      <p className="text-meta text-muted">{standingText(w, s)}</p>
-      {turn && <p className="text-meta text-muted">L'agent travaille encore : valider et pousser attendent la fin du tour.</p>}
-      {step === "commit" && (
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(() => commit(session.id, message));
-          }}
-        >
-          <input value={message} onChange={(e) => setMessage(e.target.value)} aria-label="Message de validation" placeholder="Ce que ce travail apporte" className="min-h-10 min-w-0 flex-1 rounded-xl border border-line bg-raised px-3 text-sm" />
-          <button type="submit" disabled={busy || turn || !message.trim()} className={BTN}>
-            Valider
-          </button>
-        </form>
-      )}
-      {step === "publish" && !sent && (
-        <button disabled={busy || turn} onClick={() => void run(async () => setSent(await publish(session.id)))} className={BTN + " w-full"}>
-          Pousser la branche{s.unpushed === null ? " et proposer la fusion" : ""}
-        </button>
-      )}
-      {step === "local" && <p className="text-meta text-muted">Ce dépôt n'a pas de dépôt distant : la branche reste ici, à fusionner à la main.</p>}
-      {(sent || step === "published") && (
-        <p className="text-meta">
-          {sent?.url ? (
-            <a href={sent.url} target="_blank" rel="noreferrer" className="font-medium text-accent-text underline underline-offset-2">
-              Ouvrir la demande de fusion
-            </a>
-          ) : (
-            <span className="text-muted">La branche est poussée{sent ? ` vers ${sent.remote}` : ""}. {sent ? "Cet hébergeur n'a pas de page connue : ouvre la demande de fusion chez lui." : ""}</span>
-          )}
-        </p>
-      )}
-    </section>
-  );
-}
-
 export function GitPanel({ sessionId, tick }: { sessionId: string; tick: number }) {
   const git = useStore((s) => s.git);
-  const session = useStore((s) => s.sessions[sessionId]);
-  const [again, setAgain] = useState(0);
   const close = () => useStore.getState().set({ panel: railByDefault() });
   const [state, setState] = useState<GitState | null | "loading">("loading");
-  useEffect(() => {
-    // Un fil qui se recharge fait bouger « tick » en rafale : on ne lit git qu'une fois le calme revenu.
-    let alive = true;
-    const wait = setTimeout(() => void git(sessionId).then((g) => alive && setState(g)), 250);
-    return () => {
-      alive = false;
-      clearTimeout(wait);
-    };
-  }, [sessionId, tick, git, again]);
+  useRelecture(sessionId, tick, () => git(sessionId), setState);
   const files = useMemo(() => (state && state !== "loading" ? splitDiff(state.diff) : []), [state]);
+  // Un fichier cliqué dans l'onglet Git : on l'amène à l'écran.
+  const vise = useDepot((s) => s.vise);
+  const liste = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!vise || state === "loading") return;
+    const el = [...(liste.current?.querySelectorAll<HTMLDetailsElement>("details[data-fichier]") ?? [])].find((d) => d.dataset.fichier === vise);
+    if (el) {
+      el.open = true;
+      el.scrollIntoView({ block: "start" });
+    }
+    // Lu une fois : un fichier absent (diff coupé) ne fera pas sauter la liste plus tard.
+    useDepot.setState({ vise: null });
+  }, [vise, files, state]);
   return (
     <aside aria-label="Modifications" className={`relative flex h-full w-full flex-col border-l border-line bg-bg pt-[env(safe-area-inset-top)] lg:shrink-0 ${LARGEUR_PANNEAU}`}>
       <PoigneePanneau />
@@ -1197,13 +1302,13 @@ export function GitPanel({ sessionId, tick }: { sessionId: string; tick: number 
           {state.branch && <span className="ml-auto truncate text-muted">{state.branch}</span>}
         </div>
       )}
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <div ref={liste} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {state === "loading" && <p className="text-sm text-muted">Lecture…</p>}
         {state === null && <p className="text-sm text-bad">Impossible de lire l'état du dossier.</p>}
         {state && state !== "loading" && !state.repo && <p className="text-sm text-muted">Ce dossier n'est pas un dépôt git : rien à comparer.</p>}
         {state && state !== "loading" && state.repo && state.files.length === 0 && <p className="text-sm text-muted">Aucune modification en attente.</p>}
         {files.map((f) => (
-          <details key={f.path} open className="rounded-xl border border-line">
+          <details key={f.path} data-fichier={f.path} open className="rounded-xl border border-line">
             <summary className="cursor-pointer px-3 py-2 font-mono text-xs select-none">{f.path}</summary>
             <pre className="overflow-x-auto border-t border-line py-2 font-mono text-xs leading-[1.55]">
               {f.lines.map((l, i) => (
@@ -1215,7 +1320,6 @@ export function GitPanel({ sessionId, tick }: { sessionId: string; tick: number 
           </details>
         ))}
       </div>
-      {session?.worktree && state && state !== "loading" && state.worktree && <Isolated session={session} state={state} onDone={() => setAgain((n) => n + 1)} />}
     </aside>
   );
 }
@@ -1223,16 +1327,17 @@ export function GitPanel({ sessionId, tick }: { sessionId: string; tick: number 
 // ── la palette ──────────────────────────────────────────────────────────
 
 export function Palette({ onClose }: { onClose: () => void }) {
-  const { sessions, projects, providers, select, set, search, start } = useStore();
+  const { sessions, projects, providers, select, set, search, start } = usePick("sessions", "projects", "providers", "select", "set", "search", "start");
   const [q, setQ] = useState("");
   const [i, setI] = useState(0);
   // Au-delà des titres : ce qui s'est dit dans les conversations, cherché par le service après une courte pause.
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [partiel, setPartiel] = useState(false);
   useEffect(() => {
     const n = q.trim();
-    if (n.length < 3) return setHits([]);
+    if (n.length < 3) return setHits([]), setPartiel(false);
     let stale = false;
-    const t = setTimeout(() => void search(n).then((h) => !stale && setHits(h)), 250);
+    const t = setTimeout(() => void search(n).then((r) => !stale && (setHits(r.hits), setPartiel(r.partiel))), 250);
     return () => {
       stale = true;
       clearTimeout(t);
@@ -1275,8 +1380,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
           aria-label="Chercher"
           className="w-full border-b border-line bg-transparent px-4 py-3 outline-none placeholder:text-muted"
         />
-        <ul className="max-h-80 overflow-y-auto p-1.5">
-          {items.length === 0 && <li className="px-3 py-3 text-sm text-muted">Rien ne correspond.</li>}
+        <ul className="max-h-80 overflow-x-hidden overflow-y-auto p-1.5">
+          {items.length === 0 && !partiel && <li className="px-3 py-3 text-sm text-muted">Rien ne correspond.</li>}
+          {partiel && <li className="px-3 py-2 text-xs text-muted">HUD range encore les anciennes sessions : la recherche sera complète dans un instant.</li>}
           {items.map((x, k) => (
             <li key={k}>
               <button onClick={() => run(k)} onMouseEnter={() => setI(k)} className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm ${k === i ? "bg-surface" : ""}`}>

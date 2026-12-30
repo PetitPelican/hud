@@ -1,49 +1,114 @@
 // Ce qu'un agent a changé dans son dossier, lu par git — pour le panneau des modifications.
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { lstat, readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+import { gitDuPoste } from "./programmes.ts";
 import type { GitFile, GitState, Project, ProviderId, SessionSummary } from "../../../packages/protocol/src/index.ts";
 
 const MAX_DIFF = 400_000;
 
 function git(cwd: string, args: string[], okCodes: number[] = [0]): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile("git", args, { cwd, timeout: 15000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+    execFile(gitDuPoste(), args, { cwd, timeout: 15000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       const code = err ? ((err as any).code ?? 1) : 0;
       resolve(typeof code === "number" && okCodes.includes(code) ? String(stdout) : err ? null : String(stdout));
     });
   });
 }
 
+/** « ajouts⇥retraits⇥chemin␀ » ; pour un fichier renommé, le chemin est vide et l'ancien puis le nouveau suivent. */
+export function lireNumstat(sortie: string): Map<string, { added: number; removed: number }> {
+  const out = new Map<string, { added: number; removed: number }>();
+  const champs = sortie.split("\0");
+  for (let i = 0; i < champs.length; i++) {
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(champs[i]!);
+    if (!m) continue;
+    const path = m[3] || (champs[(i += 2)] ?? "");
+    out.set(path, { added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
+  }
+  return out;
+}
+
+/** Au-delà, un fichier neuf se nomme sans se montrer. */
+const MAX_NEUF = 8 * 1024 * 1024;
+
+/**
+ * Un fichier neuf n'est pas dans `git diff` : on l'écrit comme un ajout entier, à la façon de git. Lu ici, sans lancer
+ * un programme par fichier (audit d'Archi, 28/12, M15 : un dossier de mille fichiers neufs en lançait mille, l'un après
+ * l'autre). `null` : ni un fichier ordinaire, ni de taille à se montrer.
+ */
+export async function diffNeuf(racine: string, path: string): Promise<{ diff: string; added: number } | null> {
+  const abs = join(racine, path);
+  let buf: Buffer;
+  let executable = false;
+  try {
+    const st = await lstat(abs);
+    if (!st.isFile() || st.size > MAX_NEUF) return null;
+    executable = process.platform !== "win32" && (st.mode & 0o111) !== 0;
+    buf = await readFile(abs);
+  } catch {
+    return null; // parti ou tenu entre-temps
+  }
+  const nom = (cote: string) => {
+    const p = `${cote}/${path}`;
+    return /["\\\x00-\x1f\x7f]/.test(p) ? JSON.stringify(p) : p;
+  };
+  const tete = `diff --git ${nom("a")} ${nom("b")}\nnew file mode ${executable ? "100755" : "100644"}\n`;
+  if (!buf.length) return { diff: tete, added: 0 };
+  if (buf.subarray(0, 8000).includes(0)) return { diff: `${tete}Binary files /dev/null and ${nom("b")} differ\n`, added: 0 };
+  const texte = buf.toString("utf8");
+  const finie = texte.endsWith("\n");
+  const lignes = (finie ? texte.slice(0, -1) : texte).split("\n");
+  return {
+    diff: `${tete}--- /dev/null\n+++ ${nom("b")}${/ /.test(path) ? "\t" : ""}\n@@ -0,0 +1${lignes.length > 1 ? "," + lignes.length : ""} @@\n${lignes.map((l) => "+" + l).join("\n")}\n${finie ? "" : "\\ No newline at end of file\n"}`,
+    added: lignes.length,
+  };
+}
+
+/** `faire` sur chaque élément, au plus `n` à la fois ; les résultats dans l'ordre. */
+async function parPetitsGroupes<T, R>(liste: T[], n: number, faire: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(liste.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, liste.length) }, async () => {
+    while (i < liste.length) {
+      const k = i++;
+      out[k] = await faire(liste[k]!);
+    }
+  }));
+  return out;
+}
+
 export async function gitState(cwd: string): Promise<GitState> {
   const empty: GitState = { repo: false, branch: null, files: [], added: 0, removed: 0, diff: "", worktree: null };
-  const inside = await git(cwd, ["rev-parse", "--is-inside-work-tree"]);
-  if (inside?.trim() !== "true") return empty;
-  const branch = (await git(cwd, ["branch", "--show-current"]))?.trim() || null;
-  const hasHead = (await git(cwd, ["rev-parse", "--verify", "-q", "HEAD"])) !== null;
+  // Deux temps au lieu de sept lancements à la file : lancer git coûte plus cher que ce qu'il lit.
+  const [ou, tete, nom] = await Promise.all([git(cwd, ["rev-parse", "--is-inside-work-tree", "--show-toplevel"]), git(cwd, ["rev-parse", "--verify", "-q", "HEAD"]), git(cwd, ["branch", "--show-current"])]);
+  const [inside, racineLue] = (ou ?? "").split(/\r?\n/);
+  if (inside !== "true") return empty;
+  const branch = nom?.trim() || null;
+  const hasHead = tete !== null;
   const base = hasHead ? ["HEAD"] : ["--cached"];
-  const status = (await git(cwd, ["status", "--porcelain=v1", "-uall"])) ?? "";
-  const numstat = (await git(cwd, ["diff", ...base, "--numstat"])) ?? "";
-  const counts = new Map<string, { added: number; removed: number }>();
-  for (const l of numstat.split("\n")) {
-    const m = l.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
-    if (m) counts.set(m[3]!, { added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
-  }
+  // Les chemins séparés par un octet nul (« -z ») : git les donne tels quels, accents compris, au lieu de « \303\251 »
+  // (audit d'Archi, 28/12, M8). Ni outil de comparaison ni convertisseur du dépôt : rien d'autre que git ne tourne.
+  const comparer = ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv"];
+  const racine = racineLue || cwd;
+  const [etat, nombres, texte] = await Promise.all([git(cwd, ["status", "--porcelain=v1", "-uall", "-z"]), git(cwd, [...comparer, ...base, "--numstat", "-z"]), git(cwd, [...comparer, ...base])]);
+  const status = (etat ?? "").split("\0");
+  const counts = lireNumstat(nombres ?? "");
   const files: GitFile[] = [];
-  let diff = (await git(cwd, ["diff", ...base])) ?? "";
-  for (const l of status.split("\n")) {
+  let diff = texte ?? "";
+  for (let i = 0; i < status.length; i++) {
+    const l = status[i]!;
     if (l.length < 4) continue;
     const code = l.slice(0, 2);
-    let path = l.slice(3);
-    if (path.includes(" -> ")) path = path.split(" -> ")[1]!;
-    path = path.replace(/^"|"$/g, "");
+    const path = l.slice(3);
+    if (/[RC]/.test(code)) i++; // un fichier renommé : son ancien nom suit, à part
     let c = counts.get(path) ?? { added: 0, removed: 0 };
     if (code === "??" && diff.length < MAX_DIFF) {
-      // Un fichier neuf n'est pas dans `git diff` : on le montre comme un ajout entier.
-      const d = await git(cwd, ["diff", "--no-index", "--", process.platform === "win32" ? "NUL" : "/dev/null", path], [0, 1]);
+      const d = await diffNeuf(racine, path); // son chemin part de la racine du dépôt
       if (d) {
-        diff += d;
-        c = { added: d.split("\n").filter((x) => x.startsWith("+") && !x.startsWith("+++")).length, removed: 0 };
+        diff += d.diff;
+        c = { added: d.added, removed: 0 };
       }
     }
     files.push({ path, status: code.trim() || "M", added: c.added, removed: c.removed });
@@ -187,15 +252,16 @@ export async function listGitRepos(roots: string[], sessions: SessionSummary[]):
   }
 
   const dirs = Array.from(repoDirs.values());
-  const entries = await Promise.all(
-    dirs.map(async (dir): Promise<GitRepoEntry> => {
-      const [branchRaw, remoteRaw, statusRaw] = await Promise.all([
-        git(dir, ["branch", "--show-current"]),
-        git(dir, ["remote", "-v"]),
-        git(dir, ["status", "--porcelain=v1"]),
-      ]);
-      const branch = branchRaw?.trim() || null;
-      const dirty = statusRaw ? statusRaw.split(/\r?\n/).filter((l) => l.trim().length > 0).length : 0;
+  // Deux programmes par dépôt, quatre dépôts à la fois : jusqu'à 240 partaient ensemble (audit d'Archi, 28/12, M15).
+  const entries = await parPetitsGroupes(
+    dirs,
+    4,
+    async (dir): Promise<GitRepoEntry> => {
+      const [remoteRaw, statusRaw] = await Promise.all([git(dir, ["remote", "-v"]), git(dir, ["status", "--porcelain=v2", "--branch"])]);
+      const lignes = (statusRaw ?? "").split(/\r?\n/).filter((l) => l.trim());
+      const tete = lignes.find((l) => l.startsWith("# branch.head "))?.slice(14) ?? "";
+      const branch = tete && tete !== "(detached)" ? tete : null;
+      const dirty = lignes.filter((l) => !l.startsWith("# ")).length;
       const remoteSeen = new Set<string>();
       const remotes: GitRemoteInfo[] = [];
       for (const line of (remoteRaw ?? "").split(/\r?\n/)) {
@@ -218,7 +284,7 @@ export async function listGitRepos(roots: string[], sessions: SessionSummary[]):
         remotes,
         agents: [],
       };
-    }),
+    },
   );
 
   // Associe chaque session HUD au dépôt Git le plus spécifique (dépôt imbriqué prioritaire).

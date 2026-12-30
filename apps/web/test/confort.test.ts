@@ -2,7 +2,7 @@
 // mode d'un dossier, exporter une conversation, ranger les sessions archivées.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { announceBackground, fileName, modeKey, neighbor, rememberMode, resolvePermissionShortcut, toMarkdown } from "../src/lib/comfort.ts";
+import { announceBackground, envoiClavier, fileName, modeKey, neighbor, rememberMode, resolvePermissionShortcut, toMarkdown } from "../src/lib/comfort.ts";
 import { archivedRows, groupSessions, pinnedRows } from "../src/lib/groups.ts";
 import { reduceAll } from "../src/lib/timeline.ts";
 import type { EventType, NormalizedEvent, Project, SessionSummary } from "../../../packages/protocol/src/index.ts";
@@ -127,20 +127,41 @@ test("les sessions épinglées sont en tête, hors de leur groupe ; rangées aux
   assert.deepEqual(pinnedRows([s("a", "/p/Atelier/Alpha")], projects), []);
 });
 
+test("l'envoi au clavier : Entrée met à la suite, Ctrl+Entrée envoie tout de suite", () => {
+  const ev = { key: "Enter", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  const etat = { ctrlEnterSend: false, ready: true, attendAccord: false };
+  assert.equal(envoiClavier(ev, etat), "suite");
+  assert.equal(envoiClavier({ ...ev, ctrlKey: true }, etat), "maintenant");
+  assert.equal(envoiClavier({ ...ev, metaKey: true }, etat), "maintenant");
+  assert.equal(envoiClavier({ ...ev, ctrlKey: true }, { ...etat, attendAccord: true }), "maintenant");
+  // Rien d'écrit : Ctrl+Entrée reste à la demande d'autorisation.
+  assert.equal(envoiClavier({ ...ev, ctrlKey: true }, { ...etat, ready: false, attendAccord: true }), null);
+  for (const autre of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true, altKey: true }, { ctrlKey: true, shiftKey: true }, { key: "a", ctrlKey: true }]) assert.equal(envoiClavier({ ...ev, ...autre }, etat), null);
+  // Réglage « Ctrl+Entrée envoie » : l'envoi ordinaire garde ce raccourci, l'envoi immédiat prend Maj en plus.
+  const ctrl = { ...etat, ctrlEnterSend: true };
+  assert.equal(envoiClavier(ev, ctrl), null);
+  assert.equal(envoiClavier({ ...ev, ctrlKey: true }, ctrl), "suite");
+  assert.equal(envoiClavier({ ...ev, ctrlKey: true }, { ...ctrl, ready: false, attendAccord: true }), null);
+  assert.equal(envoiClavier({ ...ev, ctrlKey: true, shiftKey: true }, ctrl), "maintenant");
+  assert.equal(envoiClavier({ ...ev, ctrlKey: true, shiftKey: true }, { ...ctrl, ready: false }), null);
+});
+
 test("Ctrl+Entrée autorise une commande en attente (y compris depuis la saisie), sans gêner les modales ni l'envoi Ctrl+Entrée", () => {
   const opts = [
     { optionId: "once", kind: "allow_once" },
     { optionId: "always", kind: "allow_always" },
     { optionId: "no", kind: "reject_once" },
   ];
-  const baseEv = { key: "Enter", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, inEditable: false, editableHasText: false, ctrlEnterSend: false, modalOpen: false };
+  const baseEv = { key: "Enter", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, inEditable: false, editableHasText: false, modalOpen: false };
   // Hors saisie et dans la saisie : Ctrl+Entrée et Cmd+Entrée autorisent allow_once.
   assert.equal(resolvePermissionShortcut(opts, baseEv), "once");
   assert.equal(resolvePermissionShortcut(opts, { ...baseEv, ctrlKey: false, metaKey: true }), "once");
-  assert.equal(resolvePermissionShortcut(opts, { ...baseEv, inEditable: true, editableHasText: true }), "once");
-  // Mode « Ctrl+Entrée pour envoyer » : si la saisie contient du texte, Ctrl+Entrée reste pour l'envoi ; si elle est vide, il autorise.
-  assert.equal(resolvePermissionShortcut(opts, { ...baseEv, inEditable: true, editableHasText: true, ctrlEnterSend: true }), null);
-  assert.equal(resolvePermissionShortcut(opts, { ...baseEv, inEditable: true, editableHasText: false, ctrlEnterSend: true }), "once");
+  assert.equal(resolvePermissionShortcut(opts, { ...baseEv, inEditable: true }), "once");
+  // Un texte est écrit : Ctrl+Entrée l'envoie tout de suite, il n'autorise jamais une commande au passage.
+  assert.equal(resolvePermissionShortcut(opts, { ...baseEv, inEditable: true, editableHasText: true }), null);
+  // Pareil avec Cmd, sur Mac.
+  assert.equal(resolvePermissionShortcut(opts, { ...baseEv, inEditable: true, editableHasText: true, metaKey: true, ctrlKey: false }), null);
+  assert.equal(resolvePermissionShortcut(opts, { ...baseEv, inEditable: true, editableHasText: false, metaKey: true, ctrlKey: false }), "once");
   // Modale ouverte ou Shift/Alt : ignoré.
   assert.equal(resolvePermissionShortcut(opts, { ...baseEv, modalOpen: true }), null);
   assert.equal(resolvePermissionShortcut(opts, { ...baseEv, shiftKey: true }), null);

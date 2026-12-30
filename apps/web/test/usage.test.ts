@@ -1,7 +1,7 @@
 // La consommation à l'écran : le chiffre de la jauge, la remise à zéro en clair, l'alerte de rythme.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headline, headlineLimit, nomLimite, paceWarning, resetText, runsOutAt } from "../src/lib/usage.ts";
+import { ageReleve, headline, headlineLimit, nomLimite, paceWarning, resetText, runsOutAt, tonForfait } from "../src/lib/usage.ts";
 import type { Usage, UsageLimit } from "../../../packages/protocol/src/index.ts";
 
 const H = 3_600_000;
@@ -59,4 +59,16 @@ test("le nom d'une limite dit sa fenêtre : la semaine se lit, sans doubler un n
   assert.equal(nomLimite(l("Fable", "week")), "Fable · Semaine");
   assert.equal(nomLimite(l("Gemini · Semaine", "week")), "Gemini · Semaine");
   assert.equal(nomLimite(l("Session en cours", "session")), "Session en cours");
+});
+
+test("l'âge d'un relevé se dit : un chiffre d'il y a une heure ne passe pas pour celui de maintenant", () => {
+  const now = new Date(2026, 11, 29, 9, 19).getTime();
+  assert.equal(ageReleve(now - 20_000, now), "Relevé à l'instant");
+  assert.equal(ageReleve(now - 23 * 60_000, now), "Relevé il y a 23 min");
+  assert.equal(ageReleve(new Date(2026, 11, 29, 7, 56).getTime(), now), "Relevé à 07:56");
+  assert.equal(ageReleve(new Date(2026, 11, 28, 22, 5).getTime(), now), "Relevé le 28 décembre à 22:05");
+});
+
+test("l'anneau du forfait est bleu, et rouge dès 90 %", () => {
+  assert.deepEqual([0, 25, 89, 90, 100].map(tonForfait), ["text-live", "text-live", "text-live", "text-bad", "text-bad"]);
 });

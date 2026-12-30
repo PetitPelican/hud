@@ -1,0 +1,3 @@
+/* L'ordre des couches, le même que celui de Tailwind, fixé avant toute feuille de composant : sans lui, la
+   première venue met « components » sous la base, qui écrase alors ses règles. */
+@layer theme, base, components, utilities;

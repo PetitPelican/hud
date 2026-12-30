@@ -30,3 +30,14 @@ export function trouverVsCode(platform: NodeJS.Platform, env: Record<string, str
     .find(existe);
   return bin ? { cmd: bin, args: [] } : null;
 }
+
+/**
+ * Comment montrer un fichier (sélectionné) ou un dossier dans le gestionnaire de fichiers du poste. Sous Windows, la
+ * fenêtre ne doit pas être demandée cachée, et seul le chemin est entre guillemets : l'argument cité en entier ouvre
+ * « Documents » dès que le chemin a un espace (28/12). Un nom Windows ne contient jamais de guillemet.
+ */
+export function montrerSurDisque(platform: NodeJS.Platform, cible: string, dossier: boolean): Lanceur & { options: { windowsVerbatimArguments?: true } } {
+  if (platform === "win32") return { cmd: "explorer.exe", args: [dossier ? `"${cible}"` : `/select,"${cible}"`], options: { windowsVerbatimArguments: true } };
+  if (platform === "darwin") return { cmd: "open", args: dossier ? [cible] : ["-R", cible], options: {} };
+  return { cmd: "xdg-open", args: [dossier ? cible : posix.dirname(cible)], options: {} };
+}

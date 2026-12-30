@@ -6,7 +6,8 @@ export const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\
 
 /** Où commence, dans le texte d'origine, la première réponse à la recherche (déjà ramenée) ; -1 si elle n'y est pas. */
 export function find(text: string, folded: string): number {
-  if (!folded) return -1;
+  // La plupart des textes ne répondent pas : on le sait d'un coup, sans suivre chaque signe.
+  if (!folded || !fold(text).includes(folded)) return -1;
   // Retirer un accent change la longueur du texte : on garde, pour chaque signe comparé, sa place d'origine.
   let flat = "";
   const at: number[] = [];
@@ -76,7 +77,8 @@ export function searchSegments(segments: Iterable<Segment>, query: string, limit
 /**
  * Du journal aux textes à fouiller : un message de l'humain est un texte ; les
  * morceaux d'une réponse se recollent, jusqu'à ce qu'autre chose (un outil, la
- * fin du tour) les sépare.
+ * fin du tour) les sépare. C'est la lecture de référence : l'index (index-journal.ts)
+ * doit rendre les mêmes passages, ses essais le comparent à elle.
  */
 export function* segments(rows: Iterable<{ id: string; seq: number; type: string; payload: string }>): Generator<Segment> {
   let cur: Segment | null = null;

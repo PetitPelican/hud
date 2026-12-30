@@ -2,7 +2,7 @@
 // la fenêtre, où elle se rouvre, ce que dit l'icône de la zone de notification.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BAR_HEIGHT, allowed, decide, fitBounds, inside, isDark, outside, overlay, readSettings, remoteUrl, toast, trayText, urgent, waitingSessions } from "../src/plan.ts";
+import { BAR_HEIGHT, allowed, decide, fitBounds, gesteRecent, inside, isDark, outside, overlay, readSettings, remoteUrl, toast, trayText, urgent, waitingSessions } from "../src/plan.ts";
 
 test("l'adresse d'un cockpit distant : du web, sans secret dedans, ramenée à son origine", () => {
   assert.equal(remoteUrl("https://mac.exemple.ts.net:4400/chemin?x=1"), "https://mac.exemple.ts.net:4400");
@@ -55,6 +55,14 @@ test("ce qui reste dans la fenêtre : le cockpit seul ; ce qui part au navigateu
   assert.equal(outside("ms-settings:privacy"), false);
   assert.equal(outside("vscode://file/x"), false);
   assert.equal(outside(""), false);
+});
+
+test("une page n'emmène une adresse au navigateur que dans la seconde d'un geste de l'humain", () => {
+  assert.equal(gesteRecent(0, 500), false); // jamais touchée
+  assert.equal(gesteRecent(10_000, 10_000), true);
+  assert.equal(gesteRecent(10_000, 11_000), true);
+  assert.equal(gesteRecent(10_000, 11_001), false);
+  assert.equal(gesteRecent(10_000, 9_000), false); // une horloge qui recule n'ouvre rien
 });
 
 test("les permissions : celles dont le cockpit se sert, à lui seul", () => {

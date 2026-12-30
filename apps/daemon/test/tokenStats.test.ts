@@ -34,7 +34,7 @@ test("computeTokenStats agrège Antigravity (SQLite) et Claude (JSONL dédoublon
     const slug = "/tmp/cto".replace(/[/.]/g, "-");
     const projDir = join(projRoot, slug);
     mkdirSync(projDir, { recursive: true });
-    symlinkSync(projRoot, symlinkRoot);
+    symlinkSync(projRoot, symlinkRoot, "junction"); // une jonction : Windows la crée sans droit particulier
 
     const lines = [
       // Un seul tour réel avec 2 appels modèle (msg_1/req_1 streaming + msg_2/req_2) et 1 turn_duration.

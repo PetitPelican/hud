@@ -23,6 +23,8 @@ test("les choix du plan : en français, chacun le sien ; sans autorisations seul
   const tous = planOptions(OPTIONS, true);
   assert.deepEqual(tous.map((o) => o.optionId), ["exit-plan-default", "exit-plan-auto", "exit-plan-bypass", "reject"]);
   assert.equal(tous.find((o) => o.optionId === "exit-plan-bypass")!.danger, true);
+  // Relevé sur l'adaptateur 0.120.1 : ce choix-là s'affichait en anglais.
+  assert.equal(planOptions([{ optionId: "exit-plan-accept-edits", name: "Yes, auto-accept edits", kind: "allow_always" }], false)[0]!.label, "Approuver, et accepter les modifications");
   // Un choix inconnu garde le nom que lui donne l'agent.
   assert.deepEqual(planOptions([{ optionId: "neuf", name: "Something new", kind: "allow_once" }], false), [{ optionId: "neuf", name: "Something new", kind: "allow_once", label: "Something new", danger: false }]);
 });

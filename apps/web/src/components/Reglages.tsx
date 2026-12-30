@@ -1,13 +1,19 @@
 // Sous la saisie, à droite, comme dans l'app Claude : le modèle, l'effort, le
 // mode et la jauge du forfait. Chacun est un mot simple qui ouvre son menu
 // au-dessus de lui ; l'effort a son bouton à lui, séparé du modèle.
+import { Marque, NOM } from "./Marque.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ouvrirPage } from "./AtelierBase.tsx";
 import { basculer } from "./Bascule.tsx";
-import { useStore } from "../lib/store.ts";
+import { usePick, useStore } from "../lib/store.ts";
 import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels, toggle } from "../lib/reglages.ts";
 import { ContextPop } from "./ContextPop.tsx";
-import { headline, headlineLimit, nomLimite, resetText } from "../lib/usage.ts";
-import type { Choice, ProviderId, SessionOption, SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import { ChoixModeles, effortDuMenu } from "./ChoixModeles.tsx";
+import { listeLongue } from "../lib/modeles.ts";
+import type { Jauge } from "../lib/contexte.ts";
+import { ageReleve, headline, headlineLimit, nomLimite, resetText, tonForfait } from "../lib/usage.ts";
+import { Nom } from "./Menu.tsx";
+import type { Choice, ProviderId, SessionOption, SessionSummary, Usage } from "../../../../packages/protocol/src/index.ts";
 
 type At = { bottom: number; right: number; maxHeight: number };
 
@@ -16,7 +22,7 @@ type At = { bottom: number; right: number; maxHeight: number };
  * en bas de l'écran). Au clavier : flèches, Début, Fin, un chiffre choisit la
  * ligne qui le porte, Échap rend la main au bouton.
  */
-function Pop({ label, title, value, disabled, className = "", width = "w-72", children }: { label: ReactNode; title: string; value?: string; disabled?: boolean; className?: string; width?: string; children: (close: () => void) => ReactNode }) {
+function Pop({ label, title, value, disabled, className = "", width = "w-72", aide, children }: { aide?: string; label: ReactNode; title: string; value?: string; disabled?: boolean; className?: string; width?: string; children: (close: () => void) => ReactNode }) {
   const [at, setAt] = useState<At | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -85,6 +91,7 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ch
       <button
         ref={btn}
         type="button"
+        data-aide={aide}
         disabled={disabled}
         onClick={() => (at ? close() : open())}
         title={title}
@@ -101,7 +108,7 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ch
           role="menu"
           aria-label={title}
           style={{ position: "fixed", bottom: at.bottom, right: at.right, maxHeight: at.maxHeight }}
-          className={`z-50 ${width} max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl`}
+          className={`z-50 ${width} max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl`}
         >
           {children(() => close(true))}
         </div>
@@ -122,7 +129,7 @@ const ROW = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-
 function Row({ checked, onPick, n, children, sub, danger }: { checked: boolean; onPick: () => void; n?: number; children: ReactNode; sub?: string | null; danger?: boolean }) {
   return (
     <button type="button" role="menuitemradio" aria-checked={checked} data-item data-key={n && n < 10 ? String(n) : undefined} onClick={onPick} className={ROW}>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <span className={`flex items-center gap-2 ${danger ? "text-bad" : ""}`}>{children}</span>
         {sub && <span className="mt-0.5 block text-meta leading-snug text-muted">{sub}</span>}
       </span>
@@ -153,9 +160,10 @@ type Side = { bottom: number; left: number; maxHeight: number };
  */
 function ModelPicker({ session, disabled }: { session: SessionSummary; disabled: boolean }) {
   const { label } = splitModels(session.models, session.model);
+  if (listeLongue(session.models)) return <ChoixModeles session={session} disabled={disabled} pied={(fermer) => <ReglagesParDefaut close={fermer} dansDialogue />} />;
   if (session.models.length <= 1) return label ? <span className="px-2 py-1 text-meta whitespace-nowrap">{label}</span> : null;
   return (
-    <Pop label={<span className="truncate">{label ?? "Modèle"}</span>} title="Modèle" value={label ?? undefined} disabled={disabled} className="text-ink" width="w-60">
+    <Pop aide="modele" label={<span className="truncate">{label ?? "Modèle"}</span>} title="Modèle" value={label ?? undefined} disabled={disabled} className="text-ink" width="w-60">
       {(close) => <ModelMenu session={session} close={close} />}
     </Pop>
   );
@@ -200,7 +208,7 @@ function ModelMenu({ session, close }: { session: SessionSummary; close: () => v
       className={ROW}
     >
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="truncate">{m.name}</span>
+        <Nom className="">{m.name}</Nom>
         {m.id === byDefault && <Badge>Par défaut</Badge>}
         {isOrchestrator(m) && <Badge>Orchestrateur</Badge>}
       </span>
@@ -250,28 +258,54 @@ function ModelMenu({ session, close }: { session: SessionSummary; close: () => v
                 }
               }}
               style={{ position: "fixed", bottom: side.bottom, left: side.left, maxHeight: side.maxHeight }}
-              className="z-50 w-44 overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl"
+              className="z-50 w-44 overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl"
             >
               {more.map((m) => line(m))}
             </div>
           )}
         </>
       )}
+      <ReglagesParDefaut close={close} />
     </>
+  );
+}
+
+/** Du choix de cette conversation aux réglages de tous les agents. */
+function ReglagesParDefaut({ close, dansDialogue }: { close: () => void; /** Au pied du long menu des modèles, qui est un dialogue et non un menu. */ dansDialogue?: boolean }) {
+  return (
+    <div className={dansDialogue ? "shrink-0 border-t border-line p-1.5" : "contents"}>
+      {!dansDialogue && <div className="my-1 h-px bg-line" />}
+      <button
+        type="button"
+        role={dansDialogue ? undefined : "menuitem"}
+        data-item
+        onClick={() => {
+          close();
+          useStore.getState().set({ tab: "atelier" });
+          ouvrirPage("agents");
+        }}
+        className={`${ROW} text-muted`}
+      >
+        Changer les réglages par défaut
+      </button>
+    </div>
   );
 }
 
 /** L'effort, et sous lui les autres réglages de l'agent (mode rapide, ultracode…) : un interrupteur pour un marche/arrêt. */
 function EffortPicker({ session, disabled }: { session: SessionSummary; disabled: boolean }) {
   const setOption = useStore((s) => s.setOption);
-  const effort = session.options.find(isEffort);
-  const others = session.options.filter((o) => o !== effort && o.choices.length > 1);
+  // Sous une longue liste de modèles, l'effort est en bas de son menu : ici ne restent que les autres réglages.
+  const dansLeMenu = listeLongue(session.models) ? effortDuMenu(session) : undefined;
+  const effort = dansLeMenu ? undefined : session.options.find(isEffort);
+  const others = session.options.filter((o) => o !== effort && o !== dansLeMenu && o.choices.length > 1);
   if (!effort && !others.length) return null;
   const current = effort?.choices.find((c) => c.id === effort.value);
   const on = others.filter((o) => toggle(o) && o.value === toggle(o)!.on);
   const label = effort ? (current && current.id !== "default" ? effortName(current) : "Effort") : "Réglages";
   return (
     <Pop
+      aide={effort ? "effort" : undefined}
       label={
         <>
           <span className="truncate">{label}</span>
@@ -299,6 +333,7 @@ function EffortPicker({ session, disabled }: { session: SessionSummary; disabled
           {others.map((o, k) => (
             <Other key={o.id} o={o} first={k === 0 && Boolean(effort)} set={(v) => setOption(o.id, v)} close={close} />
           ))}
+          <ReglagesParDefaut close={close} />
         </>
       )}
     </Pop>
@@ -336,11 +371,11 @@ function ModePicker({ session, disabled }: { session: SessionSummary; disabled: 
   const current = session.modes.find((m) => m.id === session.mode);
   const now = current ? modeLabel(current) : null;
   return (
-    <Pop label={<span className={`truncate ${now?.danger ? "text-bad" : ""}`}>{now?.name ?? "Mode"}</span>} title="Mode d'autorisation" value={now?.name} disabled={disabled} className="text-ink" width="w-80">
+    <Pop aide="mode" label={<span className={`truncate ${now?.danger ? "text-bad" : ""}`}>{now?.name ?? "Mode"}</span>} title="Mode d'autorisation" value={now?.name} disabled={disabled} className="text-ink" width="w-80">
       {(close) => (
         <>
           <div className="px-3 pt-1.5 pb-1 text-meta font-medium text-muted">
-            Mode d'autorisation · {session.provider === "claude" ? "Claude" : "Antigravity"}
+            Mode d'autorisation · {NOM[session.provider]}
           </div>
           {session.modes
             .filter((m) => {
@@ -363,23 +398,24 @@ function ModePicker({ session, disabled }: { session: SessionSummary; disabled: 
 
 /** Basculer la conversation vers l'autre agent (Claude ↔ Antigravity) en gardant le même fil. */
 function ProviderSwitcher({ session, running }: { session: SessionSummary; running: boolean }) {
-  const { providers } = useStore();
-  const [busy, setBusy] = useState(false);
+  const { providers } = usePick("providers");
+  // Par session : l'attente de l'une ne grise pas le bouton d'une autre.
+  const vers = useStore((s) => s.bascules[session.id]);
   const available = providers.filter((p) => p.available);
   if (available.length < 2) return null;
-  const label = session.provider === "claude" ? "Claude" : "Antigravity";
-  const dot = session.provider === "claude" ? "var(--accent)" : "#4a8fd6";
+  const label = NOM[vers ?? session.provider];
   return (
     <Pop
+      aide="service"
       label={
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: dot }} aria-hidden />
-          <span className="truncate">{label}</span>
+        <span className="flex items-center gap-1.5" role={vers ? "status" : undefined}>
+          <Marque service={vers ?? session.provider} />
+          <span className={`truncate ${vers ? "shimmer-text" : ""}`}>{vers ? `Passage à ${label}…` : label}</span>
         </span>
       }
-      title="Agent de cette conversation (bascule avec reprise du contexte)"
+      title={vers ? `${label} s'ouvre : quelques secondes` : "Agent de cette conversation (bascule avec reprise du contexte)"}
       value={label}
-      disabled={busy}
+      disabled={Boolean(vers)}
       className="text-ink"
       width="w-72"
     >
@@ -408,11 +444,10 @@ function ProviderSwitcher({ session, running }: { session: SessionSummary; runni
               onPick={() => {
                 close();
                 if (p.id === session.provider || !p.available || running) return;
-                setBusy(true);
-                void basculer(session, p.id).finally(() => setBusy(false));
+                void basculer(session, p.id);
               }}
             >
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.id === "claude" ? "var(--accent)" : "#4a8fd6" }} aria-hidden />
+              <Marque service={p.id} />
               <span>{p.name}</span>
             </Row>
           ))}
@@ -423,24 +458,35 @@ function ProviderSwitcher({ session, running }: { session: SessionSummary; runni
 }
 
 /** La jauge du forfait du fournisseur actif, petite et ronde ; son menu dit chaque limite, et « Tout voir » ouvre la feuille multi-fournisseurs. */
+/** Le relevé affiché : son âge, ce qui l'empêche d'être plus frais, et un nouveau relevé demandé à l'ouverture. */
+function AgeReleve({ u }: { u: Usage | null }) {
+  const { loadUsage } = usePick("loadUsage");
+  useEffect(() => void loadUsage(), [loadUsage]);
+  if (!u?.available) return null;
+  return <p className="pt-1.5 text-2xs text-muted" title={u.reason ?? undefined}>{ageReleve(u.checkedAt)}{u.reason ? " · le suivant n'a pas abouti" : ""}</p>;
+}
+
 function UsagePop({ provider }: { provider: ProviderId }) {
-  const { usage, usages, set } = useStore();
+  const { usage, usages, set } = usePick("usage", "usages", "set");
   const u = usages[provider] ?? (provider === "claude" ? usage : null);
-  const name = provider === "claude" ? "Claude" : "Antigravity";
+  const name = NOM[provider];
   const n = headline(u);
   const top = headlineLimit(u);
+  if (n === null) return null; // pas encore mesuré : un anneau vide ne dirait rien
   const r = 6.5;
   const c = 2 * Math.PI * r;
-  const tone = n !== null && n >= 90 ? "text-bad" : "text-live";
   return (
     <Pop
       label={
-        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden className="-rotate-90">
-          <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" className="text-muted" />
-          {n !== null && n > 0 && <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${(c * Math.min(100, n)) / 100} ${c}`} className={tone} />}
-        </svg>
+        <span className="flex items-center gap-1 text-meta text-muted">
+          <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden className="shrink-0 -rotate-90">
+            <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" className="text-muted" />
+            {n > 0 && <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${(c * Math.min(100, n)) / 100} ${c}`} className={tonForfait(n)} />}
+          </svg>
+          <span className="tabular-nums group-data-etroit/pied:hidden">{n} %</span>
+        </span>
       }
-      title={n === null || !top ? `Limites d'utilisation (${name})` : `Limites ${name} : ${n} % · ${nomLimite(top)}`}
+      title={!top ? `Limites d'utilisation (${name})` : `Limites ${name} : ${n} % · ${nomLimite(top)}`}
       className="px-1.5"
       width="w-[22rem]"
     >
@@ -472,6 +518,7 @@ function UsagePop({ provider }: { provider: ProviderId }) {
                 </div>
               </div>
             ))}
+          <AgeReleve u={u} />
         </div>
       )}
     </Pop>
@@ -479,7 +526,7 @@ function UsagePop({ provider }: { provider: ProviderId }) {
 }
 
 /** La ligne des réglages d'une session ouverte, sous la saisie. */
-export function SessionSettings({ session, running, liveUsage = null }: { session: SessionSummary; running: boolean; liveUsage?: { used: number; size: number } | null }) {
+export function SessionSettings({ session, running, liveUsage = null, compactEnFile = false }: { session: SessionSummary; running: boolean; liveUsage?: Jauge | null; compactEnFile?: boolean }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-end gap-0.5">
       <ProviderSwitcher session={session} running={running} />
@@ -487,8 +534,8 @@ export function SessionSettings({ session, running, liveUsage = null }: { sessio
       <EffortPicker session={session} disabled={false} />
       {/* Une conversation garde son mode : l'agent y demande toujours avant d'agir. */}
       {session.modes.length > 1 && session.kind !== "chat" && <ModePicker session={session} disabled={false} />}
-      <ContextPop session={session} liveUsage={liveUsage} running={running} />
-      <UsagePop provider={session.provider} />
+      <ContextPop session={session} liveUsage={liveUsage} running={running} compactEnFile={compactEnFile} />
+      <span className="contents max-md:hidden"><UsagePop provider={session.provider} /></span>
     </div>
   );
 }

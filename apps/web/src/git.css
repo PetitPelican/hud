@@ -1,0 +1,122 @@
+/* Git dans HUD : la ligne sous la saisie, l'onglet Git, les onglets en icônes. Jetons de HUD seulement. */
+.gt, .gp, .gm, .go { color: var(--ink); font-size: 14px; line-height: 20px; }
+.gt button, .gp button, .gm button, .go button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.gt svg, .gp svg, .gm svg, .go svg { display: block; flex: none; }
+.gt :focus-visible, .gp :focus-visible, .gm :focus-visible, .go :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gt button:disabled, .gp button:disabled, .gm button:disabled { cursor: default; }
+/* Les onglets en icônes, leur nom au survol. */
+.go { display: flex; gap: 4px; flex: 1; min-width: 0; }
+.go button { position: relative; display: grid; place-items: center; width: 38px; height: 32px; border-radius: 8px; color: var(--muted); }
+.go button:hover { background: var(--hover); color: var(--ink); }
+.go button[aria-selected="true"] { background: var(--sel); color: var(--accent-text); }
+.go button::after { content: attr(data-n); position: absolute; top: 38px; left: 0; z-index: 60; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); font-size: 12px; line-height: 16px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.go button:hover::after, .go button:focus-visible::after { opacity: 1; }
+/* Sous la saisie, à gauche. La place comptée : le nom du dépôt part d'abord, puis les mots des boutons. */
+.gt-place { flex: 1 1 190px; min-width: 0; margin-right: auto; container-type: inline-size; }
+.gt { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 13px; }
+.gt > button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 7px; white-space: nowrap; }
+.gt > button:hover:not(:disabled) { background: var(--hover); }
+.gt .br { min-width: 0; }
+.gt .br svg { color: var(--muted); }
+.gt .br b { font-weight: 500; min-width: 0; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+.gt .br i { font-style: normal; color: var(--muted); min-width: 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.gt .ac { flex: none; }
+.gt .ac svg { color: var(--muted); }
+.gt .ac[aria-expanded="true"], .gt .br[aria-expanded="true"] { background: var(--sel); }
+.gt .ac:disabled { color: var(--muted); opacity: 0.55; }
+.gt .n { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--accent-text); }
+.gt .ac.mal .n, .gt .ac.mal svg { color: var(--bad); }
+.gt .sep { width: 1px; height: 14px; background: var(--line); flex: none; margin: 0 3px; }
+@container (max-width: 360px) { .gt .br i { display: none; } }
+@container (max-width: 270px) { .gt .ac > span:not(.n) { display: none; } }
+@media (max-width: 639px) { .gt .ac, .gt .sep, .gt .br i { display: none; } .gt-place { flex-basis: 90px; } }
+/* Les deux fenêtres au-dessus des boutons. */
+.gm { position: fixed; z-index: 70; width: 372px; max-width: calc(100vw - 16px); max-height: min(560px, calc(100dvh - 16px)); overflow-y: auto; overflow-x: hidden; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.38); }
+.gm h2 { margin: 0 0 2px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.gm .ss { margin: 0 0 12px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.gmf { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.gm ul { list-style: none; margin: 0; padding: 4px 0; }
+.gm li { display: flex; gap: 9px; align-items: center; height: 28px; }
+.gm li i { width: 8px; height: 8px; border-radius: 50%; border: 1.6px solid var(--accent); box-sizing: border-box; flex: none; }
+.gm li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* L'onglet. */
+.gp { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 18px 14px 28px; display: flex; flex-direction: column; gap: 24px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.gp > * { flex: none; }
+.gh { display: flex; align-items: center; gap: 12px; padding: 0 6px; }
+.gh .t { flex: 1; min-width: 0; }
+.gh b { display: block; font-size: 16px; line-height: 22px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh small { display: block; font-size: 13px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere; }
+.gr { display: flex; align-items: baseline; gap: 8px; padding: 0 6px 8px; font-size: 13px; color: var(--muted); }
+.gr h2 { margin: 0 auto 0 0; font: inherit; font-weight: 500; }
+.gr span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.gc { padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.gp .gd, .gm .gd { font-size: 13px; height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; color: var(--ink); }
+.gp .gd:hover:not(:disabled), .gm .gd:hover:not(:disabled) { background: var(--hover); }
+.gp .gd.fort, .gm .gd.fort { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 500; }
+.gp .gd.fort:hover:not(:disabled), .gm .gd.fort:hover:not(:disabled) { background: var(--accent); filter: brightness(1.06); }
+.gp .gd:disabled, .gm .gd:disabled { opacity: 0.45; }
+.gp .gd.plein, .gm .gd.plein { width: 100%; height: 36px; }
+.gx { width: 100%; box-sizing: border-box; display: block; min-height: 58px; padding: 9px 11px; resize: none; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); font: inherit; }
+.gx::placeholder { color: var(--muted); }
+.gx:focus { outline: none; border-color: color-mix(in srgb, var(--ink) 28%, transparent); }
+.gf-t { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 9px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+/* Des centaines de fichiers : les lignes hors de l'écran ne se dessinent pas. */
+.gf { display: flex; align-items: center; border-radius: 8px; content-visibility: auto; contain-intrinsic-size: auto 32px; }
+.gf:hover { background: var(--hover); }
+.gp .gk, .gm .gk { width: 34px; height: 32px; display: grid; place-items: center; flex: none; }
+.gk i { width: 15px; height: 15px; box-sizing: border-box; border: 1.4px solid var(--muted); border-radius: 4.5px; display: grid; place-items: center; color: var(--bg); }
+.gk[aria-checked="true"] i { background: var(--ink); border-color: var(--ink); }
+.gk[aria-checked="false"] svg { display: none; }
+.gp .gf .nom, .gm .gf .nom { flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 7px; padding-right: 9px; }
+.gf .nom b { font-weight: 400; flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf .nom em { flex: 1 1 0; min-width: 0; font-style: normal; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf .nom .d { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.gp .d .p, .gm .d .p { color: var(--ok); }
+.gp .d .m, .gm .d .m { color: var(--bad); margin-left: 5px; }
+.gp .d .e, .gm .d .e { color: var(--muted); margin-right: 7px; }
+.gf.off .nom b { color: var(--muted); }
+.gf .sup b { text-decoration: line-through; color: var(--muted); }
+.gb { padding: 8px 5px 5px; }
+.gn { display: flex; align-items: center; gap: 12px; padding: 7px 7px 7px 10px; }
+.gn p { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.gn p small { display: block; font-size: 12px; line-height: 17px; color: var(--muted); }
+.gn > svg { color: var(--muted); }
+.gn.mal > svg, .gn.mal p { color: var(--bad); }
+.gn.mal small { color: var(--muted); }
+.gn.mal { flex-wrap: wrap; justify-content: flex-end; }
+.gn.mal p { flex-basis: 180px; }
+.gp .gi, .gm .gi { padding: 0 6px; margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.gp > .gi { margin-top: -10px; }
+.gp .gi.mal, .gm .gi.mal, .gv .mal { color: var(--bad); }
+.gm .gi.mal { padding-bottom: 8px; }
+.gp .gi.vide { padding: 8px 6px; }
+.gp .lien { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
+/* L'historique : une ligne par commit, la branche en ambre, le reste en gris. */
+.gp .gl { width: 100%; display: flex; align-items: center; height: 32px; padding: 0 9px 0 4px; border-radius: 8px; }
+.gp .gl:hover, .gp .gl[aria-expanded="true"] { background: var(--hover); }
+.gl svg.g { height: 32px; overflow: visible; }
+.gl b { flex: 1 1 60px; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl.autre b { color: var(--muted); }
+.gl .q { flex: none; margin-left: 9px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+.gl .r { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; margin-left: 7px; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--sel); font-size: 12px; color: var(--ink); white-space: nowrap; }
+.gl .r > span { min-width: 0; max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+.gl .r.ici { color: var(--accent-text); }
+.gl .r svg { color: var(--muted); }
+.gv { position: relative; padding: 2px 9px 10px 44px; font-size: 13px; color: var(--muted); }
+.gv p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.gp .gv button { display: flex; gap: 8px; width: 100%; height: 28px; align-items: center; color: var(--ink); }
+.gv .chemin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv button:hover .chemin { text-decoration: underline; text-underline-offset: 3px; }
+.gv .d { margin-left: auto; font-size: 12px; flex: none; }
+.gv pre { margin: 0 0 6px; max-height: 320px; overflow: auto; font-size: 12px; line-height: 1.55; font-family: var(--font-mono); color: var(--ink); }
+.gv::before { content: ""; position: absolute; left: 15px; top: 0; bottom: 0; width: 1.6px; background: var(--muted); }
+.gv.propre::before { background: var(--accent); }
+@media (pointer: coarse) {
+  .gt > button { height: 36px; }
+  .gp .gf .nom, .gm .gf .nom, .gp .gk, .gm .gk, .gp .gl, .gl svg.g { height: 40px; }
+  .gp .gd, .gm .gd { height: 40px; }
+  .gp .gv button { height: 40px; }
+}
+/* Au doigt comme au téléphone : des cibles de 44 px. */
+@media (pointer: coarse), (max-width: 639px) { .go button { width: 44px; height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .go button::after { transition: none; } }

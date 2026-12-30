@@ -2,8 +2,9 @@
 // Les jetons distants restent strictement sur disque (0600) et ne sont jamais renvoyés au navigateur :
 // le service local agit en proxy authentifié (HTTP + WebSocket) vers le poste choisi.
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ecrirePrive } from "./atomique.ts";
 
 export type RemoteHostSecret = {
   id: string;
@@ -13,14 +14,20 @@ export type RemoteHostSecret = {
   /** Optionnel : Service Token Cloudflare Access (Zero Trust), stocké uniquement côté disque (0600). */
   cfClientId?: string;
   cfClientSecret?: string;
+  /** Ce poste se joint par le réseau privé (`reseau-prive.ts`). */
+  reseauPrive?: boolean;
   createdAt: number;
 };
+
+/** Ce qui ouvre un poste distant, et rien d'autre de lui. */
+export type AccesPoste = Partial<Pick<RemoteHostSecret, "token" | "cfClientId" | "cfClientSecret">>;
 
 export type RemoteHostPublic = {
   id: string;
   name: string;
   url: string;
   hasCfAccess?: boolean;
+  reseauPrive?: boolean;
   createdAt: number;
 };
 
@@ -46,40 +53,45 @@ export class HostStore {
     this.file = join(dataDir, "hosts.json");
   }
 
-  private readAll(): RemoteHostSecret[] {
+  /** Les postes enregistrés. Un fichier qui ne se lit pas est une erreur : le prendre pour vide l'effacerait à l'ajout suivant. */
+  private lire(): RemoteHostSecret[] {
     if (!existsSync(this.file)) return [];
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(readFileSync(this.file, "utf8"));
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter(
-        (x): x is RemoteHostSecret =>
-          Boolean(x) &&
-          typeof x.id === "string" &&
-          typeof x.name === "string" &&
-          typeof x.url === "string" &&
-          typeof x.token === "string",
-      );
+      parsed = JSON.parse(readFileSync(this.file, "utf8"));
     } catch {
-      return [];
+      throw new Error("la liste des postes distants ne se lit pas : rien n'a été changé");
+    }
+    if (!Array.isArray(parsed)) throw new Error("la liste des postes distants n'a pas la forme attendue : rien n'a été changé");
+    return parsed.filter(
+      (x): x is RemoteHostSecret =>
+        Boolean(x) &&
+        typeof x.id === "string" &&
+        typeof x.name === "string" &&
+        typeof x.url === "string" &&
+        typeof x.token === "string",
+    );
+  }
+
+  private readAll(): RemoteHostSecret[] {
+    try {
+      return this.lire();
+    } catch {
+      return []; // rien à montrer ; seules les écritures le disent
     }
   }
 
   private writeAll(list: RemoteHostSecret[]): void {
-    mkdirSync(join(this.file, ".."), { recursive: true });
-    writeFileSync(this.file, JSON.stringify(list, null, 2) + "\n", { mode: 0o600 });
-    try {
-      chmodSync(this.file, 0o600);
-    } catch {
-      /* Windows : ACL utilisateur */
-    }
+    ecrirePrive(this.file, JSON.stringify(list, null, 2) + "\n");
   }
 
   list(): RemoteHostPublic[] {
-    return this.readAll().map(({ id, name, url, cfClientId, cfClientSecret, createdAt }) => ({
+    return this.readAll().map(({ id, name, url, cfClientId, cfClientSecret, reseauPrive, createdAt }) => ({
       id,
       name,
       url,
       ...(cfClientId && cfClientSecret ? { hasCfAccess: true } : {}),
+      ...(reseauPrive ? { reseauPrive: true } : {}),
       createdAt,
     }));
   }
@@ -88,7 +100,7 @@ export class HostStore {
     return this.readAll().find((h) => h.id === id) ?? null;
   }
 
-  add(input: { name: string; url: string; token: string; cfClientId?: string; cfClientSecret?: string }): RemoteHostPublic {
+  add(input: { name: string; url: string; token: string; cfClientId?: string; cfClientSecret?: string; reseauPrive?: boolean }): RemoteHostPublic {
     const name = input.name.trim().slice(0, 60);
     if (!name) throw new Error("donne un nom au poste distant (ex. Poste distant)");
     const url = normalizeHostUrl(input.url);
@@ -99,13 +111,14 @@ export class HostStore {
     if ((cfClientId && !cfClientSecret) || (!cfClientId && cfClientSecret)) {
       throw new Error("renseigne à la fois l'ID et le Secret Cloudflare Access (ou laisse les deux vides)");
     }
-    const list = this.readAll();
+    const list = this.lire();
     const item: RemoteHostSecret = {
       id: randomBytes(6).toString("hex"),
       name,
       url,
       token,
       ...(cfClientId && cfClientSecret ? { cfClientId, cfClientSecret } : {}),
+      ...(input.reseauPrive ? { reseauPrive: true } : {}),
       createdAt: Date.now(),
     };
     list.push(item);
@@ -115,12 +128,25 @@ export class HostStore {
       name: item.name,
       url: item.url,
       ...(cfClientId && cfClientSecret ? { hasCfAccess: true } : {}),
+      ...(item.reseauPrive ? { reseauPrive: true } : {}),
       createdAt: item.createdAt,
     };
   }
 
+  /** Change le jeton, l'accès protégé ou le passage d'un poste, son adresse jamais : le jeton gardé partirait vers une autre machine. */
+  changer(id: string, { reseauPrive, ...acces }: AccesPoste & { reseauPrive?: boolean }): boolean {
+    const list = this.lire();
+    const h = list.find((x) => x.id === id);
+    if (!h) return false;
+    Object.assign(h, acces);
+    if (reseauPrive === true) h.reseauPrive = true;
+    else if (reseauPrive === false) delete h.reseauPrive;
+    this.writeAll(list);
+    return true;
+  }
+
   remove(id: string): boolean {
-    const list = this.readAll();
+    const list = this.lire();
     const next = list.filter((h) => h.id !== id);
     if (next.length === list.length) return false;
     this.writeAll(next);
@@ -128,14 +154,9 @@ export class HostStore {
   }
 }
 
-/** En-têtes d'authentification vers un poste distant (jeton HUD + Service Token Cloudflare Access si configuré). */
-export function hostAuthHeaders(host: RemoteHostSecret): Record<string, string> {
-  return {
-    authorization: `Bearer ${host.token}`,
-    ...(host.cfClientId && host.cfClientSecret
-      ? { "CF-Access-Client-Id": host.cfClientId, "CF-Access-Client-Secret": host.cfClientSecret }
-      : {}),
-  };
+/** Le passage de Cloudflare Access, s'il en faut un pour atteindre ce poste. */
+export function cfHeaders(host: RemoteHostSecret): Record<string, string> {
+  return host.cfClientId && host.cfClientSecret ? { "CF-Access-Client-Id": host.cfClientId, "CF-Access-Client-Secret": host.cfClientSecret } : {};
 }
 
 /** Convertit une URL HTTP(S) de poste distant en URL WebSocket (le jeton passe en en-tête Authorization). */

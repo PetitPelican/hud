@@ -51,6 +51,13 @@ function paths(locations: unknown, raw?: unknown): string[] {
   return [];
 }
 
+const TEXTES = new Set(["content", "old_string", "new_string", "new_source", "edits", "Content", "CodeContent"]);
+function entreeSansTexte(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out = Object.fromEntries(Object.entries(raw).filter(([k]) => !TEXTES.has(k)));
+  return Object.keys(out).length ? out : undefined;
+}
+
 // ── la liste de tâches ──────────────────────────────────────────────────
 // Deux écritures, une seule forme à l'écran. Le protocole a la sienne
 // (`plan`, lignes { content, status } — lue dans le connecteur de Claude) ;
@@ -127,6 +134,12 @@ export function fromUpdate(update: any): Draft[] {
     case "tool_call_update": {
       if (typeof update.toolCallId !== "string") return [];
       const payload: Record<string, unknown> = { toolCallId: update.toolCallId, ...toolContent(update.content) };
+      // L'adaptateur de Claude n'envoie l'entrée entière (la commande, sa description) qu'ici, le premier envoi
+      // partant avant qu'elle soit écrite ; le texte d'un fichier, lui, est déjà dans le diff.
+      const entree = entreeSansTexte(update.rawInput);
+      if (entree) payload.input = entree;
+      const chemins = paths(update.locations, update.rawInput);
+      if (chemins.length) payload.paths = chemins;
       const st = toolStatus(update.status);
       if (st) payload.status = st;
       if (typeof update.title === "string" && update.title) payload.title = update.title;
@@ -254,6 +267,9 @@ export function matchChoice(want: string | null | undefined, choices: Choice[]):
 
 const OPTION_KINDS = ["allow_once", "allow_always", "reject_once", "reject_always"];
 
+/** Claude ne dit plus quoi quand la liste est trop longue : « similar commands ». Un accord durable qu'on ne sait pas nommer ne se propose pas. */
+const SANS_NOM = /\bsimilar commands$/;
+
 /** Les options d'une demande d'autorisation, telles que l'écran les montre. */
 export function permissionOptions(options: unknown): PermissionOption[] {
   if (!Array.isArray(options)) return [];
@@ -261,6 +277,7 @@ export function permissionOptions(options: unknown): PermissionOption[] {
   for (const o of options) {
     if (!o || typeof o.optionId !== "string") continue;
     const kind = OPTION_KINDS.includes(o.kind) ? o.kind : /reject|deny/i.test(String(o.kind)) ? "reject_once" : "allow_once";
+    if (kind === "allow_always" && SANS_NOM.test(String(o.name))) continue;
     out.push({ optionId: o.optionId, name: typeof o.name === "string" ? o.name : o.optionId, kind });
   }
   return out;
@@ -321,6 +338,38 @@ export function permissionDetail(toolCall: any): string | undefined {
   return p[0];
 }
 
+/** L'explication que l'agent joint à son geste, sur une ligne. */
+export function permissionDescription(toolCall: any): string | undefined {
+  const d = toolCall?.rawInput?.description;
+  const t = typeof d === "string" ? d.replace(/\s+/g, " ").trim() : "";
+  return t ? t.slice(0, 300) : undefined;
+}
+
+type DiffDemande = { path: string; oldText: string | null; newText: string; coupe?: boolean };
+const DIFF_MAX = 20_000;
+/** Les lignes qu'une modification change : celles que l'agent joint à sa demande, sinon celles de son appel (Edit, MultiEdit, Write). */
+export function permissionDiffs(toolCall: any): DiffDemande[] {
+  const joints = (Array.isArray(toolCall?.content) ? toolCall.content : []).filter((c: any) => c?.type === "diff");
+  const raw = toolCall?.rawInput;
+  const path = typeof raw?.file_path === "string" ? raw.file_path : (paths(toolCall?.locations)[0] ?? "");
+  const appels = joints.length ? joints : (Array.isArray(raw?.edits) ? raw.edits : [raw]).map((e: any) => ({ path, oldText: e?.old_string, newText: e?.new_string ?? e?.content }));
+  const court = (t: string) => t.slice(0, DIFF_MAX);
+  return appels.flatMap((c: any) => {
+    if (typeof c.newText !== "string" || typeof c.path !== "string" || !c.path) return [];
+    const avant = typeof c.oldText === "string" ? c.oldText : null;
+    const coupe = c.newText.length > DIFF_MAX || (avant?.length ?? 0) > DIFF_MAX;
+    return [{ path: c.path, oldText: avant === null ? null : court(avant), newText: court(c.newText), ...(coupe ? { coupe } : {}) }];
+  });
+}
+
+/** Les paramètres d'un outil inconnu, lisibles : sans eux, l'humain autoriserait un nom. */
+export function permissionParams(toolCall: any): string | undefined {
+  const raw = toolCall?.rawInput ?? toolCall?.args;
+  if (!raw || typeof raw !== "object" || !Object.keys(raw).length) return undefined;
+  const t = JSON.stringify(raw, null, 2);
+  return t.length > 4000 ? t.slice(0, 4000) + "\n… (coupé)" : t;
+}
+
 /**
  * Une erreur d'agent, dite pour être comprise. Le cas qui compte : l'agent
  * n'est pas connecté à son compte sur cette machine : on dit où le connecter
@@ -328,7 +377,7 @@ export function permissionDetail(toolCall: any): string | undefined {
  */
 export function humanError(provider: string, message: string): string {
   if (/authentication required|not logged in|unauthenticated|please (log|sign) ?in|login required|run \/login/i.test(message)) {
-    const nom = provider === "claude" ? "Claude" : "Antigravity";
+    const nom = provider === "claude" ? "Claude" : provider === "opencode" ? "OpenCode" : "Antigravity";
     return `${nom} n'est pas connecté à son compte sur la machine du service : connecte-le dans Réglages, Comptes, puis renvoie ton message. (${message})`;
   }
   return message;

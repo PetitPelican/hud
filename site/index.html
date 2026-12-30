@@ -9,7 +9,7 @@
   <meta property="og:title" content="HUD — Claude Code et Antigravity sur un seul poste" />
   <meta property="og:description" content="Une application de bureau pour regrouper Claude Code et Antigravity, monter tes équipes d'agents et piloter leurs workflows." />
   <meta property="og:type" content="website" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=inline-1" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -28,12 +28,12 @@
         <feMerge><feMergeNode in="a" /><feMergeNode in="SourceGraphic" /></feMerge>
       </filter>
       <mask id="lettre-ecran" maskUnits="userSpaceOnUse" x="-20" y="-20" width="100" height="100">
-        <path d="M10 0V30A20 20 0 0 0 50 30V0" stroke="#fff" stroke-width="20" fill="none" />
-        <path d="M10 3.4V30A20 20 0 0 0 50 30V3.4" stroke="#000" stroke-width="13.2" fill="none" />
+        <path d="M8 0V30A22 22 0 0 0 52 30V0" stroke="#fff" stroke-width="16" fill="none" />
+        <path d="M8 -1V30A22 22 0 0 0 52 30V-1" stroke="#000" stroke-width="4.6" fill="none" />
       </mask>
       <mask id="lettre-dessin" maskUnits="userSpaceOnUse" x="-20" y="-20" width="100" height="100">
-        <path d="M10 0V30A20 20 0 0 0 50 30V0" stroke="#fff" stroke-width="20" fill="none" />
-        <path d="M10 2.2V30A20 20 0 0 0 50 30V2.2" stroke="#000" stroke-width="15.6" fill="none" />
+        <path d="M8 0V30A22 22 0 0 0 52 30V0" stroke="#fff" stroke-width="16" fill="none" />
+        <path d="M8 -1V30A22 22 0 0 0 52 30V-1" stroke="#000" stroke-width="2" fill="none" />
       </mask>
     </defs>
   </svg>
@@ -46,7 +46,7 @@
             <g transform="rotate(180 30 30)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-ecran)" /></g>
             <g transform="translate(69 0)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-ecran)" /></g>
             <g transform="translate(138 0) rotate(-90) translate(-60 0)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-ecran)" /></g>
-            <circle cx="10" cy="-11.5" r="5.5" fill="#FFB32E" />
+            <circle cx="8" cy="-11.5" r="5.5" fill="#FFB32E" />
           </g>
         </svg>
       </a>
@@ -90,7 +90,7 @@
             <g transform="rotate(180 30 30)"><rect x="-20" y="-20" width="100" height="100" mask="url(#lettre-dessin)" /></g>
             <g transform="translate(69 0)"><rect x="-20" y="-20" width="100" height="100" mask="url(#lettre-dessin)" /></g>
             <g transform="translate(138 0) rotate(-90) translate(-60 0)"><rect x="-20" y="-20" width="100" height="100" mask="url(#lettre-dessin)" /></g>
-            <circle cx="10" cy="-11.5" r="5.5" />
+            <circle cx="8" cy="-11.5" r="5.5" />
           </g>
           <!-- Tubes allumés, visibles seulement sous la souris -->
           <g mask="url(#sous-souris)">
@@ -98,7 +98,7 @@
               <g transform="rotate(180 30 30)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-dessin)" /></g>
               <g transform="translate(69 0)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-dessin)" /></g>
               <g transform="translate(138 0) rotate(-90) translate(-60 0)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-dessin)" /></g>
-              <circle cx="10" cy="-11.5" r="5.5" fill="#FFB32E" />
+              <circle cx="8" cy="-11.5" r="5.5" fill="#FFB32E" />
             </g>
           </g>
         </svg>
@@ -172,7 +172,7 @@
                   <g transform="rotate(180 30 30)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-ecran)" /></g>
                   <g transform="translate(69 0)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-ecran)" /></g>
                   <g transform="translate(138 0) rotate(-90) translate(-60 0)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-ecran)" /></g>
-                  <circle cx="10" cy="-11.5" r="5.5" fill="#FFB32E" />
+                  <circle cx="8" cy="-11.5" r="5.5" fill="#FFB32E" />
                 </g>
               </svg>
               <span class="anneau tnum p62">62</span>
@@ -520,7 +520,7 @@
       <svg viewBox="-12 -21 84 84" width="20" height="20" aria-hidden="true">
         <g filter="url(#hud-lu)">
           <g transform="rotate(180 30 30)"><rect x="-20" y="-20" width="100" height="100" fill="url(#hud-or)" mask="url(#lettre-ecran)" /></g>
-          <circle cx="10" cy="-11.5" r="5.5" fill="#FFB32E" />
+          <circle cx="8" cy="-11.5" r="5.5" fill="#FFB32E" />
         </g>
       </svg>
       <span class="dim">HUD</span>

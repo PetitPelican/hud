@@ -2,7 +2,8 @@
 // Chaque compte garde son identifiant et sa configuration isolée sans jamais lire ni stocker
 // de jeton OAuth : seuls les répertoires/noms de profils sont persistés dans account-profiles.json.
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { ecrirePrive, lireReglages } from "./atomique.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ProviderId, Usage } from "../../../packages/protocol/src/index.ts";
@@ -116,6 +117,16 @@ const DEFAULT_AGY: AccountProfile = {
   createdAt: 0,
 };
 
+/** OpenCode : un seul compte pour l'instant, celui que `opencode auth login` a connecté sur le poste. */
+const DEFAULT_OPENCODE: AccountProfile = {
+  id: "opencode-default",
+  provider: "opencode",
+  label: "Compte principal",
+  configDir: null,
+  agyAccount: null,
+  createdAt: 0,
+};
+
 export class AccountProfileStore {
   private readonly file: string;
   private readonly baseDir: string;
@@ -152,10 +163,16 @@ export class AccountProfileStore {
     return extra.length ? { ...state, profiles: [...state.profiles, ...extra] } : state;
   }
 
+  /** Avant d'écrire : un fichier qui ne se lit pas n'est pas vide, l'écraser perdrait les comptes ajoutés. */
+  private lirePourEcrire(): AccountProfilesState {
+    lireReglages(this.file);
+    return this.readState();
+  }
+
   private readState(): AccountProfilesState {
     const fallback: AccountProfilesState = {
-      active: { claude: DEFAULT_CLAUDE.id, antigravity: DEFAULT_AGY.id },
-      profiles: [DEFAULT_CLAUDE, DEFAULT_AGY],
+      active: { claude: DEFAULT_CLAUDE.id, antigravity: DEFAULT_AGY.id, opencode: DEFAULT_OPENCODE.id },
+      profiles: [DEFAULT_CLAUDE, DEFAULT_AGY, DEFAULT_OPENCODE],
     };
     if (!existsSync(this.file)) return this.withDiscovered(fallback);
     try {
@@ -165,7 +182,8 @@ export class AccountProfileStore {
       const list = Array.isArray(parsed.profiles) ? parsed.profiles.filter((p): p is AccountProfile => Boolean(p && p.id && p.provider && p.label && !p.discovered)) : [];
       if (!list.some((p) => p.id === DEFAULT_CLAUDE.id)) list.unshift(DEFAULT_CLAUDE);
       if (!list.some((p) => p.id === DEFAULT_AGY.id)) list.push(DEFAULT_AGY);
-      const merged = this.withDiscovered({ active: { claude: DEFAULT_CLAUDE.id, antigravity: DEFAULT_AGY.id }, profiles: list, hidden });
+      if (!list.some((p) => p.id === DEFAULT_OPENCODE.id)) list.push(DEFAULT_OPENCODE);
+      const merged = this.withDiscovered({ active: { claude: DEFAULT_CLAUDE.id, antigravity: DEFAULT_AGY.id, opencode: DEFAULT_OPENCODE.id }, profiles: list, hidden });
       list.splice(0, list.length, ...merged.profiles);
       const claudeActive =
         typeof parsed.active?.claude === "string" && list.some((p) => p.id === parsed.active!.claude && p.provider === "claude")
@@ -175,16 +193,15 @@ export class AccountProfileStore {
         typeof parsed.active?.antigravity === "string" && list.some((p) => p.id === parsed.active!.antigravity && p.provider === "antigravity")
           ? parsed.active.antigravity
           : DEFAULT_AGY.id;
-      return { active: { claude: claudeActive, antigravity: agyActive }, profiles: list, ...(hidden.length ? { hidden } : {}) };
+      return { active: { claude: claudeActive, antigravity: agyActive, opencode: DEFAULT_OPENCODE.id }, profiles: list, ...(hidden.length ? { hidden } : {}) };
     } catch {
       return this.withDiscovered(fallback);
     }
   }
 
   private writeState(state: AccountProfilesState): void {
-    mkdirSync(this.baseDir, { recursive: true });
     const toSave: AccountProfilesState = { ...state, profiles: state.profiles.filter((p) => !p.discovered) };
-    writeFileSync(this.file, JSON.stringify(toSave, null, 2) + "\n", "utf8");
+    ecrirePrive(this.file, JSON.stringify(toSave, null, 2) + "\n");
   }
 
   state(): AccountProfilesState {
@@ -217,7 +234,7 @@ export class AccountProfileStore {
   add(input: { provider: ProviderId; label: string; agyAccount?: string | null }): AccountProfile {
     const label = input.label.trim().slice(0, 60);
     if (!label) throw new Error("donne un nom au compte (ex. Claude Pro #2)");
-    const st = this.readState();
+    const st = this.lirePourEcrire();
     const id = `${input.provider}-${randomBytes(4).toString("hex")}`;
     let configDir: string | null = null;
     let agyAccount: string | null = null;
@@ -254,7 +271,7 @@ export class AccountProfileStore {
   }
 
   activate(id: string): AccountProfile {
-    const st = this.readState();
+    const st = this.lirePourEcrire();
     const found = st.profiles.find((p) => p.id === id);
     if (!found) throw new Error("compte inconnu");
     st.active[found.provider] = found.id;
@@ -262,11 +279,21 @@ export class AccountProfileStore {
     return found;
   }
 
+  /** Un compte ajouté prend l'adresse connectée pour nom ; le principal garde le sien. */
+  nommer(id: string, label: string): void {
+    if (id.endsWith("-default") || !label.trim()) return;
+    const st = this.lirePourEcrire();
+    const p = st.profiles.find((x) => x.id === id);
+    if (!p || p.label === label) return;
+    p.label = label.trim().slice(0, 120);
+    this.writeState(st);
+  }
+
   remove(id: string): boolean {
     if (id === DEFAULT_CLAUDE.id || id === DEFAULT_AGY.id) {
       throw new Error("le compte principal ne peut pas être supprimé");
     }
-    const st = this.readState();
+    const st = this.lirePourEcrire();
     const found = st.profiles.find((p) => p.id === id);
     if (!found) return false;
     st.profiles = st.profiles.filter((p) => p.id !== id);

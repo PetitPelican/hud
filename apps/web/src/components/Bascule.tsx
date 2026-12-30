@@ -4,7 +4,9 @@ import { useState } from "react";
 import type { ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { useStore } from "../lib/store.ts";
 import { PROVIDER } from "./Composer.tsx";
+import { Marque } from "./Marque.tsx";
 
+/** Le moteur proposé d'un clic : Claude d'où qu'on vienne, Antigravity depuis Claude. Les autres se choisissent dans les réglages. */
 export const autreAgent = (p: ProviderId): ProviderId => (p === "claude" ? "antigravity" : "claude");
 
 /** Ce que la bascule va faire, dit avant de le faire. */
@@ -49,7 +51,7 @@ export function BoutonBascule({ session }: { session: SessionSummary }) {
       <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden className={busy ? "animate-pulse" : ""}>
         <path d={ARROWS} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      <span className="h-2 w-2 rounded-full" style={{ background: PROVIDER[target].dot }} aria-hidden />
+      <Marque service={target} />
       <span className="max-lg:hidden">{PROVIDER[target].name}</span>
     </button>
   );
@@ -140,7 +142,7 @@ export function Abonnements() {
                 active ? "border-ink bg-ink text-bg font-medium" : "border-line bg-raised text-ink hover:bg-hover"
               }`}
             >
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: PROVIDER[info.provider].dot }} aria-hidden />
+              <Marque service={info.provider} />
               <span>{name}</span>
               <span className="tabular-nums opacity-75">{info.count}</span>
             </button>
@@ -164,7 +166,7 @@ export function Abonnements() {
                 <span className="min-w-0 truncate">{s.title}</span>
                 <span className="shrink-0 text-2xs text-muted">{s.status === "running" ? "au travail" : s.status === "idle" ? (s.outside ? "dans l'app Claude" : "au repos") : "attend ta réponse"}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-2xs text-muted">
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: PROVIDER[s.provider].dot }} aria-hidden />
+                  <Marque service={s.provider} size={10} />
                   {s.account || PROVIDER[s.provider].name}
                 </span>
               </label>
@@ -182,7 +184,7 @@ export function Abonnements() {
         </ul>
       )}
       <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-line bg-bg py-2.5">
-        {(["antigravity", "claude"] as const).map((t) => {
+        {providers.filter((p) => p.available).map(({ id: t }) => {
           const n = eligible(t);
           const on = can(t);
           return (

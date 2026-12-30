@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { describe, hidden, kindOf, locate, MAX_TEXT, mimeOf, previewPolicy, Previews, secret, writtenPaths } from "../src/files.ts";
+import { describe, hidden, kindOf, locate, MAX_TEXT, mimeOf, ecranPolicy, fenetreApercu, previewPolicy, Previews, secret, writtenPaths } from "../src/files.ts";
 
 let base: string;
 let cwd: string;
@@ -161,4 +161,21 @@ test("une page dans son cadre est isolée, et ne peut rien envoyer ailleurs", ()
   assert.equal(regle("frame-src"), "frame-src 'none'");
   assert.match(regle("script-src"), /cdnjs\.cloudflare\.com/);
   assert.equal(/allow-same-origin|allow-top-navigation|allow-popups/.test(csp), false);
+});
+
+test("l'écran ne charge que ce que ce poste sert", () => {
+  const regles = ecranPolicy("127.0.0.1:4400").split("; ");
+  for (const r of ["default-src 'self'", "img-src 'self' data: blob:", "frame-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'", "connect-src 'self' ws://127.0.0.1:4400 wss://127.0.0.1:4400"]) assert.ok(regles.includes(r), r);
+  assert.equal(/https:|\*|unsafe-eval|script-src/.test(regles.join(";")), false);
+});
+
+test("un aperçu dans sa fenêtre reste dans un cadre qui ne mène qu'à ce poste", () => {
+  const f = fenetreApercu("preview/jeton_-1/mon%20site/a%26b.html")!;
+  assert.match(f.html, /<iframe [^>]*src="\/preview\/jeton_-1\/mon%20site\/a%26b\.html" sandbox="allow-scripts allow-forms allow-modals"/);
+  assert.match(f.html, /<title>a&#38;b\.html<\/title>/);
+  assert.match(f.policy, /default-src 'none'; frame-src 'self';/);
+  assert.ok(fenetreApercu("host-preview/poste-1/jeton/a.svg"));
+  // Rien d'autre qu'un aperçu, et rien qui sorte des guillemets.
+  for (const non of ["", "api/sessions", "/ailleurs.example/x", "https://ailleurs.example", "preview/jeton", "preview/jeton/../../api/x", "preview/jeton/a?b=1", "preview/jeton/a b", "preview\\jeton\\a"]) assert.equal(fenetreApercu(non), null, non);
+  assert.equal(/<script|"onload/.test(fenetreApercu('preview/jeton/"onload="x"><script>')!.html), false);
 });

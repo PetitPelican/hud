@@ -11,12 +11,14 @@
   "scripts": {
     "daemon": "node apps/daemon/src/main.ts",
     "test": "node --test \"apps/daemon/test/*.test.ts\" \"apps/web/test/*.test.ts\" \"apps/desktop/test/*.test.ts\"",
+    "parcours": "node --test --test-concurrency=1 --test-timeout=120000 \"scripts/parcours/*.test.ts\"",
     "build": "npm -w apps/web run build",
     "dev:web": "npm -w apps/web run dev",
     "typecheck": "tsc -p apps/daemon --noEmit && tsc -p apps/web --noEmit && tsc -p apps/desktop --noEmit",
     "app": "electron apps/desktop",
     "app:demo": "node scripts/demo-app.ts",
     "app:build": "npm run build && node scripts/build-app.ts",
+    "app:essai": "node scripts/essai-app.ts",
     "app:install": "node scripts/install-app.ts"
   },
   "engines": {

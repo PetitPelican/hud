@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpConnection, type AgentCommand } from "./acp.ts";
-import type { MultiUsage, Usage, UsageLimit } from "../../../packages/protocol/src/index.ts";
+import type { MultiUsage, ProviderId, Usage, UsageLimit } from "../../../packages/protocol/src/index.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -104,42 +104,145 @@ export type UsageOptions = {
   ttlMs?: number;
   timeoutMs?: number;
   now?: () => number;
+  /** La réponse d'une session de Claude déjà ouverte sur ce compte ; `null` s'il n'y en a pas. */
+  vivant?: () => Promise<unknown>;
 };
 
+/** Une consommation relevée ; `passager` : le relevé a raté sans rien dire du compte (délai, processus arrêté). */
+type Essai = Usage & { passager?: true };
+
+/** Les limites dont la période court encore : passée sa remise à zéro, un chiffre ne vaut plus rien. */
+const enCours = (limits: UsageLimit[], now: number): UsageLimit[] => limits.filter((l) => l.resetsAt === null || l.resetsAt > now);
+
 /**
- * Le relevé de consommation : un à la fois, gardé un moment (le relevé lance un
- * agent, on ne le relance pas à chaque ouverture de la feuille). La session de
- * relevé est reprise d'une fois sur l'autre : elle ne s'ajoute pas à l'historique
- * de Claude à chaque relevé.
+ * Ce que les relevés ont en commun : un à la fois, gardé un moment, et un raté n'efface pas le dernier bon. Il
+ * l'effaçait : un seul relevé trop lent vidait la jauge jusqu'au suivant (29/12/2026).
  */
-export class UsageProbe {
-  private opts: UsageOptions;
+abstract class Releve {
   private last: Usage | null = null;
   private going: Promise<Usage> | null = null;
+  /** Le dernier essai, réussi ou non : un raté ne se relance pas non plus à chaque demande. */
+  private essaye = 0;
+  private reglages: { ttlMs?: number; now?: () => number };
 
-  constructor(opts: UsageOptions) {
-    this.opts = opts;
+  constructor(reglages: { ttlMs?: number; now?: () => number }) {
+    this.reglages = reglages;
   }
 
-  private now(): number {
-    return (this.opts.now ?? Date.now)();
+  protected abstract probe(): Promise<Essai>;
+
+  protected now(): number {
+    return (this.reglages.now ?? Date.now)();
+  }
+
+  protected get dernier(): Usage | null {
+    return this.last;
+  }
+
+  protected poser(u: Usage): Usage {
+    this.essaye = this.now();
+    return (this.last = u);
   }
 
   read(fresh = false): Promise<Usage> {
-    const ttl = this.opts.ttlMs ?? 120_000;
-    if (!fresh && this.last && this.now() - this.last.checkedAt < ttl) return Promise.resolve(this.last);
+    if (!fresh && this.last && this.now() - this.essaye < (this.reglages.ttlMs ?? 120_000)) return Promise.resolve(this.last);
     this.going ??= this.probe()
-      .then((u) => (this.last = u))
+      .then((u) => this.garder(u))
       .finally(() => (this.going = null));
     return this.going;
   }
 
-  private async probe(): Promise<Usage> {
+  private garder({ passager, ...u }: Essai): Usage {
+    const bon = this.last?.available ? this.last : null;
+    // Une session ouverte a parlé pendant le relevé : son chiffre est plus récent, le forfait vient du relevé.
+    if (bon && u.available && bon.checkedAt > u.checkedAt) return this.poser({ ...bon, plan: u.plan ?? bon.plan });
+    if (bon && passager) {
+      const limits = enCours(bon.limits, this.now());
+      // L'heure du bon relevé reste la sienne : l'écran dit son âge, et pourquoi il n'est pas plus frais.
+      if (limits.length) return this.poser({ ...bon, limits, reason: u.reason });
+    }
+    return this.poser(u);
+  }
+}
+
+const SEMAINE = "Tous les modèles";
+
+/**
+ * Les limites annoncées par une session de Claude ouverte (`quota/status` et `quota/status_update`, connecteur
+ * 0.120.1), nommées comme celles de `/usage`. L'usage payé en plus n'y est pas : ce n'est pas une limite du forfait.
+ */
+export function parseQuotaStatus(status: unknown): UsageLimit[] {
+  const pools = (status as { pools?: unknown } | null)?.pools;
+  if (!Array.isArray(pools)) return [];
+  const limits: UsageLimit[] = [];
+  for (const pool of pools) {
+    if (typeof pool?.poolId !== "string" || !Array.isArray(pool.meters)) continue;
+    for (const m of pool.meters) {
+      if (typeof m?.usedPercent !== "number" || !Number.isFinite(m.usedPercent)) continue;
+      const modele = /^seven_day_/.test(pool.poolId) && typeof pool.label === "string" ? pool.label.replace(/ weekly$/i, "") : null;
+      const nom = pool.poolId === "plan" ? (m.meterId === "five_hour" ? "Session en cours" : m.meterId === "seven_day" ? SEMAINE : null) : modele;
+      if (!nom) continue;
+      const at = typeof m.resetsAt === "string" ? Date.parse(m.resetsAt) : NaN;
+      limits.push({ name: nom, window: m.meterId === "five_hour" ? "session" : "week", used: m.usedPercent, resetsAt: Number.isFinite(at) ? at : null });
+    }
+  }
+  return limits;
+}
+
+/**
+ * Le relevé de consommation : un à la fois, gardé un moment (le relevé lance un
+ * agent, on ne le relance pas à chaque ouverture de la feuille). Quand une session
+ * de Claude est ouverte, c'est elle qui répond, en quelques secondes ; lancer un
+ * agent pour ça prend près d'une minute (58 s mesurées le 29/12/2026). La session de
+ * relevé est reprise d'une fois sur l'autre : elle ne s'ajoute pas à l'historique
+ * de Claude à chaque relevé.
+ */
+export class UsageProbe extends Releve {
+  private opts: UsageOptions;
+
+  constructor(opts: UsageOptions) {
+    super(opts);
+    this.opts = opts;
+  }
+
+  /** Ce qu'une session ouverte annonce de son compte : montré tout de suite, sans lancer de relevé. `null` : rien d'utile. */
+  note(status: unknown): Usage | null {
+    const limits = this.completer(parseQuotaStatus(status));
+    return limits.length ? this.poser({ available: true, reason: null, plan: this.dernier?.plan ?? this.forfait(), limits, checkedAt: this.now() }) : null;
+  }
+
+  /** L'annonce ne porte que les fenêtres mesurées : les autres gardent leur dernier chiffre, tant que leur période court. */
+  private completer(lues: UsageLimit[]): UsageLimit[] {
+    if (!lues.length) return [];
+    const dites = new Set(lues.map((l) => l.window + l.name));
+    return [...lues, ...enCours(this.dernier?.limits ?? [], this.now()).filter((l) => !dites.has(l.window + l.name))];
+  }
+
+  private get memoire(): string {
+    return join(this.opts.dir, "session.json");
+  }
+
+  private souvenir(): { sessionId?: string; plan?: string } {
+    try {
+      return JSON.parse(readFileSync(this.memoire, "utf8")) ?? {};
+    } catch {
+      return {}; // premier relevé
+    }
+  }
+
+  /** Le nom du forfait, dit par le dernier relevé complet : les sessions ouvertes ne le donnent pas. */
+  private forfait(): string | null {
+    return this.souvenir().plan ?? null;
+  }
+
+  protected async probe(): Promise<Essai> {
     const checkedAt = this.now();
+    // Une session ouverte qui ne répond pas (occupée, arrêtée entre-temps) : on passe au relevé complet.
+    const limites = this.completer(parseQuotaStatus(await this.opts.vivant?.().catch(() => null)));
+    if (limites.length) return { available: true, reason: null, plan: this.dernier?.plan ?? this.forfait(), limits: limites, checkedAt };
     const cmd = this.opts.command();
     if (!cmd.ok) return { available: false, reason: cmd.reason, plan: null, limits: [], checkedAt };
     mkdirSync(this.opts.dir, { recursive: true });
-    const remembered = join(this.opts.dir, "session.json");
     const conn = new AcpConnection(cmd.cmd, this.opts.dir);
     const t = this.opts.timeoutMs ?? 60_000;
     let text = "";
@@ -152,24 +255,28 @@ export class UsageProbe {
     conn.on("request", (req: { reject: (e: { code: number; message: string }) => void }) => req.reject({ code: -32601, message: "le relevé ne répond à rien" }));
     try {
       const init = await conn.request<any>("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "agent-cockpit", version: "0.1.0" } }, t);
-      let sid: string | null = null;
-      try {
-        sid = JSON.parse(readFileSync(remembered, "utf8")).sessionId ?? null;
-      } catch {
-        /* premier relevé */
-      }
+      let sid = this.souvenir().sessionId ?? null;
       if (sid && init?.agentCapabilities?.loadSession) {
         await conn.request("session/load", { sessionId: sid, cwd: this.opts.dir, mcpServers: [] }, t).catch(() => (sid = null));
       } else sid = null;
       if (!sid) {
         sid = (await conn.request<any>("session/new", { cwd: this.opts.dir, mcpServers: [] }, t))?.sessionId ?? null;
         if (!sid) throw new Error("l'agent n'a pas donné d'identifiant de session");
-        writeFileSync(remembered, JSON.stringify({ sessionId: sid }));
+        writeFileSync(this.memoire, JSON.stringify({ ...this.souvenir(), sessionId: sid }));
+      }
+      // La session ouverte répond en moins d'une seconde, la commande en trente (29/12/2026) ; elle seule dit le forfait.
+      const connu = this.forfait();
+      if (connu && init?.agentCapabilities?.quota) {
+        const vues = parseQuotaStatus(await conn.request("quota/status", {}, 10_000).catch(() => null));
+        if (vues.length) return { available: true, reason: null, plan: connu, limits: vues, checkedAt };
       }
       text = ""; // ce que la reprise a pu redire ne compte pas
       await conn.request("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "/usage" }] }, t);
       const { plan, limits } = parseUsage(text, this.now());
-      if (limits.length) return { available: true, reason: null, plan, limits, checkedAt };
+      if (limits.length) {
+        if (plan) writeFileSync(this.memoire, JSON.stringify({ sessionId: sid, plan }));
+        return { available: true, reason: null, plan, limits, checkedAt };
+      }
       return {
         available: false,
         reason: loggedOut
@@ -180,7 +287,7 @@ export class UsageProbe {
         checkedAt,
       };
     } catch (e) {
-      return { available: false, reason: "Le relevé n'a pas abouti : " + (e as Error).message, plan: null, limits: [], checkedAt };
+      return { available: false, reason: "Le relevé n'a pas abouti : " + (e as Error).message, plan: null, limits: [], checkedAt, passager: true };
     } finally {
       conn.close();
       await Promise.race([conn.done, new Promise((r) => setTimeout(r, 2500))]);
@@ -333,29 +440,15 @@ export type AntigravityUsageOptions = {
 };
 
 /** Relevé de consommation Antigravity via `agy usage --json` (local, sans appel modèle). */
-export class AntigravityUsageProbe {
+export class AntigravityUsageProbe extends Releve {
   private opts: AntigravityUsageOptions;
-  private last: Usage | null = null;
-  private going: Promise<Usage> | null = null;
 
   constructor(opts: AntigravityUsageOptions) {
+    super(opts);
     this.opts = opts;
   }
 
-  private now(): number {
-    return (this.opts.now ?? Date.now)();
-  }
-
-  read(fresh = false): Promise<Usage> {
-    const ttl = this.opts.ttlMs ?? 120_000;
-    if (!fresh && this.last && this.now() - this.last.checkedAt < ttl) return Promise.resolve(this.last);
-    this.going ??= this.probe()
-      .then((u) => (this.last = u))
-      .finally(() => (this.going = null));
-    return this.going;
-  }
-
-  private async probe(): Promise<Usage> {
+  protected async probe(): Promise<Essai> {
     const checkedAt = this.now();
     const c = this.opts.command();
     if (!c.ok) return { provider: "antigravity", available: false, reason: c.reason, plan: null, limits: [], checkedAt };
@@ -398,13 +491,85 @@ export class AntigravityUsageProbe {
       plan: parsed.plan,
       limits: [],
       checkedAt,
+      ...(out.code === 0 ? {} : { passager: true as const }),
     };
   }
 }
 
-/** Agrège Claude et Antigravity dans la forme attendue par `/api/usage` (rétro-compatible). */
-export async function readAllUsage(claude: UsageProbe, antigravity: AntigravityUsageProbe | null, fresh = false): Promise<MultiUsage> {
-  const [c, a] = await Promise.all([claude.read(fresh), antigravity ? antigravity.read(fresh) : Promise.resolve(null)]);
-  const cu: Usage = { ...c, provider: "claude" };
-  return { ...cu, providers: { claude: cu, ...(a ? { antigravity: a } : {}) } };
+const SANS_OPENCODE = "OpenCode n'est pas connecté à son compte sur la machine du service : connecte-le dans Réglages, Comptes.";
+const FENETRES_GO = [
+  ["rolling", "Session 5 h", "session"],
+  ["weekly", "Semaine", "week"],
+  ["monthly", "Mois", "other"],
+] as const;
+
+/**
+ * Les limites d'OpenCode Go, dans la réponse de `opencode api experimental.usage.limits` (2.6.7, mesuré le
+ * 28/12/2026). La réponse porte aussi l'espace de travail et son adresse : rien n'en sort d'ici, erreur comprise.
+ */
+export function parseOpencodeUsage(raw: string): { limits: UsageLimit[]; reason: string | null } {
+  let r: any;
+  try {
+    r = JSON.parse(raw.slice(raw.indexOf("{")));
+  } catch {
+    return { limits: [], reason: "OpenCode n'a pas rendu sa consommation (réponse illisible)." };
+  }
+  if (!r || typeof r !== "object" || !("data" in r)) return { limits: [], reason: "OpenCode n'a pas rendu sa consommation (réponse inattendue)." };
+  if (r.data === null) return { limits: [], reason: SANS_OPENCODE };
+  const limits: UsageLimit[] = [];
+  for (const [cle, name, window] of FENETRES_GO) {
+    const f = r.data?.go?.[cle];
+    if (typeof f?.percent !== "number" || !Number.isFinite(f.percent)) continue;
+    limits.push({ name, window, used: f.limited === true ? 100 : Math.max(0, Math.min(100, f.percent)), resetsAt: typeof f.resetsAt === "number" ? f.resetsAt : null });
+  }
+  return { limits, reason: limits.length ? null : "Ce compte OpenCode n'a pas de forfait Go : aucune limite à suivre." };
+}
+
+/** Relevé d'OpenCode par sa propre commande : elle lit son compte elle-même, le cockpit ne voit aucun jeton. */
+export class OpencodeUsageProbe extends Releve {
+  private opts: AntigravityUsageOptions;
+
+  constructor(opts: AntigravityUsageOptions) {
+    super(opts);
+    this.opts = opts;
+  }
+
+  protected async probe(): Promise<Essai> {
+    const checkedAt = this.now();
+    const rien = (reason: string): Usage => ({ provider: "opencode", available: false, reason, plan: null, limits: [], checkedAt });
+    const c = this.opts.command();
+    if (!c.ok) return rien(c.reason);
+    const args = [...c.cmd.args.filter((a) => a !== "acp"), "api", "--standalone", "experimental.usage.limits"];
+    const out = await new Promise<{ code: number | null; text: string; tard: boolean }>((resolve) => {
+      const child = spawn(c.cmd.command, args, { env: c.cmd.env ?? process.env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+      let text = "";
+      let tard = false;
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (d) => (text += d));
+      const t = setTimeout(() => ((tard = true), void tuerArbre(child)), this.opts.timeoutMs ?? 25_000);
+      const fin = (code: number | null) => (clearTimeout(t), resolve({ code, text, tard }));
+      child.on("error", () => fin(null));
+      child.on("close", fin);
+    });
+    if (out.tard) return { ...rien("OpenCode n'a pas répondu à temps : relève de nouveau."), passager: true };
+    if (out.code !== 0) return { ...rien("OpenCode n'a pas pu lire sa consommation (sa commande s'est arrêtée en erreur)."), passager: true };
+    const { limits, reason } = parseOpencodeUsage(out.text);
+    return limits.length ? { provider: "opencode", available: true, reason: null, plan: "Go", limits, checkedAt } : rien(reason!);
+  }
+}
+
+/**
+ * Agrège les forfaits dans la forme attendue par `/api/usage` (rétro-compatible). `arrive` : chacun dès qu'il est lu,
+ * sans attendre les autres.
+ */
+export async function readAllUsage(claude: UsageProbe, antigravity: AntigravityUsageProbe | null, opencode: OpencodeUsageProbe | null, fresh = false, arrive: (provider: ProviderId, u: Usage) => void = () => {}): Promise<MultiUsage> {
+  const lire = async (provider: ProviderId, p: { read(fresh: boolean): Promise<Usage> } | null): Promise<Usage | undefined> => {
+    if (!p) return undefined;
+    const u: Usage = { ...(await p.read(fresh)), provider };
+    arrive(provider, u);
+    return u;
+  };
+  const [c, a, o] = await Promise.all([lire("claude", claude), lire("antigravity", antigravity), lire("opencode", opencode)]);
+  const cu = c!;
+  return { ...cu, providers: { claude: cu, ...(a ? { antigravity: a } : {}), ...(o ? { opencode: o } : {}) } };
 }

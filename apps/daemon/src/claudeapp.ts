@@ -476,6 +476,16 @@ export function readTranscriptTail(cwd: string, cliSessionId: string, projectsRo
   }
 }
 
+/** Le journal d'une conversation de Claude Code et sa taille, pour en lire la suite ; `null` s'il n'est pas là. */
+export function journalClaude(cwd: string, cliSessionId: string, projectsRoot: string = join(homedir(), ".claude", "projects")): { path: string; size: number } | null {
+  const path = findTranscriptFile(cwd, cliSessionId, projectsRoot);
+  try {
+    return path ? { path, size: statSync(path).size } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * L'effort que Claude Code a vraiment appliqué au dernier tour, tel qu'il l'inscrit
  * dans le transcript (champ `effort` d'une réponse). `null` tant qu'aucun tour ne le dit :

@@ -1,7 +1,9 @@
 // Du flux d'événements au fil de conversation affiché.
 // Fonction pure : mêmes événements, même fil — c'est elle qui regroupe les
 // appels d'outils consécutifs en UNE ligne repliable, au lieu d'un journal.
-import type { Attachment, NormalizedEvent, PermissionOption, PlanEntry, Question, QuestionAnswer, ToolKind, ToolStatus } from "../../../../packages/protocol/src/index.ts";
+import type { Attachment, CommandeFond, DetailsCoupes, GesteSousAgent, NormalizedEvent, PermissionOption, PlanEntry, Question, QuestionAnswer, SousAgent, ToolKind, ToolStatus } from "../../../../packages/protocol/src/index.ts";
+import { vivant } from "../../../../packages/protocol/src/index.ts";
+import type { Jauge } from "./contexte.ts";
 import { noticeTag } from "../../../../packages/protocol/src/notices.ts";
 
 const NOTICE_LABEL: Record<string, string> = {
@@ -35,16 +37,41 @@ export type Tool = {
   input?: unknown;
   paths: string[];
   output?: string;
-  diff?: { path: string; oldText: string | null; newText: string };
+  /** `compte` : les lignes ajoutées et retirées d'un diff resté au journal. */
+  diff?: { path: string; oldText: string | null; newText: string; compte?: { plus: number; moins: number } };
+  /** Début et fin, d'après les événements : absents quand on ne les a pas vus, et la durée ne se dit pas. */
+  startedAt?: number;
+  endedAt?: number;
+  /** Détails trop gros pour l'historique : le numéro de l'événement où chacun se lit, demandé au dépliage. */
+  coupe?: DetailsCoupes;
 };
+
+/** Ce qui manque encore à un outil, une fois ces nouveaux détails reçus. */
+function resteCoupe(avant: DetailsCoupes | undefined, p: { input?: unknown; output?: unknown; diff?: unknown; coupe?: DetailsCoupes }): { coupe?: DetailsCoupes } {
+  if (!avant && !p.coupe) return {};
+  const c: DetailsCoupes = {};
+  for (const k of ["input", "output", "diff"] as const) {
+    const n = p.coupe?.[k] ?? (p[k] !== undefined ? undefined : avant?.[k]);
+    if (n) c[k] = n;
+  }
+  return { coupe: Object.keys(c).length ? c : undefined };
+}
+
+const terminal = (s: unknown) => s === "completed" || s === "failed";
 
 export type Permission = {
   requestId: string;
   toolCallId?: string;
   title: string;
   detail?: string;
+  /** Ce que l'agent dit vouloir faire, dans ses mots. */
+  description?: string;
+  diffs?: { path: string; oldText: string | null; newText: string; coupe?: boolean }[];
+  params?: string;
   kind?: ToolKind;
   guard?: string;
+  /** Le nom du sous-agent qui la demande ; absent quand c'est l'agent lui-même. */
+  subagent?: string;
   /** La sortie du mode plan : le plan soumis. */
   plan?: SubmittedPlan;
   options: PermissionOption[];
@@ -64,11 +91,22 @@ export type Ask = {
   resolved?: { outcome: "answered" | "dismissed" | "cancelled"; answers?: QuestionAnswer[]; late?: boolean };
   /** Mise de côté après ce délai sans réponse : l'agent a continué sans l'humain, la question attend encore. */
   deferred?: number;
+  /** L'heure de la question, puis celle de sa mise de côté (celles du service). */
+  askedAt?: number;
+  deferredAt?: number;
+  /** Le délai réglé avant la mise de côté ; absent : jamais, ou pas connu. */
+  deferAfterMs?: number;
+  /** Le tour s'est fini sans réponse : plus aucun agent ne l'attend. */
+  delaissee?: boolean;
 };
+
+/** Un sous-agent et ses gestes. `efface` : fini avant le dernier message de l'humain, la barre ne le montre plus ; le fil y mène encore. */
+export type SousAgentVu = SousAgent & { gestes: Tool[]; efface?: true };
+export type CommandeVue = CommandeFond & { efface?: true };
 
 /** Un message en attente de la fin du tour : écrit par l'humain, ou envoyé par une autre session (`from`). */
 /** `info` : une information d'agent ; elle ne lance pas de tour, elle part avec le prochain. */
-export type Queued = { queueId: string; text: string; attachments?: Attachment[]; from?: From; info?: true };
+export type Queued = { queueId: string; text: string; attachments?: Attachment[]; from?: From; info?: true; /** Une information qui ne réveille personne. */ muet?: true; /** Décoché : il part seul, à son tour. */ seul?: true };
 
 /** Un message qui vient d'une autre session : le rapport d'une fille, ou un message de sa famille. */
 export type From = { id: string; title: string; kind: "report" | "message" };
@@ -81,17 +119,33 @@ export function readFrom(v: unknown): From | null {
 
 export type Item =
   /** `lost` : le message attendait son tour et n'est jamais parti. */
-  | { kind: "user"; key: string; text: string; attachments?: Attachment[]; lost?: boolean; from?: From }
+  | {
+      kind: "user";
+      key: string;
+      text: string;
+      attachments?: Attachment[];
+      lost?: boolean;
+      from?: From;
+      /** Les demandes de l'humain parties ensemble, en un seul message : une bulle, chacune numérotée avec ses images. */
+      lot?: string;
+      blocs?: { rang: number; text: string; attachments?: Attachment[] }[];
+    }
   | ({ kind: "question"; key: string } & Ask)
   | { kind: "thinking"; key: string; text: string; startedAt: number; endedAt: number | null }
   | { kind: "assistant"; key: string; text: string }
   /** Un avis glissé dans la conversation (session liée, commande, hook) : une ligne repliée, qui se déplie. */
   | { kind: "notice"; key: string; tag: string; text: string }
   | { kind: "tools"; key: string; tools: Tool[] }
+  /** Le lancement d'un sous-agent : son nom, et de quoi ouvrir son détail. */
+  | { kind: "subagent"; key: string; id: string; title: string }
+  /** Un plan auquel l'humain a répondu : son nom et la réponse, et son texte au dépliage. */
+  | { kind: "plan"; key: string; plan: PlanDoc }
   | { kind: "error"; key: string; message: string }
   /** Une demande que le cockpit a refusée d'office (une conversation sort de son rôle) : le motif, et ce que l'agent voulait faire. */
   | { kind: "refused"; key: string; message: string; title: string }
-  | { kind: "turn_end"; key: string; stopReason: string; durationMs: number };
+  | { kind: "turn_end"; key: string; stopReason: string; durationMs: number }
+  /** Un fichier que l'agent montre (outil `show_artifact`) : une carte qui l'ouvre dans le panneau d'aperçu. */
+  | { kind: "artifact"; key: string; path: string; title?: string };
 
 export type Timeline = {
   items: Item[];
@@ -100,8 +154,11 @@ export type Timeline = {
   asks: Ask[];
   /** Les appels d'outil qui ne se montrent pas : la carte de la question les remplace. */
   hidden: string[];
+  /** Les sous-agents de la session et ses commandes en arrière-plan, dans l'ordre de leur lancement. */
+  agents: SousAgentVu[];
+  commandes: CommandeVue[];
   /** La dernière jauge de contexte dite par l'agent. */
-  usage: { used: number; size: number } | null;
+  usage: Jauge | null;
   /** La liste de tâches que l'agent tient, telle qu'il l'a dite en dernier. */
   plan: PlanEntry[] | null;
   /** Le dernier plan soumis en sortant du mode plan. */
@@ -116,11 +173,33 @@ export type Timeline = {
   lastSeq: number;
 };
 
-export const emptyTimeline = (): Timeline => ({ items: [], pending: [], asks: [], hidden: [], usage: null, plan: null, planDoc: null, suggestion: null, queued: [], queuePaused: false, running: false, lastSeq: 0 });
+export const emptyTimeline = (): Timeline => ({ items: [], pending: [], asks: [], hidden: [], agents: [], commandes: [], usage: null, plan: null, planDoc: null, suggestion: null, queued: [], queuePaused: false, running: false, lastSeq: 0 });
 
 /** Ajoute un événement au fil. Rend un NOUVEAU fil (l'ancien n'est pas touché) ; un événement déjà vu est ignoré. */
 export function reduce(tl: Timeline, e: NormalizedEvent): Timeline {
   return reduceAll([e], tl);
+}
+
+/** Deux états d'un fil qui ne diffèrent que par le texte de la dernière parole (ou réflexion) en train de s'écrire. */
+export function memeSaufTexte(a: Timeline, b: Timeline): boolean {
+  if (a === b) return true;
+  for (const k of Object.keys(b) as (keyof Timeline)[]) if (k !== "items" && k !== "lastSeq" && a[k] !== b[k]) return false;
+  const n = b.items.length;
+  if (a.items.length !== n) return false;
+  for (let i = 0; i < n - 1; i++) if (a.items[i] !== b.items[i]) return false;
+  const x = a.items[n - 1];
+  const y = b.items[n - 1];
+  if (x === y || !x || !y) return x === y;
+  if (x.kind === "assistant" && y.kind === "assistant") return x.key === y.key;
+  return x.kind === "thinking" && y.kind === "thinking" && x.key === y.key && x.endedAt === y.endedAt;
+}
+
+/** Deux lignes montrées identiques : un groupe est refait à chaque lecture du fil, ses éléments non. */
+export function memeLigne(a: Shown, b: Shown): boolean {
+  if (a === b) return true;
+  if (a.kind === "bundle" && b.kind === "bundle") return a.key === b.key && a.items.length === b.items.length && a.items.every((x, i) => x === b.items[i]);
+  if (a.kind === "lancements" && b.kind === "lancements") return a.key === b.key && a.items.length === b.items.length && a.items.every((x, i) => x === b.items[i]);
+  return a.kind === "said_in_thought" && b.kind === "said_in_thought" && a.key === b.key && a.text === b.text;
 }
 
 /** Où en est la liste de tâches : combien de faites, et celle du moment (en cours, sinon la prochaine). */
@@ -149,6 +228,8 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
   let pending = from.pending;
   let asks = from.asks;
   let hidden = from.hidden;
+  let agents = from.agents;
+  let commandes = from.commandes;
   let usage = from.usage;
   let plan = from.plan;
   let planDoc = from.planDoc;
@@ -207,13 +288,68 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
     const key = "e" + e.seq;
 
     switch (e.type) {
-      case "user_message":
-        pushItem({ kind: "user", key, text: p.text, ...(Array.isArray(p.attachments) && p.attachments.length ? { attachments: p.attachments } : {}), ...(readFrom(p.from) ? { from: readFrom(p.from)! } : {}) });
+      case "user_message": {
+        const lot = p.lot && typeof p.lot.id === "string" && typeof p.lot.rang === "number" && !readFrom(p.from) ? (p.lot as { id: string; rang: number }) : null;
+        const images = Array.isArray(p.attachments) && p.attachments.length ? (p.attachments as Attachment[]) : undefined;
+        const bloc = lot ? { rang: lot.rang, text: String(p.text ?? ""), ...(images ? { attachments: images } : {}) } : null;
+        if (lot && bloc && last && last.kind === "user" && last.lot === lot.id) {
+          // La demande suivante du même lot rejoint la bulle de la précédente.
+          const u = ownItem<Extract<Item, { kind: "user" }>>(lastIdx);
+          u.blocs = [...(u.blocs ?? []), bloc];
+          u.text = u.blocs.map((b) => b.text).filter(Boolean).join("\n\n");
+          const toutes = u.blocs.flatMap((b) => b.attachments ?? []);
+          if (toutes.length) u.attachments = toutes;
+        } else
+          pushItem({
+            kind: "user",
+            key,
+            text: p.text,
+            ...(images ? { attachments: images } : {}),
+            ...(readFrom(p.from) ? { from: readFrom(p.from)! } : {}),
+            ...(lot && bloc ? { lot: lot.id, blocs: [bloc] } : {}),
+          });
         running = true;
         // Une liste finie a fait son temps ; une liste en cours reste, l'agent la poursuit. La proposition, elle, est consommée.
         if (plan && plan.every((x) => x.status === "completed")) plan = null;
         suggestion = null;
+        // Ce qui a fini en parallèle a été vu : son message suivant l'efface de la barre. Un message d'agent, non.
+        if (!readFrom(p.from)) {
+          if (agents.some((a) => !a.efface && !vivant(a.state))) agents = agents.map((a) => (a.efface || vivant(a.state) ? a : { ...a, efface: true }));
+          if (commandes.some((c) => !c.efface && !vivant(c.state))) commandes = commandes.map((c) => (c.efface || vivant(c.state) ? c : { ...c, efface: true }));
+        }
         break;
+      }
+      case "subagent": {
+        const a = p as SousAgent;
+        const avant = agents.find((x) => x.id === a.id);
+        // Relancé après avoir fini : le même nom, un nouveau travail. Ses gestes d'avant ne sont plus les siens.
+        const nouveau = !avant || avant.startedAt !== a.startedAt;
+        const vu: SousAgentVu = { ...a, gestes: nouveau ? [] : avant.gestes, ...(!nouveau && avant.efface && !vivant(a.state) ? { efface: true as const } : {}) };
+        agents = nouveau ? [...agents.filter((x) => x.id !== a.id), vu] : agents.map((x) => (x === avant ? vu : x));
+        if (nouveau) {
+          closeThinking(e.timestamp);
+          pushItem({ kind: "subagent", key, id: a.id, title: a.title });
+        }
+        break;
+      }
+      case "subagent_step": {
+        const g = p as GesteSousAgent;
+        const avant = agents.find((x) => x.id === g.id);
+        if (!avant) break; // son lancement n'est pas dans ce qu'on a lu
+        const t: Tool = { id: g.toolCallId, title: g.title, kind: g.kind, status: g.status, paths: g.paths ?? [], ...(g.input !== undefined ? { input: g.input } : {}), ...(g.output !== undefined ? { output: g.output } : {}), ...(g.diff ? { diff: g.diff } : {}), ...(g.coupe ? { coupe: g.coupe } : {}) };
+        const at = avant.gestes.findIndex((x) => x.id === t.id);
+        const debut = (p as { debut?: number }).debut ?? (at < 0 ? undefined : avant.gestes[at]!.startedAt) ?? (terminal(g.status) ? undefined : e.timestamp);
+        if (debut !== undefined) Object.assign(t, { startedAt: debut, ...(terminal(g.status) ? { endedAt: e.timestamp } : {}) });
+        const gestes = at < 0 ? [...avant.gestes, t] : avant.gestes.map((x, k) => (k === at ? t : x));
+        agents = agents.map((x) => (x === avant ? { ...avant, gestes } : x));
+        break;
+      }
+      case "background_command": {
+        const c = p as CommandeFond;
+        const avant = commandes.find((x) => x.id === c.id);
+        commandes = avant ? commandes.map((x) => (x === avant ? { ...c, ...(avant.efface ? { efface: true as const } : {}) } : x)) : [...commandes, c];
+        break;
+      }
       case "thinking_delta":
         if (last && last.kind === "thinking" && last.endedAt === null) ownItem<Extract<Item, { kind: "thinking" }>>(lastIdx).text += p.text;
         else pushItem({ kind: "thinking", key, text: p.text, startedAt: e.timestamp, endedAt: null });
@@ -226,11 +362,11 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
       case "tool_use_start": {
         if (hidden.includes(p.toolCallId)) break;
         closeThinking(e.timestamp);
-        const tool: Tool = { id: p.toolCallId, title: p.title, kind: p.kind, status: p.status, input: p.input, paths: p.paths ?? [] };
+        const tool: Tool = { id: p.toolCallId, title: p.title, kind: p.kind, status: p.status, input: p.input, paths: p.paths ?? [], startedAt: terminal(p.status) ? undefined : e.timestamp, endedAt: undefined, ...(p.coupe ? { coupe: p.coupe } : {}) };
         const at = findTool(tool.id);
         if (at) {
           const g = ownItem<Extract<Item, { kind: "tools" }>>(at[0]);
-          g.tools[at[1]] = { ...g.tools[at[1]]!, ...tool };
+          g.tools[at[1]] = { ...g.tools[at[1]]!, ...tool, ...resteCoupe(g.tools[at[1]]!.coupe, { ...p, input: p.input ?? null }) };
         } else if (last && last.kind === "tools") {
           const g = ownItem<Extract<Item, { kind: "tools" }>>(lastIdx);
           const pos = g.tools.length;
@@ -251,8 +387,12 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
           ...t,
           ...(p.status ? { status: p.status } : {}),
           ...(p.title ? { title: p.title } : {}),
-          ...(p.output !== undefined ? { output: p.output } : {}),
+          ...(p.input !== undefined || p.coupe?.input ? { input: p.input } : {}),
+          ...(p.paths?.length ? { paths: p.paths } : {}),
+          ...(terminal(p.status) && t.startedAt !== undefined ? { endedAt: e.timestamp } : {}),
+          ...(p.output !== undefined || p.coupe?.output ? { output: p.output } : {}),
           ...(p.diff ? { diff: p.diff } : {}),
+          ...resteCoupe(t.coupe, p),
         };
         break;
       }
@@ -262,7 +402,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
           pushItem({ kind: "refused", key, message: p.refused, title: p.detail || p.title });
           break;
         }
-        pending = [...pending, { requestId: p.requestId, toolCallId: p.toolCallId, title: p.title, detail: p.detail, kind: p.kind, ...(p.guard ? { guard: p.guard } : {}), ...(p.plan ? { plan: p.plan } : {}), options: p.options }];
+        pending = [...pending, { requestId: p.requestId, toolCallId: p.toolCallId, title: p.title, detail: p.detail, ...(p.description ? { description: p.description } : {}), ...(p.diffs ? { diffs: p.diffs } : {}), ...(p.params ? { params: p.params } : {}), kind: p.kind, ...(p.guard ? { guard: p.guard } : {}), ...(typeof p.subagent === "string" ? { subagent: p.subagent } : {}), ...(p.plan ? { plan: p.plan } : {}), options: p.options }];
         if (p.plan) planDoc = { requestId: p.requestId, ...p.plan, state: "proposed" };
         break;
       case "permission_resolved": {
@@ -272,6 +412,8 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
           const kind = pending.find((x) => x.requestId === p.requestId)?.options.find((o) => o.optionId === p.optionId)?.kind;
           const state: PlanDoc["state"] = p.outcome === "selected" && p.optionId !== "reject" && !kind?.startsWith("reject") ? "approved" : "rejected";
           planDoc = { ...doc, state };
+          closeThinking(e.timestamp);
+          pushItem({ kind: "plan", key, plan: planDoc });
         }
         pending = pending.filter((x) => x.requestId !== p.requestId);
         break;
@@ -292,13 +434,13 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
             toolIndex = null; // les indices ont bougé : recalcul paresseux si besoin
           }
         }
-        const ask: Ask = { requestId: p.requestId, questions: p.questions };
+        const ask: Ask = { requestId: p.requestId, questions: p.questions, askedAt: e.timestamp, ...(p.deferAfterMs ? { deferAfterMs: p.deferAfterMs } : {}) };
         pushItem({ kind: "question", key, ...ask });
         asks = [...asks, ask];
         break;
       }
       case "question_deferred": {
-        asks = asks.map((x) => (x.requestId === p.requestId ? { ...x, deferred: p.afterMs } : x));
+        asks = asks.map((x) => (x.requestId === p.requestId ? { ...x, deferred: p.afterMs, deferredAt: e.timestamp } : x));
         const qi = items.findIndex((it) => it.kind === "question" && it.requestId === p.requestId);
         if (qi >= 0) ownItem<Extract<Item, { kind: "question" }>>(qi).deferred = p.afterMs;
         break;
@@ -314,6 +456,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
       }
       case "turn_complete":
         closeThinking(e.timestamp);
+        if (asks.some((x) => x.deferred === undefined && !x.delaissee)) asks = asks.map((x) => (x.deferred === undefined ? { ...x, delaissee: true } : x));
         pushItem({ kind: "turn_end", key, stopReason: p.stopReason, durationMs: p.durationMs });
         running = false;
         pending = [];
@@ -325,7 +468,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         pending = [];
         break;
       case "context_usage":
-        usage = { used: p.used, size: p.size };
+        usage = { used: p.used, size: p.size, ...(typeof p.limit === "number" ? { limit: p.limit } : {}) };
         break;
       case "plan":
         plan = Array.isArray(p.entries) && p.entries.length ? p.entries : null;
@@ -334,7 +477,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         suggestion = typeof p.text === "string" && p.text ? p.text : null;
         break;
       case "message_queued":
-        queued = [...queued, { queueId: p.queueId, text: p.text, ...(Array.isArray(p.attachments) && p.attachments.length ? { attachments: p.attachments } : {}), ...(readFrom(p.from) ? { from: readFrom(p.from)! } : {}), ...(p.info === true ? { info: true as const } : {}) }];
+        queued = [...queued, { queueId: p.queueId, text: p.text, ...(Array.isArray(p.attachments) && p.attachments.length ? { attachments: p.attachments } : {}), ...(readFrom(p.from) ? { from: readFrom(p.from)! } : {}), ...(p.info === true ? { info: true as const } : {}), ...(p.muet === true ? { muet: true as const } : {}) }];
         break;
       case "message_unqueued": {
         const q = queued.find((x) => x.queueId === p.queueId);
@@ -354,6 +497,8 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
             ...(Array.isArray(x.attachments) && x.attachments.length ? { attachments: x.attachments } : {}),
             ...(readFrom(x.from) ? { from: readFrom(x.from)! } : {}),
             ...(x.info === true ? { info: true as const } : {}),
+            ...(x.muet === true ? { muet: true as const } : {}),
+            ...(x.seul === true ? { seul: true as const } : {}),
           }));
         }
         if (typeof p.paused === "boolean") queuePaused = p.paused;
@@ -371,9 +516,12 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         else pushItem(p.role === "user" ? { kind: "user", key, text: p.text } : { kind: "assistant", key, text: p.text });
         break;
       }
+      case "artifact":
+        if (typeof p?.path === "string" && p.path) pushItem({ kind: "artifact", key, path: p.path, ...(typeof p.title === "string" && p.title ? { title: p.title } : {}) });
+        break;
     }
   }
-  return { items, pending, asks, hidden, usage, plan, planDoc, suggestion, queued, queuePaused, running, lastSeq };
+  return { items, pending, asks, hidden, agents, commandes, usage, plan, planDoc, suggestion, queued, queuePaused, running, lastSeq };
 }
 
 // ── la ligne de résumé d'un groupe d'outils ─────────────────────────────
@@ -406,12 +554,6 @@ export function summarize(tools: Tool[]): { text: string; running: boolean; fail
   return { text, running, failed };
 }
 
-/** La part du contexte utilisée, en pour cent entiers (jamais plus de 100). */
-export function usagePercent(u: { used: number; size: number } | null): number | null {
-  if (!u || !(u.size > 0)) return null;
-  return Math.min(100, Math.max(0, Math.round((u.used / u.size) * 100)));
-}
-
 export type Result = { path: string; name: string };
 
 /**
@@ -422,8 +564,9 @@ export type Result = { path: string; name: string };
 export function results(tl: Timeline): Result[] {
   const out = new Map<string, Result>();
   for (const it of tl.items) {
-    if (it.kind !== "tools") continue;
-    for (const t of it.tools) {
+    // Ce qu'écrit un sous-agent, la session l'a écrit : ses fichiers prennent rang à son lancement.
+    const gestes = it.kind === "tools" ? it.tools : it.kind === "subagent" ? (tl.agents.find((a) => a.id === it.id)?.gestes ?? []) : [];
+    for (const t of gestes) {
       if (t.kind !== "edit" || t.status !== "completed") continue;
       const path = t.diff?.path ?? t.paths[0];
       if (!path) continue;
@@ -466,7 +609,9 @@ export function toolLabel(kind: ToolKind | undefined, title: string, paths: stri
  * réunis en une ligne repliée, ou une réflexion montrée comme une parole (voir
  * `ditEnReflexion`).
  */
-export type Shown = Item | { kind: "bundle"; key: string; items: Item[] } | { kind: "said_in_thought"; key: string; text: string };
+export type Shown = Item | { kind: "bundle"; key: string; items: Item[] } | { kind: "said_in_thought"; key: string; text: string }
+  /** Des sous-agents lancés à la suite : une seule liste serrée. */
+  | { kind: "lancements"; key: string; items: Extract<Item, { kind: "subagent" }>[] };
 
 /**
  * Les réflexions qui sont la SEULE chose que l'agent a dite avant de poser une
@@ -521,6 +666,11 @@ export function bundle(items: Item[]): Shown[] {
     if (it.kind === "thinking" && dites.has(it.key)) {
       flush();
       out.push({ kind: "said_in_thought", key: it.key, text: it.text });
+    } else if (it.kind === "subagent") {
+      flush();
+      const avant = out.at(-1);
+      if (avant?.kind === "lancements") avant.items.push(it);
+      else out.push({ kind: "lancements", key: `l:${it.key}`, items: [it] });
     } else if (quiet(it)) run.push(it);
     else {
       flush();
@@ -546,21 +696,4 @@ export function bundleLabel(items: Item[]): { text: string; running: boolean } {
     else if (it.kind === "tools" && !parts.has("o") && s.text) parts.set("o", s.text);
   }
   return { text: [...parts.values()].join(" · "), running: s.running };
-}
-
-/**
- * Les sous-agents au travail : les appels d'outil encore en cours qui lancent
- * un agent (Claude les reconnaît à leur `subagent_type`).
- */
-export function subagentsAtWork(tl: Timeline): number {
-  let n = 0;
-  for (const it of tl.items) {
-    if (it.kind !== "tools") continue;
-    for (const t of it.tools) {
-      const live = t.status === "pending" || t.status === "in_progress";
-      const input = t.input as { subagent_type?: unknown } | null | undefined;
-      if (live && input && typeof input === "object" && typeof input.subagent_type === "string") n++;
-    }
-  }
-  return n;
 }

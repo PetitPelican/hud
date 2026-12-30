@@ -27,7 +27,7 @@ export function IconeAuteur({ kind, size = 14, info = false }: { kind: From["kin
 export const libelleAuteur = (kind: From["kind"]) => (kind === "report" ? "Rapport de" : "Message de");
 
 /** L'infobulle d'une information en file : ce qu'elle est, et ce qu'elle ne fait pas. */
-export const titreInformation = (title: string) => `Information de ${title} · ne lance pas de tour, part avec le prochain`;
+export const titreInformation = (title: string) => `Information de ${title} · n'appelle pas de travail tout de suite`;
 
 /** Dans la file d'attente : une étiquette avec l'icône et le nom de la session qui a écrit. Sans auteur, c'est l'humain. */
 export function EtiquetteAuteur({ from, info = false }: { from: From; info?: boolean }) {

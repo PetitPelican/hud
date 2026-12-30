@@ -275,10 +275,10 @@ test("l'onglet Pages : les pages HTML encore là, une fois chacune, la plus réc
   writeFileSync(join(projet, "vieille.html"), "<title>Vieille</title>");
   utimesSync(join(projet, "vieille.html"), new Date(2020, 0, 1), new Date(2020, 0, 1));
   const rows = [{ id: s.id, type: "tool_use_start", payload: JSON.stringify({ toolCallId: "v", kind: "edit", status: "completed", paths: ["vieille.html"] }) }];
-  const liste = listPages([{ id: s.id, cwd: projet }], [...store.toolEvents(), ...rows]);
+  const liste = listPages([{ id: s.id, cwd: projet }], [...store.toolEvents().rows, ...rows]);
   assert.deepEqual(liste.map((p) => [p.name, p.title]), [["index.html", "Compteur"], ["vieille.html", "Vieille"]]);
   assert.equal(liste[1]!.updatedAt, new Date(2020, 0, 1).getTime());
-  assert.deepEqual(listPages([{ id: s.id, cwd: projet }], [...store.toolEvents(), ...rows], 1).length, 1); // une limite
+  assert.deepEqual(listPages([{ id: s.id, cwd: projet }], [...store.toolEvents().rows, ...rows], 1).length, 1); // une limite
   // Une page effacée du disque disparaît de la liste ; une page hors du dossier de sa session n'y entre pas.
   unlinkSync(join(projet, "site", "index.html"));
   assert.deepEqual((await api("GET", "/api/pages")).body.pages, []);

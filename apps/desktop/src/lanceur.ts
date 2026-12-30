@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, statSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fichierApparence } from "../../daemon/src/apparence.ts";
 import { dataDir, loadToken, portDuService } from "../../daemon/src/config.ts";
 import { decide, type Probe } from "./plan.ts";
 import { probe } from "./service.ts";
@@ -85,16 +86,19 @@ export function pwsh(env: NodeJS.ProcessEnv = process.env, exists: (p: string) =
 /**
  * Le veilleur d'icône (icone-fenetre.ps1) : Edge tend à Windows l'icône d'onglet
  * agrandie deux fois, floue dans la barre des tâches ; lui pose celle du .ico, à
- * la taille exacte, et la garde tant que la fenêtre vit.
+ * la taille exacte, et la garde tant que la fenêtre vit. Celle du logo choisi :
+ * il relit `reglage` (le fichier où le service le garde) et la reporte aux raccourcis.
  */
 export function veilleur(
   shell: string,
   dir: string,
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  reglage: string = fichierApparence(dataDir()),
 ): { cmd: string; args: string[]; opts: { detached: boolean; windowsHide: true; stdio: "ignore" } } {
   const script = join(dir, "icone-fenetre.ps1");
   const ico = join(dir, "..", "assets", "icon.ico");
+  const inline = join(dir, "..", "assets", "inline", "icon.ico");
   const vbs = join(dir, "icone-cache.vbs");
   // Sous Windows, l'alias d'exécution du Store (`WindowsApps\pwsh.exe`) ignore parfois
   // `CREATE_NO_WINDOW` et ouvre brièvement un Terminal avant `-WindowStyle Hidden`.
@@ -104,13 +108,13 @@ export function veilleur(
     const wscript = join(env.WINDIR ?? "C:\\Windows", "System32", "wscript.exe");
     return {
       cmd: wscript,
-      args: ["//Nologo", vbs, shell, script, ico],
+      args: ["//Nologo", vbs, shell, script, ico, inline, reglage],
       opts: { detached: true, windowsHide: true, stdio: "ignore" },
     };
   }
   return {
     cmd: shell,
-    args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File", script, "-Ico", ico],
+    args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File", script, "-Ico", ico, "-IcoInline", inline, "-Reglage", reglage],
     opts: { detached: false, windowsHide: true, stdio: "ignore" },
   };
 }

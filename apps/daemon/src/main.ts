@@ -7,11 +7,15 @@ import { discoverClaudeConfigDirs, AccountProfileStore, accountNames } from "./a
 import { Awake } from "./awake.ts";
 import { fichierPort, loadConfig } from "./config.ts";
 import { garderLeService } from "./garde-service.ts";
+import { versionPrise } from "./version-chargee.ts";
+import { enfantsSansDossierCourant } from "./programmes.ts";
 import { buildServer, providers } from "./server.ts";
 import { SessionManager } from "./sessions.ts";
 import { Store } from "./store.ts";
 import { Suivi } from "./suivi.ts";
 
+// Avant tout lancement : aucun programme ne se cherche dans le dossier d'une session (Windows).
+enfantsSansDossierCourant();
 const config = loadConfig();
 // Le journal : celui du lanceur s'il en donne un, sinon `service.log` du dossier de données. Un service lancé
 // caché ne meurt plus sans une ligne (audit du CTO, 22/12).
@@ -26,7 +30,8 @@ const log = (line: string) => {
 };
 garderLeService({ log, arreter: (code) => void stop(code) });
 
-const store = new Store(join(config.dataDir, "state.db"));
+const store = new Store(join(config.dataDir, "state.db"), log);
+store.preparerIndex();
 // COCKPIT_QUESTION_DEFER_S : secondes avant qu'une question sans réponse se mette de côté (0 : jamais ; défaut 5 min).
 const deferS = process.env.COCKPIT_QUESTION_DEFER_S;
 if (deferS !== undefined && !/^\d+$/.test(deferS)) throw new Error(`COCKPIT_QUESTION_DEFER_S doit être un nombre entier de secondes, pas « ${deferS} »`);
@@ -34,9 +39,21 @@ if (deferS !== undefined && !/^\d+$/.test(deferS)) throw new Error(`COCKPIT_QUES
 const silenceS = process.env.COCKPIT_TURN_SILENCE_S;
 if (silenceS !== undefined && !/^\d+$/.test(silenceS)) throw new Error(`COCKPIT_TURN_SILENCE_S doit être un nombre entier de secondes, pas « ${silenceS} »`);
 const otherProjectsDirs = () => discoverClaudeConfigDirs().flatMap((p) => (p.configDir ? [join(p.configDir, "projects")] : []));
-const manager = new SessionManager(store, { accountName: accountNames(new AccountProfileStore(config.dataDir)), otherProjectsDirs, roots: config.roots, attachmentsDir: join(config.dataDir, "attachments"), queueDir: join(config.dataDir, "files"), worktreesDir: join(config.dataDir, "worktrees"), chatsDir: join(config.dataDir, "conversations"),
+const manager = new SessionManager(store, {
+  accountName: accountNames(new AccountProfileStore(config.dataDir)),
+  otherProjectsDirs,
+  versionPrise,
+  roots: config.roots,
+  attachmentsDir: join(config.dataDir, "attachments"),
+  worktreesDir: join(config.dataDir, "worktrees"),
+  chatsDir: join(config.dataDir, "conversations"),
+  filesDir: join(config.dataDir, "files"),
   handoffDir: join(config.dataDir, "handoffs"),
-  liveFile: join(config.dataDir, "live.json"), ...(process.env.COCKPIT_BRANCH_PREFIX ? { branchPrefix: process.env.COCKPIT_BRANCH_PREFIX } : {}), ...(deferS !== undefined ? { questionDeferMs: Number(deferS) * 1000 } : {}), ...(silenceS !== undefined ? { turnSilenceMs: Number(silenceS) * 1000 } : {}) });
+  liveFile: join(config.dataDir, "live.json"),
+  ...(process.env.COCKPIT_BRANCH_PREFIX ? { branchPrefix: process.env.COCKPIT_BRANCH_PREFIX } : {}),
+  ...(deferS !== undefined ? { questionDeferMs: Number(deferS) * 1000 } : {}),
+  ...(silenceS !== undefined ? { turnSilenceMs: Number(silenceS) * 1000 } : {}),
+});
 // L'arrêt demandé par le lanceur passe par le même chemin que les autres.
 const app = await buildServer({ config, manager, onStop: () => void stop() });
 // La machine ne se met pas en veille au milieu d'un tour (COCKPIT_KEEP_AWAKE=0 pour s'en passer).
@@ -104,8 +121,9 @@ try {
 suivi?.start();
 manager.preloadHistory();
 // Les messages restés en file au dernier arrêt repartent, maintenant que le relais est posé.
-// Ceux qui tournaient reviennent dans l'app Claude sans attendre un message (lu avant la reprise des files).
-void manager.relancerActifs();
+// Ceux qui tournaient reviennent dans l'app Claude sans attendre un message (lu avant la reprise des files). Sous
+// Windows ils ne s'ouvrent que dans HUD, qui les réveille au message suivant : les rouvrir tous chargerait le poste pour rien.
+if (process.platform !== "win32") void manager.relancerActifs();
 manager.resumeQueues();
 // La voie du harnais pour réveiller un agent Antigravity au repos. Sans elle, le reste du service marche.
 if (process.platform !== "win32") {

@@ -3,7 +3,7 @@
 // uniquement les noms, versions, portées et types de transport.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { ecrireReglages } from "./atomique.ts";
+import { ecrireReglages, lireReglages } from "./atomique.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentCommand } from "./acp.ts";
@@ -162,17 +162,7 @@ export async function togglePlugin(opts: {
   if (!SAFE_PLUGIN_ID.test(id)) throw new Error("identifiant de plug-in invalide");
   if (opts.provider === "claude") {
     const file = join(opts.homeDir ?? homedir(), ".claude", "settings.json");
-    let data: Record<string, unknown> = {};
-    if (existsSync(file)) {
-      try {
-        const parsed = JSON.parse(readFileSync(file, "utf8"));
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
-      } catch {
-        throw new Error("impossible de lire les réglages Claude existants (JSON invalide)");
-      }
-    } else {
-      mkdirSync(dirname(file), { recursive: true });
-    }
+    const data = lireReglages(file);
     const cur = data.enabledPlugins && typeof data.enabledPlugins === "object" && !Array.isArray(data.enabledPlugins) ? { ...(data.enabledPlugins as Record<string, boolean>) } : {};
     cur[id] = Boolean(opts.enabled);
     data.enabledPlugins = cur;

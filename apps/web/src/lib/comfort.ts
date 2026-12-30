@@ -52,8 +52,8 @@ export function fileName(title: string, ext = "md"): string {
   return `${base || "conversation"}.${ext}`;
 }
 
-const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Antigravity" };
-const ENDS: Record<string, string> = { cancelled: "interrompu", max_tokens: "limite de longueur atteinte", refusal: "refus du modèle", max_turn_requests: "limite d'étapes atteinte" };
+const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" };
+const ENDS: Record<string, string> = { cancelled: "interrompu", cancelled_unsent: "interrompu avant le départ", service_stopped: "coupé par un arrêt de HUD", max_tokens: "limite de longueur atteinte", refusal: "refus du modèle", max_turn_requests: "limite d'étapes atteinte" };
 
 /** Un texte cité tel quel dans le fichier : chaque ligne précédée du signe de citation. */
 const quote = (text: string): string => text.split(/\r?\n/).map((l) => ("> " + l).trimEnd()).join("\n");
@@ -68,6 +68,10 @@ function block(it: Item, agent: string): string | null {
     }
     case "assistant":
       return it.text.trim() ? `## ${agent}\n\n${it.text.trim()}` : null;
+    case "subagent":
+      return `- Sous-agent lancé : ${it.title}`;
+    case "plan":
+      return `## Plan ${it.plan.state === "approved" ? "approuvé" : "renvoyé"} : ${it.plan.title}\n\n${it.plan.content.trim()}`;
     case "tools":
       // Les gestes de l'agent, en une liste courte : ce qu'il a fait, pas ce que ça a rendu.
       return it.tools.map((t) => `- ${toolLabel(t.kind, t.title, t.paths)}${t.status === "failed" ? " (échec)" : ""}`).join("\n");
@@ -91,6 +95,8 @@ function block(it: Item, agent: string): string | null {
       return null; // la réflexion de l'agent n'est pas la conversation
     case "notice":
       return `*(${noticeLabel(it.tag, it.text)})*`; // l'avis se nomme, son texte brut ne s'exporte pas
+    case "artifact":
+      return `*(${agent} a montré « ${it.title ?? it.path.split("/").pop()} » : ${it.path})*`;
   }
 }
 
@@ -128,7 +134,6 @@ export type PermissionShortcutInput = {
   shiftKey: boolean;
   inEditable: boolean;
   editableHasText: boolean;
-  ctrlEnterSend: boolean;
   modalOpen: boolean;
 };
 
@@ -136,8 +141,8 @@ const PERM_KEYS: Record<string, string> = { allow_once: "Y", allow_always: "A", 
 
 /**
  * Résout un raccourci clavier sur la demande d'autorisation active :
- * - Ctrl+Entrée (ou Cmd+Entrée) : autorise la commande / action en attente, y compris depuis la saisie
- *   (sauf si le mode « Ctrl+Entrée pour envoyer » est activé et qu'un texte est en cours de saisie).
+ * - Ctrl+Entrée (ou Cmd+Entrée) : autorise la commande / action en attente, y compris depuis une saisie vide.
+ *   Dès qu'un texte y est écrit, le raccourci sert à l'envoyer (`envoiClavier`), jamais à autoriser.
  * - Y / A / N : hors champ de saisie, choisit l'option correspondante.
  */
 export function resolvePermissionShortcut(
@@ -146,11 +151,27 @@ export function resolvePermissionShortcut(
 ): string | null {
   if (ev.modalOpen || ev.altKey) return null;
   if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key === "Enter") {
-    if (ev.inEditable && ev.ctrlEnterSend && ev.editableHasText) return null;
+    if (ev.inEditable && ev.editableHasText) return null;
     const allow = options.find((x) => x.kind === "allow_once") ?? options.find((x) => x.kind === "allow_always");
     return allow?.optionId ?? null;
   }
   if (ev.ctrlKey || ev.metaKey || ev.inEditable) return null;
   const k = ev.key.toUpperCase();
   return options.find((x) => PERM_KEYS[x.kind] === k)?.optionId ?? null;
+}
+
+export type Touche = { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean };
+
+/**
+ * Ce que la touche fait du message écrit : « suite » l'envoie (à la file si l'agent travaille), « maintenant » l'envoie
+ * tout de suite, comme l'éclair de la file (l'humain, 28/12). Si le réglage donne Ctrl+Entrée à l'envoi ordinaire,
+ * l'envoi immédiat prend Ctrl+Maj+Entrée.
+ */
+export function envoiClavier(ev: Touche, etat: { ctrlEnterSend: boolean; ready: boolean; attendAccord: boolean }): "suite" | "maintenant" | null {
+  if (ev.key !== "Enter" || ev.altKey) return null;
+  const ctrl = ev.ctrlKey || ev.metaKey;
+  if (ctrl && ev.shiftKey === etat.ctrlEnterSend) return etat.ready ? "maintenant" : null;
+  if (ev.shiftKey || ctrl !== etat.ctrlEnterSend) return null;
+  // Rien d'écrit et une autorisation attend : Ctrl+Entrée est pour elle.
+  return ctrl && !etat.ready && etat.attendAccord ? null : "suite";
 }

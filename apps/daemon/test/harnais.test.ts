@@ -14,7 +14,9 @@ import {
   readAgentMemory,
   readHarnaisDoc,
   readParcours,
+  runBackupInventory,
   runHarnaisTool,
+  runHealthReport,
   updateAgentTools,
 } from "../src/harnais.ts";
 
@@ -43,6 +45,23 @@ test("readParcours lit le chantier, l'étape en cours [>] et la progression", ()
     assert.equal(p.current, "Étape 2 en cours");
     assert.equal(p.done, 1);
     assert.equal(p.total, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readParcours : une étape entamée [~] est l'étape en cours, dite sans son numéro ni ses deux-points", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hud-harnais-parcours-"));
+  const lire = (lignes: string[]) => {
+    writeFileSync(join(dir, "todo.md"), ["## Parcours — Chantier", ...lignes].join("\n"), "utf8");
+    return readParcours(dir)!;
+  };
+  try {
+    assert.equal(lire(["- [x] 1. Fait", "- [~] 2. Accès :", "      - un détail", "- [~] 3. Autre"]).current, "Accès");
+    // Les deux marques à la fois : « > » dit celle où l'agent est.
+    assert.equal(lire(["- [~] 1. Entamée", "- [>] 2. **Écran** : le menu — sortie : vu"]).current, "Écran : le menu");
+    // Rien d'entamé : pas d'étape en cours, le bandeau garde le titre.
+    assert.equal(lire(["- [x] 1. Fait", "- [ ] 2. À venir"]).current, null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -142,6 +161,10 @@ test("createAgentWithHarnais crée la structure complète, applique le profil et
     assert.equal(status.hasClaudeMd, true);
     assert.equal(status.hasAgentsMd, true);
     assert.equal(status.harnaisDeclared, true);
+    writeFileSync(join(dir, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { "harnais@atelier": false } }), "utf8");
+    assert.equal(inspectAgentHarnais(dir, "Comptable", "0.20.15", new Map()).harnaisDeclared, false, "le réglage local l'emporte sur le partagé");
+    writeFileSync(join(dir, ".claude", "settings.local.json"), JSON.stringify({ permissions: {} }), "utf8");
+    assert.equal(inspectAgentHarnais(dir, "Comptable", "0.20.15", new Map()).harnaisDeclared, true, "muet, il laisse le partagé");
     assert.equal(status.harnaisProfil, "expert");
     assert.equal(status.profileName, "comptable");
     assert.ok(status.parcours && status.parcours.total >= 2);
@@ -494,6 +517,150 @@ test("readAgentMemory inventorie consignes, brain/fact, brain/mind et docs (solo
   }
 });
 
+// ── santé du parc : `harnais mesure --json`, avec un faux paquet dont le main.py joue chaque cas ──
+
+const MESURE_FIXTURE = join(import.meta.dirname, "fixtures", "mesure-format1.json");
+
+/** Un faux paquet harnais dans `root`, dont le `py/main.py` est le script Python donné. */
+function fauxPaquet(root: string, mainPy: string): string {
+  const dir = join(root, "claude-harnais");
+  mkdirSync(join(dir, "py"), { recursive: true });
+  mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ version: "0.20.16" }), "utf8");
+  writeFileSync(join(dir, "py", "main.py"), mainPy, "utf8");
+  return dir;
+}
+
+/** Joue `fn` avec HUD_HARNAIS_ROOT pointé sur le faux paquet, puis remet l'environnement en place. */
+async function avecPaquet<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const prev = process.env.HUD_HARNAIS_ROOT;
+  process.env.HUD_HARNAIS_ROOT = dir;
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) delete process.env.HUD_HARNAIS_ROOT;
+    else process.env.HUD_HARNAIS_ROOT = prev;
+  }
+}
+
+/** Le main.py d'un paquet qui sait mesurer : note ses arguments et rend la mesure factice pour la racine reçue. */
+function mainPyMesure(argvFile: string): string {
+  return [
+    "import json, sys",
+    "a = sys.argv[1:]",
+    `open(${JSON.stringify(argvFile)}, "w", encoding="utf-8").write(json.dumps(a))`,
+    'r = a[a.index("--racine") + 1]',
+    `m = json.load(open(${JSON.stringify(MESURE_FIXTURE)}, encoding="utf-8"))`,
+    'm["racine"] = r',
+    'for ag in m["agents"]: ag["dossier"] = ag["dossier"].replace("RACINE", r)',
+    "sys.stdout.write(json.dumps(m) + '\\n')",
+    "",
+  ].join("\n");
+}
+
+test("runHealthReport lance `mesure --json --racine <atelier>` et rend la mesure typée", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  const root = mkdtempSync(join(tmpdir(), "hud-sante-ok-"));
+  try {
+    const argvFile = join(root, "argv.json");
+    const dir = fauxPaquet(root, mainPyMesure(argvFile));
+    const rep = await avecPaquet(dir, () => runHealthReport([root]));
+    assert.equal(rep.etat, "ok", rep.error ?? "");
+    assert.equal(rep.error, null);
+    assert.equal(rep.version, "0.20.16");
+    assert.equal(rep.racine, root);
+    assert.deepEqual(JSON.parse(readFileSync(argvFile, "utf8")), ["mesure", "--json", "--racine", root]);
+    const m = rep.mesure!;
+    assert.equal(m.format, 1);
+    assert.equal(m.racine, root);
+    assert.deepEqual(m.agents.map((a) => `${a.projet}/${a.agent}`), ["Sain/Sain", "Equipe/OPS", "Ancien/Ancien"]);
+    const ops = m.agents[1]!;
+    assert.equal(ops.versions.servie, "0.19.11");
+    assert.equal(ops.crochets.attente?.lents_7j, 2);
+    assert.deepEqual(ops.renvois_7j, { "B1-code-sans-todo": 2, "A3-preuve": 1 });
+    assert.equal(ops.erreurs_7j[0]?.crochet, "coffre");
+    assert.deepEqual(ops.leurre?.echecs, ["contournement"]);
+    // « pas mesuré » reste null, jamais zéro.
+    assert.equal(m.agents[2]!.memoire.state, null);
+    assert.equal(m.agents[2]!.leurre, null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runHealthReport : un paquet qui ne connaît pas `mesure` est dit « ancien », jamais une liste vide", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  const root = mkdtempSync(join(tmpdir(), "hud-sante-ancien-"));
+  try {
+    // Le vrai paquet d'avant la 0.21 : message sur stderr, sortie en 0, rien sur stdout.
+    const inconnu = fauxPaquet(
+      root,
+      'import sys\nsys.stderr.write("harnais : sous-commande inconnue « %s »\\n" % sys.argv[1])\nsys.exit(0)\n',
+    );
+    const a = await avecPaquet(inconnu, () => runHealthReport([root]));
+    assert.equal(a.etat, "ancien");
+    assert.equal(a.mesure, null);
+    assert.match(a.error ?? "", /ne sait pas encore mesurer.*0\.21/);
+    assert.equal(a.version, "0.20.16");
+
+    // Une sortie qui n'est pas du JSON (texte d'aide, terminal) : même verdict.
+    writeFileSync(join(inconnu, "py", "main.py"), 'print("harnais — le socle agentique")\n', "utf8");
+    const b = await avecPaquet(inconnu, () => runHealthReport([root]));
+    assert.equal(b.etat, "ancien");
+    assert.equal(b.mesure, null);
+
+    // Sortie vide en 0 : même verdict.
+    writeFileSync(join(inconnu, "py", "main.py"), "pass\n", "utf8");
+    assert.equal((await avecPaquet(inconnu, () => runHealthReport([root]))).etat, "ancien");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runHealthReport : échec, format inconnu et délai dépassé sont des erreurs explicites", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  const root = mkdtempSync(join(tmpdir(), "hud-sante-erreur-"));
+  try {
+    const dir = fauxPaquet(root, 'import sys\nsys.stderr.write("Traceback: ValueError: racine\\n")\nsys.exit(3)\n');
+    const crash = await avecPaquet(dir, () => runHealthReport([root]));
+    assert.equal(crash.etat, "erreur");
+    assert.equal(crash.mesure, null);
+    assert.match(crash.error ?? "", /ValueError: racine/);
+
+    writeFileSync(join(dir, "py", "main.py"), 'import json\nprint(json.dumps({"format": 2, "agents": []}))\n', "utf8");
+    const futur = await avecPaquet(dir, () => runHealthReport([root]));
+    assert.equal(futur.etat, "erreur");
+    assert.match(futur.error ?? "", /format 2/);
+
+    writeFileSync(join(dir, "py", "main.py"), "import time\ntime.sleep(10)\n", "utf8");
+    const lent = await avecPaquet(dir, () => runHealthReport([root], { timeoutMs: 400 }));
+    assert.equal(lent.etat, "erreur");
+    assert.match(lent.error ?? "", /délai/);
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test("runHealthReport : deux relevés simultanés partagent la même mesure", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  const root = mkdtempSync(join(tmpdir(), "hud-sante-double-"));
+  try {
+    const dir = fauxPaquet(root, mainPyMesure(join(root, "argv.json")));
+    await avecPaquet(dir, async () => {
+      const p1 = runHealthReport([root]);
+      const p2 = runHealthReport([root]);
+      assert.equal(p1, p2, "le second relevé attend le premier au lieu d'en lancer un autre");
+      assert.equal((await p1).etat, "ok");
+      // Une fois finie, une nouvelle demande relance bien une mesure.
+      const p3 = runHealthReport([root]);
+      assert.notEqual(p3, p1);
+      assert.equal((await p3).etat, "ok");
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // Audit d'Archi, 22/12 : une recherche qui commence par « - » serait lue comme une option du programme.
 test("runHarnaisTool refuse une recherche qui commence par un tiret", async () => {
   const root = mkdtempSync(join(tmpdir(), "hud-harnais-tiret-"));
@@ -503,6 +670,142 @@ test("runHarnaisTool refuse une recherche qui commence par un tiret", async () =
       assert.equal(r.ok, false, query);
       assert.equal(r.error, "Une recherche ne peut pas commencer par un tiret.", query);
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── sauvegarde de l'atelier, lot 1 : `harnais sauvegarde inventaire --json`, à blanc ──
+
+function mainPyInventaire(argvFile: string): string {
+  const inv = {
+    format: 1, quand: "2026-12-22T17:00:00", racine: "RACINE", maison: "MAISON",
+    unites: [
+      { nom: "Alpha", sorte: "agent", dossier: "RACINE/Alpha", fichiers: [{ chemin: "CLAUDE.md", octets: 10 }],
+        exclus: [{ chemin: ".claude/settings.local.json", raison: "réglages locaux : restent sur le poste" }], octets: 10 },
+      { nom: "Compte", sorte: "compte", dossier: "MAISON", fichiers: [], exclus: [], octets: 0,
+        paquets: [{ nom: "harnais@atelier", version: "1.1.0", portee: "user" }] },
+    ],
+    total: { unites: 2, fichiers: 1, octets: 10, exclus: 1 },
+    jamais: ["les transcriptions des conversations"],
+  };
+  return [
+    "import json, sys",
+    "a = sys.argv[1:]",
+    `open(${JSON.stringify(argvFile)}, "w", encoding="utf-8").write(json.dumps(a))`,
+    `sys.stdout.write(json.loads(${JSON.stringify(JSON.stringify(JSON.stringify(inv)))}) + "\\n")`,
+    "",
+  ].join("\n");
+}
+
+test("runBackupInventory lance `sauvegarde inventaire --json --racine <atelier>` et rend l'inventaire typé", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  const root = mkdtempSync(join(tmpdir(), "hud-sauvegarde-ok-"));
+  try {
+    const argvFile = join(root, "argv.json");
+    const rep = await avecPaquet(fauxPaquet(root, mainPyInventaire(argvFile)), () => runBackupInventory([root]));
+    assert.equal(rep.etat, "ok", rep.error ?? "");
+    assert.deepEqual(JSON.parse(readFileSync(argvFile, "utf8")), ["sauvegarde", "inventaire", "--json", "--racine", root]);
+    assert.equal(rep.inventaire!.unites.length, 2);
+    assert.equal(rep.inventaire!.unites[1]!.paquets![0]!.version, "1.1.0");
+    assert.equal(rep.inventaire!.total.exclus, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Constat du 22/12 : une copie de travail du paquet (restée en 0.20.16) passait avant le paquet que sert le
+// marché (1.0.0) ; « Mises à jour » montrait alors tout le parc en retard sur une version plus ancienne.
+test("findHarnaisRoot prend le paquet que sert le marché avant une copie de travail", () => {
+  const base = mkdtempSync(join(tmpdir(), "hud-harnais-ref-"));
+  const paquet = (dir: string, version: string) => {
+    mkdirSync(join(dir, "py"), { recursive: true });
+    mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(dir, "py", "main.py"), "");
+    writeFileSync(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "harnais", version }));
+  };
+  const prevEnv = process.env.HUD_HARNAIS_ROOT;
+  delete process.env.HUD_HARNAIS_ROOT;
+  try {
+    const home = join(base, "home");
+    const atelier = join(base, "atelier");
+    paquet(join(atelier, "claude-harnais"), "0.20.16");
+    paquet(join(home, ".claude", "plugins", "cache", "atelier", "harnais", "0.21.2"), "0.21.2");
+    // Sans clone du marché : la plus haute du cache, pas la copie de travail.
+    assert.equal(findHarnaisRoot([atelier], home), join(home, ".claude", "plugins", "cache", "atelier", "harnais", "0.21.2"));
+    paquet(join(home, ".claude", "plugins", "marketplaces", "atelier"), "1.0.0");
+    assert.equal(findHarnaisRoot([atelier], home), join(home, ".claude", "plugins", "marketplaces", "atelier"));
+    // La copie de travail reste le dernier recours, et HUD_HARNAIS_ROOT la désigne exprès.
+    process.env.HUD_HARNAIS_ROOT = join(atelier, "claude-harnais");
+    assert.equal(findHarnaisRoot([atelier], home), join(atelier, "claude-harnais"));
+    delete process.env.HUD_HARNAIS_ROOT;
+    const seul = join(base, "seul");
+    paquet(join(seul, "claude-harnais"), "0.20.16");
+    assert.equal(findHarnaisRoot([seul], join(base, "home-vide")), join(seul, "claude-harnais"));
+  } finally {
+    if (prevEnv === undefined) delete process.env.HUD_HARNAIS_ROOT;
+    else process.env.HUD_HARNAIS_ROOT = prevEnv;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("inspectAgentHarnais : un agent en avance sur la référence n'est pas en retard", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hud-harnais-avance-"));
+  try {
+    const key = dir.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    assert.equal(inspectAgentHarnais(dir, "A", "1.0.0", new Map([[key, "1.0.0"]])).upToDate, true);
+    assert.equal(inspectAgentHarnais(dir, "A", "1.0.0", new Map([[key, "1.0.10"]])).upToDate, true);
+    assert.equal(inspectAgentHarnais(dir, "A", "1.0.0", new Map([[key, "0.20.16"]])).upToDate, false);
+    assert.equal(inspectAgentHarnais(dir, "A", "0.20.16", new Map([[key, "0.20.9"]])).upToDate, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runBackupInventory : paquet trop ancien ou sortie illisible se disent, jamais un inventaire vide", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  const root = mkdtempSync(join(tmpdir(), "hud-sauvegarde-ancien-"));
+  try {
+    const ancien = fauxPaquet(root, 'import sys\nsys.stderr.write("harnais : sous-commande inconnue « %s »\\n" % sys.argv[1])\nsys.exit(0)\n');
+    const a = await avecPaquet(ancien, () => runBackupInventory([root]));
+    assert.equal(a.etat, "ancien");
+    assert.match(a.error ?? "", /publier la 1\.1/);
+    const illisible = fauxPaquet(root, 'import sys\nsys.stdout.write(\'{"format": 2}\\n\')\n');
+    const b = await avecPaquet(illisible, () => runBackupInventory([root]));
+    assert.equal(b.etat, "erreur");
+    assert.equal(b.inventaire, null);
+    assert.match(b.error ?? "", /illisible/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("des réglages que HUD ne sait pas lire ne sont jamais pris pour vides", async () => {
+  const root = mkdtempSync(join(tmpdir(), "hud-harnais-bom-"));
+  try {
+    const reglages = join(root, "AgentB", ".claude", "settings.json");
+    mkdirSync(join(root, "AgentB", ".claude"), { recursive: true });
+    const portes = { permissions: { deny: ["Read(**/.env*)", "Bash(rm *)"], ask: ["Bash(git push *)"] }, hooks: { Stop: [] }, env: { A: "1" } };
+
+    // Une marque de début de fichier (BOM), que Windows ajoute : elle se retire, tout le reste demeure.
+    writeFileSync(reglages, "\uFEFF" + JSON.stringify(portes), "utf8");
+    assert.equal(updateAgentTools([root], { cwd: join(root, "AgentB"), enabledToolTypes: [] }).ok, true);
+    const apres = JSON.parse(readFileSync(reglages, "utf8")) as { permissions: { deny: string[]; ask?: string[] }; hooks?: unknown; env?: unknown };
+    assert.ok(apres.permissions.deny.includes("Read(**/.env*)") && apres.permissions.deny.includes("Bash(rm *)"));
+    assert.deepEqual([apres.permissions.ask, apres.hooks, apres.env], [portes.permissions.ask, portes.hooks, portes.env]);
+    assert.ok(existsSync(reglages + ".hud-avant"), "l'ancien est gardé à côté");
+
+    // Un fichier vraiment abîmé : refusé, dit, et laissé tel quel ; par les deux chemins qui le réécrivent.
+    const abime = '{ "permissions": { "deny": ["Read(**/.env*)"], } }';
+    writeFileSync(reglages, abime, "utf8");
+    const refus = updateAgentTools([root], { cwd: join(root, "AgentB"), enabledToolTypes: [] });
+    assert.equal(refus.ok, false);
+    assert.match(refus.error ?? "", /ne se lit pas.*rien n'a été changé/);
+    const creation = await createAgentWithHarnais([root], { mode: "solo", name: "AgentB", parentDir: root, harnaisProfil: "standard", enabledToolTypes: [], dryRun: false, createAgentsMd: false } as never);
+    assert.equal(creation.ok, false);
+    assert.match(creation.error ?? "", /ne se lit pas/);
+    assert.equal(readFileSync(reglages, "utf8"), abime);
+    assert.equal(existsSync(join(root, "AgentB", "CLAUDE.md")), false, "rien n'est créé à côté");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

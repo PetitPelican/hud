@@ -1,24 +1,12 @@
-// La copie isolée côté écran : le geste suivant, l'état dit en une ligne, et où
+// La copie isolée côté écran : l'état dit en une ligne, et où
 // la session se range dans la barre latérale.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupSessions } from "../src/lib/groups.ts";
-import { commitHint, nextStep, standingText, type Standing } from "../src/lib/worktree.ts";
+import { standingText, type Standing } from "../src/lib/worktree.ts";
 import type { Project, SessionSummary } from "../../../packages/protocol/src/index.ts";
 
 const s = (over: Partial<Standing>): Standing => ({ dirty: 0, ahead: 0, remote: "origin", unpushed: null, ...over });
-
-test("le geste suivant : valider, puis pousser, puis plus rien", () => {
-  assert.equal(nextStep(s({ dirty: 2 })), "commit");
-  assert.equal(nextStep(s({ dirty: 1, ahead: 3, unpushed: 0 })), "commit"); // du neuf à valider passe devant
-  assert.equal(nextStep(s({})), "nothing");
-  assert.equal(nextStep(s({ ahead: 1 })), "publish");
-  assert.equal(nextStep(s({ ahead: 2, unpushed: 1 })), "publish");
-  assert.equal(nextStep(s({ ahead: 2, unpushed: 0 })), "published");
-  assert.equal(nextStep(s({ ahead: 1, remote: null })), "local");
-  // Une base qu'on ne retrouve plus : on ne sait pas compter l'avance, on laisse pousser.
-  assert.equal(nextStep(s({ ahead: null })), "publish");
-});
 
 test("où en est la copie, en une ligne", () => {
   const w = { base: "main" };
@@ -31,8 +19,6 @@ test("où en est la copie, en une ligne", () => {
   assert.equal(standingText(w, s({ ahead: 1, remote: null })), "1 commit de plus que main");
   assert.equal(standingText({ base: null }, s({ ahead: null, dirty: 0 })), "jamais poussée");
   assert.equal(standingText({ base: null }, s({ remote: null })), "rien de plus que le départ");
-  assert.equal(commitHint("  Refaire\n l'accueil   du site "), "Refaire l'accueil du site");
-  assert.equal(commitHint("x".repeat(100)).length, 72);
 });
 
 test("une session en copie isolée se range avec son dépôt, pas avec le dossier de sa copie", () => {

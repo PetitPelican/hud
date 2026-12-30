@@ -23,6 +23,19 @@ export function nomLimite(l: UsageLimit): string {
   return l.window === "week" && !/semaine/i.test(l.name) ? `${l.name} · Semaine` : l.name;
 }
 
+/** Passé ce délai, un relevé se dit avec son âge, et se refait dès qu'on le regarde. */
+export const RELEVE_FRAIS_MS = 60_000;
+
+/** L'âge d'un relevé, en clair : « à l'instant », « il y a 12 min », puis l'heure, et le jour s'il n'est pas d'aujourd'hui. */
+export function ageReleve(at: number, now = Date.now()): string {
+  const min = Math.floor((now - at) / 60_000);
+  if (min < 1) return "Relevé à l'instant";
+  if (min < 60) return `Relevé il y a ${min} min`;
+  const d = new Date(at);
+  const jour = d.toDateString() === new Date(now).toDateString() ? "" : ` le ${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}`;
+  return `Relevé${jour} à ${hm(d)}`;
+}
+
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 const hm = (d: Date) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -69,3 +82,8 @@ export function paceWarning(u: Usage | null, now = Date.now()): string | null {
   }
   return null;
 }
+
+/** Le forfait est presque épuisé. */
+export const forfaitTendu = (n: number): boolean => n >= 90;
+/** La couleur de l'anneau du forfait, la même en haut de l'écran et sous la saisie. */
+export const tonForfait = (n: number): string => (forfaitTendu(n) ? "text-bad" : "text-live");

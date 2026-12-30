@@ -1,0 +1,8 @@
+@layer components {
+.ad-req { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 14px 22px; border: 1px solid var(--accent); border-radius: 16px; font-size: 13.5px; line-height: 20px; text-align: left; overflow-wrap: anywhere; }
+div.ad-req a { text-decoration: underline; }
+.ad-req .ad-mu { color: var(--muted); white-space: normal; }
+.ad-in > .ad-req { margin-top: 20px; }
+div.ad-req button { align-self: flex-start; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; }
+@media (max-width: 767px) { .ad-req { padding-inline: 18px; } div.ad-req button { min-height: 44px; } }
+}

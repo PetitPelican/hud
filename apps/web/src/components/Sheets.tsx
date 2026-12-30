@@ -1,57 +1,22 @@
 // Ce qui s'ouvre par-dessus l'écran, comme les feuilles de l'app Claude : la
 // consommation du forfait et les réglages. Au téléphone, une feuille qui monte
 // du bas ; sur grand écran, une fenêtre au centre.
+import { direPoste, lireCause } from "../lib/poste.ts";
+import { aide } from "../lib/aide-cibles.ts";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useStore, type AntigravityImportItem, type GitRepoEntry, type ImportPreview, type Theme } from "../lib/store.ts";
-import { ProfilesSettingsTab } from "./ProfilesTab.tsx";
+import { usePick, useStore, type AntigravityImportItem, type GitRepoEntry, type ImportPreview, type Theme } from "../lib/store.ts";
 import { Select } from "./Select.tsx";
 import { LOGOS, type Logo } from "../lib/logo.ts";
 import { PROVIDER } from "./Composer.tsx";
-import { headline, headlineLimit, nomLimite, paceWarning, resetText } from "../lib/usage.ts";
+import { Comptes } from "./Comptes.tsx";
+import { ReseauPrive } from "./ReseauPrive.tsx";
+import { adressePrivee, passerParReseau, useReseau } from "../lib/reseauPrive.ts";
+import { Marque, NOM } from "./Marque.tsx";
+import { modeLabel } from "../lib/reglages.ts";
+import { ageReleve, nomLimite, paceWarning, RELEVE_FRAIS_MS, resetText } from "../lib/usage.ts";
 import type { AccountState, ExtrasInfo, ImportReport, OutputStyle, ProviderId, RemoteState, TranscriptView, Usage, UsageLimit } from "../../../../packages/protocol/src/index.ts";
 
-/** La jauge ronde de la consommation, style tube néon HUD, avec son chiffre : présente dès l'accueil. */
-export function UsageGauge({ className = "" }: { className?: string }) {
-  const { usage, set } = useStore();
-  const n = headline(usage);
-  const top = headlineLimit(usage);
-  const r = 10;
-  const c = 2 * Math.PI * r;
-  const strokeColor = n === null ? "#71717a" : n >= 90 ? "#ef4444" : n >= 70 ? "#f59e0b" : "#22c55e";
-  return (
-    <button
-      onClick={() => set({ sheet: "usage" })}
-      aria-label={n === null || !top ? "Consommation du forfait" : `Consommation du forfait : ${n} % · ${nomLimite(top)}`}
-      title={n === null || !top ? "Consommation du forfait" : `Consommation du forfait : ${n} % · ${nomLimite(top)}`}
-      className={`group relative grid h-10 w-10 place-items-center rounded-full text-ink transition-transform hover:scale-105 ${className}`}
-    >
-      <svg width="28" height="28" viewBox="0 0 26 26" aria-hidden className="-rotate-90 overflow-visible">
-        <circle cx="13" cy="13" r={r} fill="#0a0a0f" stroke="currentColor" strokeOpacity="0.14" strokeWidth="1.8" />
-        {n !== null && n > 0 && (
-          <circle
-            cx="13"
-            cy="13"
-            r={r}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeDasharray={`${(c * Math.min(100, n)) / 100} ${c}`}
-            
-          />
-        )}
-      </svg>
-      <span
-        className="absolute inset-0 grid place-items-center text-[10px] font-medium tabular-nums"
-        style={n !== null && n >= 90 ? { color: "#f87171", textShadow: "0 0 8px rgba(239,68,68,0.5)" } : undefined}
-      >
-        {n === null ? "–" : n}
-      </span>
-    </button>
-  );
-}
-
-function Sheet({ title, onClose, actions, maxWidth = "md:max-w-md", children }: { title: string; onClose: () => void; actions?: ReactNode; maxWidth?: string; children: ReactNode }) {
+export function Sheet({ title, onClose, actions, maxWidth = "md:max-w-md", children }: { title: string; onClose: () => void; actions?: ReactNode; maxWidth?: string; children: ReactNode }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -86,10 +51,13 @@ const CARD = "rounded-xl border border-line bg-raised px-4 py-3.5";
 function barTone(pct: number): string {
   if (pct >= 95) return "bg-bad";
   if (pct >= 75) return "bg-accent";
-  return "bg-[#3b82f6]";
+  return "bg-live";
 }
 
 /** Tiroir de consommation façon Claude Code : barre principale dépliable avec coude vers chaque sous-limite. */
+/** Une limite : son nom, sa barre, son chiffre sur une ligne ; la barre passe dessous dès que la carte est étroite. */
+const LIMITE = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 @xl:grid-cols-[13rem_minmax(0,1fr)_6rem]";
+
 function UsageDrawerList({ u, now, defaultOpen = true }: { u: Usage; now: number; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   if (!u.limits.length) return null;
@@ -99,13 +67,13 @@ function UsageDrawerList({ u, now, defaultOpen = true }: { u: Usage; now: number
   const reset = resetText(primary.resetsAt, now);
 
   return (
-    <div className="rounded-xl border border-line bg-raised px-4 py-3">
+    <div className="@container rounded-xl border border-line bg-raised px-4 py-3">
       <button
         type="button"
         onClick={() => others.length > 0 && setOpen((v) => !v)}
-        className={`flex w-full items-center gap-3 text-left ${others.length > 0 ? "cursor-pointer" : "cursor-default"}`}
+        className={`${LIMITE} w-full text-left ${others.length > 0 ? "cursor-pointer" : "cursor-default"}`}
       >
-        <div className="min-w-0 w-36 shrink-0">
+        <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-sm font-medium text-ink">
             <span className="truncate">{nomLimite(primary)}</span>
             {others.length > 0 && (
@@ -116,10 +84,10 @@ function UsageDrawerList({ u, now, defaultOpen = true }: { u: Usage; now: number
           </div>
           {reset && <div className="mt-0.5 truncate text-2xs text-muted">{reset}</div>}
         </div>
-        <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={nomLimite(primary)}>
+        <div className="order-last col-span-2 h-2 min-w-0 overflow-hidden @xl:order-none @xl:col-span-1 rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={nomLimite(primary)}>
           <div className={`h-full rounded-full transition-all ${barTone(pct)}`} style={{ width: `${Math.max(pct, pct > 0 ? 2 : 0)}%` }} />
         </div>
-        <span className="w-24 shrink-0 text-right text-xs text-muted tabular-nums">{Math.round(pct)} % utilisés</span>
+        <span className="text-right text-xs whitespace-nowrap text-muted tabular-nums">{Math.round(pct)} % utilisés</span>
       </button>
 
       {open && others.length > 0 && (
@@ -128,18 +96,18 @@ function UsageDrawerList({ u, now, defaultOpen = true }: { u: Usage; now: number
             const p = Math.max(0, Math.min(100, l.used));
             const r = resetText(l.resetsAt, now);
             return (
-              <div key={l.name} className="flex items-center gap-3">
-                <div className="flex min-w-0 w-36 shrink-0 items-start gap-2">
-                  <span className="mt-0.5 h-3.5 w-3 shrink-0 rounded-bl-md border-b border-l border-white/20" aria-hidden />
+              <div key={l.name} className={LIMITE}>
+                <div className="flex min-w-0 items-start gap-2">
+                  <span className="mt-0.5 h-3.5 w-3 shrink-0 rounded-bl-md border-b border-l border-muted/40" aria-hidden />
                   <div className="min-w-0">
                     <div className="truncate text-xs text-ink/90">{nomLimite(l)}</div>
                     {r && <div className="truncate text-[10px] text-muted">{r}</div>}
                   </div>
                 </div>
-                <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p)} aria-label={nomLimite(l)}>
+                <div className="order-last col-span-2 h-1.5 min-w-0 overflow-hidden @xl:order-none @xl:col-span-1 rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p)} aria-label={nomLimite(l)}>
                   <div className={`h-full rounded-full transition-all ${barTone(p)}`} style={{ width: `${Math.max(p, p > 0 ? 2 : 0)}%` }} />
                 </div>
-                <span className="w-24 shrink-0 text-right text-xs text-muted tabular-nums">{Math.round(p)} %</span>
+                <span className="text-right text-xs text-muted tabular-nums">{Math.round(p)} %</span>
               </div>
             );
           })}
@@ -152,17 +120,15 @@ function UsageDrawerList({ u, now, defaultOpen = true }: { u: Usage; now: number
 function ProviderUsageBlock({
   provider,
   title,
-  dot,
   u,
   now,
 }: {
   provider: ProviderId;
   title: string;
-  dot: string;
   u: Usage | null;
   now: number;
 }) {
-  const { accountProfiles, activateAccountProfile, probeAccountProfileUsage } = useStore();
+  const { accountProfiles, activateAccountProfile, probeAccountProfileUsage } = usePick("accountProfiles", "activateAccountProfile", "probeAccountProfileUsage");
   const [probing, setProbing] = useState<string | null>(null);
   const profiles = (accountProfiles?.profiles ?? []).filter((p) => p.provider === provider);
   const activeId = accountProfiles?.active[provider] ?? profiles[0]?.id;
@@ -172,7 +138,7 @@ function ProviderUsageBlock({
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 px-1 pt-1">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: dot }} aria-hidden />
+          <Marque service={provider} size={14} />
           <h3 className="text-sm font-medium text-ink">{title}</h3>
           {u?.plan && <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-2xs text-muted">{u.plan}</span>}
         </div>
@@ -200,6 +166,12 @@ function ProviderUsageBlock({
       {u && !u.available && <div className={CARD + " text-sm leading-relaxed text-muted"}>{u.reason}</div>}
       {warn && <div className={CARD + " text-sm leading-relaxed"}>{warn}</div>}
       {u && u.available && <UsageDrawerList u={u} now={now} />}
+      {u && u.available && (
+        <p className="px-1 text-2xs text-muted" title={u.reason ?? undefined}>
+          {ageReleve(u.checkedAt, now)}
+          {u.reason ? " · le suivant n'a pas abouti" : ""}
+        </p>
+      )}
 
       {/* Autres comptes enregistrés pour ce fournisseur : aperçu conso + bascule rapide */}
       {profiles
@@ -241,7 +213,7 @@ function ProviderUsageBlock({
 }
 
 export function UsageSheet() {
-  const { usage, usages, loadUsage, loadAccountProfiles, set } = useStore();
+  const { usage, usages, loadUsage, loadAccountProfiles, set } = usePick("usage", "usages", "loadUsage", "loadAccountProfiles", "set");
   const [busy, setBusy] = useState(false);
   const now = Date.now();
   const refresh = async () => {
@@ -252,12 +224,12 @@ export function UsageSheet() {
   // À l'ouverture : un relevé s'il est vieux de plus d'une minute.
   useEffect(() => {
     void loadAccountProfiles();
-    if (!usage || Date.now() - usage.checkedAt > 60_000) void refresh();
+    if (!usage || Date.now() - usage.checkedAt > RELEVE_FRAIS_MS) void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const claudeU = usages.claude ?? usage;
   const agyU = usages.antigravity ?? null;
-  const checkedAt = Math.max(claudeU?.checkedAt ?? 0, agyU?.checkedAt ?? 0);
+  const ocU = usages.opencode ?? null;
   return (
     <Sheet
       title="Consommation"
@@ -272,23 +244,24 @@ export function UsageSheet() {
       }
     >
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 md:items-start">
-        <ProviderUsageBlock provider="claude" title="Claude" dot="var(--accent)" u={claudeU} now={now} />
+        <ProviderUsageBlock provider="claude" title="Claude" u={claudeU} now={now} />
         <div className="border-t border-line pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5">
-          <ProviderUsageBlock provider="antigravity" title="Antigravity" dot="#4a8fd6" u={agyU} now={now} />
+          <ProviderUsageBlock provider="antigravity" title="Antigravity" u={agyU} now={now} />
+        </div>
+        <div className="border-t border-line pt-4 md:col-span-2">
+          <ProviderUsageBlock provider="opencode" title="OpenCode" u={ocU} now={now} />
         </div>
       </div>
-      {checkedAt > 0 && (
-        <p className="px-1 pt-2 text-xs leading-relaxed text-muted">
-          Relevé à {new Date(checkedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}, sur la machine du service.
-        </p>
-      )}
+      <button type="button" onClick={() => set({ sheet: "settings_comptes" })} className={BUTTON + " self-start"}>
+        Gérer les comptes
+      </button>
     </Sheet>
   );
 }
 
 // ── les réglages ─────────────────────────────────────────────────────────
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
       <h3 className="px-1 pt-2 pb-1.5 text-sm text-muted">{title}</h3>
@@ -297,10 +270,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-12 items-center gap-3 px-4 py-2.5">
-      <div className="min-w-0 flex-1">
+    <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+      <div className="min-w-[min(100%,14rem)] flex-1">
         <div className="text-base">{label}</div>
         {hint && <div className="text-sm text-muted">{hint}</div>}
       </div>
@@ -311,7 +284,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 
 function Choices<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex shrink-0 rounded-full bg-surface p-0.5">
+    <div role="radiogroup" aria-label={label} className="flex max-w-full shrink-0 flex-wrap rounded-[22px] bg-surface p-0.5">
       {options.map(([v, name]) => (
         <button key={v} role="radio" aria-checked={value === v} onClick={() => onChange(v)} className={`rounded-full px-3 py-1.5 text-sm ${value === v ? "bg-raised font-medium text-ink shadow-sm" : "text-muted"}`}>
           {name}
@@ -321,7 +294,7 @@ function Choices<T extends string>({ value, options, onChange, label }: { value:
   );
 }
 
-function Toggle({ on, onChange, label, disabled = false }: { on: boolean; onChange: () => void; label: string; disabled?: boolean }) {
+export function Toggle({ on, onChange, label, disabled = false }: { on: boolean; onChange: () => void; label: string; disabled?: boolean }) {
   return (
     <button
       role="switch"
@@ -350,368 +323,9 @@ const BUTTON = "shrink-0 rounded-full border border-line bg-surface px-3 py-1.5 
 /** Le bouton du geste principal : plein, à la couleur du cockpit. */
 const PRIMARY = "hud-btn-neon shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium";
 
-/** Un agent : son état sur la machine du service, et de quoi le connecter sans terminal. */
-function AccountRow({ a }: { a: AccountState }) {
-  const { account, machine, loadUsage } = useStore();
-  const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const act = async (action: "login" | "code" | "cancel" | "logout") => {
-    setBusy(true);
-    setError(await account(a.provider, action, action === "code" ? code : undefined));
-    setBusy(false);
-    if (action === "code") setCode("");
-    setConfirm(false);
-  };
-  const l = a.login;
-  const waiting = l?.status === "waiting";
-  // Claude vient d'être connecté : sa consommation se relève.
-  useEffect(() => {
-    if (l?.status === "done" && a.provider === "claude") void loadUsage(true);
-  }, [l?.status, a.provider, loadUsage]);
-  const emailLabel = a.email ? (a.organization ? `${a.email} (${a.organization})` : a.email) : null;
-  const hint = !a.installed
-    ? (a.detail ?? "Absent de la machine du service")
-    : a.connected
-      ? ["Connecté", emailLabel, a.method].filter(Boolean).join(" · ")
-      : a.connected === false
-        ? "Non connecté"
-        : (a.detail ?? "État inconnu");
-  return (
-    <div data-account={a.provider}>
-      <Row label={a.name + (a.version ? ` ${a.version}` : "")} hint={hint}>
-        {a.installed && a.connected === false && !waiting && (
-          <button data-login onClick={() => void act("login")} disabled={busy} className={PRIMARY}>
-            Se connecter
-          </button>
-        )}
-        {a.installed && a.connected && !waiting && (
-          <button data-account-logout onClick={() => (confirm ? void act("logout") : setConfirm(true))} disabled={busy} className={BUTTON + (confirm ? " text-bad" : "")}>
-            {confirm ? "Confirmer" : "Se déconnecter"}
-          </button>
-        )}
-        {a.connected && <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-ok" aria-hidden />}
-      </Row>
-      {confirm && <p className="px-4 pb-3 text-sm text-muted">{a.name} sera déconnecté de {machine ?? "la machine du service"}, terminal compris.</p>}
-      {waiting && (
-        <div className="space-y-2.5 px-4 pb-3.5 text-sm leading-relaxed">
-          <p className="text-muted">
-            {l.message ?? `Une page de connexion s'ouvre dans le navigateur de ${machine ?? "la machine du service"}.`}
-            {l.url && " Pas devant elle ? Ouvre la page ici, connecte-toi, puis colle le code qu'elle donne."}
-          </p>
-          {l.url && (
-            <a href={l.url} target="_blank" rel="noopener noreferrer" className="inline-block font-medium text-accent-text underline underline-offset-2">
-              Ouvrir la page de connexion
-            </a>
-          )}
-          {l.acceptsCode && (
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (code.trim()) void act("code");
-              }}
-            >
-              <input
-                aria-label="Code de connexion"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="Code donné par la page"
-                autoComplete="off"
-                spellCheck={false}
-                className="min-w-0 flex-1 rounded-full border border-line bg-surface px-3 py-1.5 text-base md:text-sm"
-              />
-              <button type="submit" disabled={busy || !code.trim()} className={BUTTON}>
-                Valider
-              </button>
-            </form>
-          )}
-          <button onClick={() => void act("cancel")} className="text-muted underline underline-offset-2">
-            Annuler
-          </button>
-        </div>
-      )}
-      {l?.status === "failed" && (
-        <div className="flex items-center gap-3 px-4 pb-3.5 text-sm">
-          <span className="min-w-0 flex-1 text-bad">{l.message}</span>
-          <button onClick={() => void act("login")} disabled={busy} className={BUTTON}>
-            Réessayer
-          </button>
-        </div>
-      )}
-      {error && <p className="px-4 pb-3 text-sm text-bad">{error}</p>}
-    </div>
-  );
-}
-
-function AccountsSection() {
-  const { accounts, loadAccounts } = useStore();
-
-  useEffect(() => {
-    void loadAccounts();
-  }, [loadAccounts]);
-  // Une connexion en cours : on suit son avancée.
-  const waiting = accounts?.some((a) => a.login?.status === "waiting") ?? false;
-  useEffect(() => {
-    if (!waiting) return;
-    const t = setInterval(() => void loadAccounts(), 1500);
-    return () => clearInterval(t);
-  }, [waiting, loadAccounts]);
-
-  return (
-    <Section title="Comptes actifs">
-      {!accounts && <p className="px-4 py-3 text-sm text-muted">Vérification des comptes…</p>}
-      {accounts?.map((a) => (
-        <AccountRow key={a.provider} a={a} />
-      ))}
-    </Section>
-  );
-}
-
-/** La connexion d'un compte ajouté, sur sa carte : où il en est, et le connecter sans le rendre actif. */
-function ProfileConnection({ id }: { id: string }) {
-  const { profileAccounts, loadProfileAccount, profileAccount } = useStore();
-  const s = profileAccounts[id];
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const l = s?.login;
-  const waiting = l?.status === "waiting";
-
-  useEffect(() => {
-    void loadProfileAccount(id);
-  }, [id, loadProfileAccount]);
-  useEffect(() => {
-    if (!waiting) return;
-    const t = setInterval(() => void loadProfileAccount(id), 1500);
-    return () => clearInterval(t);
-  }, [waiting, id, loadProfileAccount]);
-
-  const act = async (action: "login" | "code" | "cancel") => {
-    setBusy(true);
-    setError(await profileAccount(id, action, action === "code" ? code : undefined));
-    if (action === "code") setCode("");
-    setBusy(false);
-  };
-
-  if (!s) return <p className="text-xs text-muted">Vérification de la connexion…</p>;
-  return (
-    <div className="space-y-2 text-xs">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className={`h-1.5 w-1.5 rounded-full ${s.connected ? "bg-ok" : "bg-muted/50"}`} aria-hidden />
-        <span className="text-muted">
-          {!s.installed
-            ? "Agent non installé sur cette machine"
-            : s.connected
-              ? `Connecté${s.email ? ` · ${s.email}` : ""}`
-              : s.connected === false
-                ? "Pas encore connecté"
-                : (s.detail ?? "État inconnu")}
-        </span>
-        {s.installed && s.connected === false && !waiting && (
-          <button type="button" onClick={() => void act("login")} disabled={busy} className={BUTTON}>
-            Se connecter
-          </button>
-        )}
-      </div>
-      {waiting && (
-        <div className="space-y-2 leading-relaxed">
-          <p className="text-muted">{l?.message ?? "Une page de connexion s'ouvre dans le navigateur de la machine du service."}</p>
-          {l?.url && (
-            <a href={l.url} target="_blank" rel="noopener noreferrer" className="inline-block font-medium text-accent-text underline underline-offset-2">
-              Ouvrir la page de connexion
-            </a>
-          )}
-          {l?.acceptsCode && (
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (code.trim()) void act("code");
-              }}
-            >
-              <input
-                aria-label="Code de connexion"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="Code donné par la page"
-                autoComplete="off"
-                spellCheck={false}
-                className="min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none"
-              />
-              <button type="submit" disabled={busy || !code.trim()} className={BUTTON}>
-                Valider
-              </button>
-            </form>
-          )}
-          <button type="button" onClick={() => void act("cancel")} className="text-muted underline underline-offset-2">
-            Annuler
-          </button>
-        </div>
-      )}
-      {l?.status === "failed" && <p className="text-bad">{l.message}</p>}
-      {error && <p className="text-bad">{error}</p>}
-    </div>
-  );
-}
-
-function MultiAccountSection() {
-  const { accounts, accountProfiles, loadAccountProfiles, addAccountProfile, activateAccountProfile, probeAccountProfileUsage, removeAccountProfile, usages, usage } = useStore();
-  const [provider, setProvider] = useState<ProviderId>("claude");
-  const [label, setLabel] = useState("");
-  const [agyAccount, setAgyAccount] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [probing, setProbing] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const now = Date.now();
-
-  useEffect(() => {
-    void loadAccountProfiles();
-  }, [loadAccountProfiles]);
-
-  const profiles = accountProfiles?.profiles ?? [];
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    const r = await addAccountProfile({
-      provider,
-      label,
-      ...(provider === "antigravity" && agyAccount.trim() ? { agyAccount: agyAccount.trim() } : {}),
-    });
-    setBusy(false);
-    if (!r.ok) return setMsg({ ok: false, text: r.error });
-    setLabel("");
-    setAgyAccount("");
-    setMsg({ ok: true, text: "Compte ajouté, sans basculer dessus. Connecte-le depuis sa carte ; il ne devient actif que si tu cliques « Basculer »." });
-  };
-
-  return (
-    <Section title="Multi-comptes & Bascule d'abonnement (Local et Remote)">
-      <div className="space-y-3 px-4 py-3">
-        <p className="text-xs leading-relaxed text-muted">
-          Ajoute plusieurs abonnements Claude (profils isolés) ou comptes Antigravity, compare leur consommation et bascule d'un clic quand un forfait atteint 100 %. Fonctionne aussi sur un poste distant en Remote Control.
-        </p>
-
-        {(["claude", "antigravity"] as const).map((prov) => {
-          const list = profiles.filter((p) => p.provider === prov);
-          const activeId = accountProfiles?.active[prov];
-          const fallbackUsage = prov === "claude" ? (usages.claude ?? usage) : (usages.antigravity ?? null);
-          return (
-            <div key={prov} className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-ink/85">
-                <span className="h-2 w-2 rounded-full" style={{ background: prov === "claude" ? "var(--accent)" : "#4a8fd6" }} />
-                <span>{prov === "claude" ? "Comptes Claude" : "Comptes Antigravity"}</span>
-              </div>
-              {list.map((p) => {
-                const isActive = p.id === activeId;
-                const u = accountProfiles?.usages[p.id] ?? (isActive ? fallbackUsage : null);
-                const isDefault = p.id.endsWith("-default");
-                return (
-                  <div
-                    key={p.id}
-                    className={`space-y-2 rounded-xl border p-3 ${
-                      isActive ? "border-transparent bg-sel" : "border-line/70 bg-bg/50"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${isActive ? "bg-accent" : "bg-muted/40"}`} />
-                        <span className="truncate text-sm font-medium text-ink">{p.label}</span>
-                        {isActive && <span className="rounded bg-accent/15 px-1.5 py-0.5 text-2xs text-accent-text">Actif</span>}
-                        {(() => {
-                          const liveEmail = isActive ? accounts?.find((a) => a.provider === prov)?.email : null;
-                          const shown = liveEmail || p.agyAccount;
-                          return shown ? <span className="truncate font-mono text-2xs text-muted">{shown}</span> : null;
-                        })()}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={probing === p.id}
-                          onClick={() => {
-                            setProbing(p.id);
-                            void probeAccountProfileUsage(p.id).finally(() => setProbing(null));
-                          }}
-                          className={BUTTON}
-                        >
-                          {probing === p.id ? "Relevé…" : "Relever"}
-                        </button>
-                        {!isActive && (
-                          <button
-                            type="button"
-                            onClick={() => void activateAccountProfile(p.id).then((err) => err && setMsg({ ok: false, text: err }))}
-                            className={PRIMARY}
-                          >
-                            Basculer
-                          </button>
-                        )}
-                        {!isDefault && (
-                          <button
-                            type="button"
-                            onClick={() => void removeAccountProfile(p.id).then((err) => err && setMsg({ ok: false, text: err }))}
-                            title="Retirer ce compte"
-                            className="rounded-lg border border-line/70 px-2 py-1 text-xs text-muted hover:border-bad/50 hover:text-bad"
-                          >
-                            ×
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <ProfileConnection id={p.id} />
-                    {u && u.available && <UsageDrawerList u={u} now={now} defaultOpen={isActive} />}
-                    {u && !u.available && <p className="text-xs text-muted">{u.reason}</p>}
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
-
-        <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-center gap-2 rounded-xl border border-line/60 bg-bg/40 p-2.5">
-          <div className="flex rounded-lg border border-line bg-surface p-0.5 text-xs">
-            <button type="button" onClick={() => setProvider("claude")} className={`rounded-md px-2.5 py-1 ${provider === "claude" ? "bg-accent/15 text-accent-text" : "text-muted"}`}>
-              Claude
-            </button>
-            <button type="button" onClick={() => setProvider("antigravity")} className={`rounded-md px-2.5 py-1 ${provider === "antigravity" ? "bg-accent/15 text-accent-text" : "text-muted"}`}>
-              Antigravity
-            </button>
-          </div>
-          <input
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder={provider === "claude" ? "Nom (ex. Claude Max #2)" : "Nom (ex. Google Pro)"}
-            aria-label="Nom du compte"
-            className="min-w-[10rem] flex-1 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-muted/50"
-          />
-          {provider === "antigravity" && (
-            <input
-              value={agyAccount}
-              onChange={(e) => setAgyAccount(e.target.value)}
-              placeholder="Identifiant AGY_ACCOUNT (optionnel)"
-              aria-label="Identifiant Antigravity"
-              className="min-w-[10rem] flex-1 rounded-lg border border-line bg-bg px-2.5 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-muted focus:border-muted/50"
-            />
-          )}
-          <button type="submit" disabled={busy || !label.trim()} className={PRIMARY}>
-            {busy ? "Ajout…" : "+ Ajouter un compte"}
-          </button>
-        </form>
-        {msg && (
-          <p className={`rounded-lg border px-3 py-2 text-xs ${msg.ok ? "border-transparent text-ok" : "border-bad/40 bg-bad/10 text-bad"}`}>
-            {msg.text}
-          </p>
-        )}
-      </div>
-    </Section>
-  );
-}
-
 /** Une section dans les réglages : son nom se change sur place, elle monte, descend, ou part. */
 function SectionLine({ id, name, first, last, onMove }: { id: string; name: string; first: boolean; last: boolean; onMove: (dir: -1 | 1) => void }) {
-  const { section } = useStore();
+  const { section } = usePick("section");
   const [value, setValue] = useState(name);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -743,7 +357,7 @@ function SectionLine({ id, name, first, last, onMove }: { id: string; name: stri
 
 /** Les sections de la liste, et la reprise du rangement de l'app Claude. */
 function SectionsSettings() {
-  const { sections, section, importClaudeApp } = useStore();
+  const { sections, section, importClaudeApp } = usePick("sections", "section", "importClaudeApp");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [look, setLook] = useState<ImportPreview | null>(null);
@@ -828,7 +442,7 @@ function SectionsSettings() {
 
 /** Onglet « Accès distant » : postes HUD distants, serveur réseau HUD, Antigravity Remote Control et Claude. */
 function RemoteSettingsTab() {
-  const { loadRemote, remoteAntigravity, remoteClaude, remoteHosts, activeHostId, loadRemoteHosts, addRemoteHost, removeRemoteHost, testRemoteHost, switchHost, set } = useStore();
+  const { loadRemote, remoteAntigravity, remoteClaude, remoteHosts, activeHostId, loadRemoteHosts, addRemoteHost, removeRemoteHost, testRemoteHost, switchHost, changerAcces, modifierPoste, poste, boot, set } = usePick("loadRemote", "remoteAntigravity", "remoteClaude", "remoteHosts", "activeHostId", "loadRemoteHosts", "addRemoteHost", "removeRemoteHost", "testRemoteHost", "switchHost", "changerAcces", "modifierPoste", "poste", "boot", "set");
   const [state, setState] = useState<RemoteState | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
@@ -844,6 +458,9 @@ function RemoteSettingsTab() {
   const [hostBusy, setHostBusy] = useState(false);
   const [hostMsg, setHostMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const sousWindows = useReseau((s) => s.etat?.plateforme === "windows");
+  const [viaReseau, setViaReseau] = useState<boolean | null>(null);
+  const parReseau = sousWindows && (viaReseau ?? adressePrivee(hostUrl));
 
   useEffect(() => {
     void loadRemoteHosts();
@@ -857,6 +474,7 @@ function RemoteSettingsTab() {
       name: hostName,
       url: hostUrl,
       token: hostToken,
+      ...(parReseau ? { reseauPrive: true } : {}),
       ...(cfClientId.trim() || cfClientSecret.trim() ? { cfClientId: cfClientId.trim(), cfClientSecret: cfClientSecret.trim() } : {}),
     });
     setHostBusy(false);
@@ -867,6 +485,7 @@ function RemoteSettingsTab() {
     setCfClientId("");
     setCfClientSecret("");
     setCfOpen(false);
+    setViaReseau(null);
     setHostMsg({ ok: true, text: `Poste « ${r.host.name} » enregistré. Tu peux le tester ou basculer dessus.` });
   };
 
@@ -876,7 +495,34 @@ function RemoteSettingsTab() {
     const r = await testRemoteHost(id);
     setTestingId(null);
     if (r.ok) setHostMsg({ ok: true, text: `Connecté à ${r.machine ?? "HUD distant"} (${r.sessionsCount ?? 0} session${(r.sessionsCount ?? 0) > 1 ? "s" : ""}).` });
-    else setHostMsg({ ok: false, text: r.error ?? "Connexion impossible." });
+    else {
+      const { titre, texte } = direPoste(lireCause(r.cause), remoteHosts.find((h) => h.id === id)?.name ?? "Ce poste", r.error);
+      setHostMsg({ ok: false, text: `${titre}. ${r.cause === "jeton" ? "Donne-lui son jeton actuel par « Modifier »." : texte}` });
+    }
+  };
+
+  // Changer ce qui ouvre un poste enregistré : ce qui est laissé vide ne bouge pas.
+  const [modifie, setModifie] = useState<string | null>(modifierPoste);
+  const [acces, setAcces] = useState({ token: "", cfClientId: "", cfClientSecret: "" });
+  useEffect(() => set({ modifierPoste: null }), [set]);
+  const ouvrirModif = (id: string | null) => {
+    setModifie(id);
+    setAcces({ token: "", cfClientId: "", cfClientSecret: "" });
+    setHostMsg(null);
+  };
+  const submitAcces = async (e: React.FormEvent, id: string, nom: string) => {
+    e.preventDefault();
+    setHostBusy(true);
+    setHostMsg(null);
+    const r = await changerAcces(id, acces);
+    setHostBusy(false);
+    // L'accès protégé peut être passé alors que le jeton manque encore : l'écran du poste doit dire le bon état.
+    if (activeHostId === id && poste) void boot();
+    if (r.ok) {
+      ouvrirModif(null);
+      return setHostMsg({ ok: true, text: `${nom} accepte cet accès.` });
+    }
+    setHostMsg({ ok: false, text: r.cause === "jeton" ? `${nom} refuse ${acces.token.trim() ? "ce jeton" : "le jeton enregistré : donne aussi son jeton actuel"}.` : direPoste(r.cause, nom, r.error).titre + ". " + direPoste(r.cause, nom, r.error).texte });
   };
 
   useEffect(() => {
@@ -920,6 +566,8 @@ function RemoteSettingsTab() {
 
   return (
     <>
+      <ReseauPrive adresse={state?.hud.tailscale.dnsName ?? null} />
+
       <Section title="Postes HUD distants (Remote Control complet)">
         <div className="space-y-3 px-4 py-3">
           <p className="text-xs leading-relaxed text-muted">
@@ -944,10 +592,19 @@ function RemoteSettingsTab() {
                         {h.hasCfAccess && <span className="rounded border border-transparent px-1.5 py-0.5 text-2xs text-ok">Zero Trust</span>}
                       </div>
                       <p className="truncate font-mono text-2xs text-muted">{h.url}</p>
+                      {sousWindows && (
+                        <label className="mt-1 flex cursor-pointer items-center gap-1.5 text-2xs text-muted">
+                          <input type="checkbox" checked={h.reseauPrive === true} onChange={(e) => void passerParReseau(h.id, e.target.checked)} className="accent-[var(--color-accent)]" />
+                          Par le réseau privé
+                        </label>
+                      )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button type="button" onClick={() => void runTest(h.id)} disabled={testingId === h.id} className={BUTTON}>
                         {testingId === h.id ? "Test…" : "Tester"}
+                      </button>
+                      <button type="button" aria-expanded={modifie === h.id} onClick={() => ouvrirModif(modifie === h.id ? null : h.id)} className={BUTTON}>
+                        Modifier
                       </button>
                       <button
                         type="button"
@@ -968,6 +625,38 @@ function RemoteSettingsTab() {
                         ×
                       </button>
                     </div>
+                    {modifie === h.id && (
+                      <form onSubmit={(e) => void submitAcces(e, h.id, h.name)} className="grid basis-full gap-2 border-t border-line/60 pt-2.5 pb-1 sm:grid-cols-2">
+                        {(
+                          [
+                            ["token", "Nouveau jeton HUD"],
+                            ["cfClientId", "Identifiant de l'accès protégé"],
+                            ["cfClientSecret", "Secret de l'accès protégé"],
+                          ] as const
+                        ).map(([k, mot]) => (
+                          <input
+                            key={k}
+                            type={k === "cfClientId" ? "text" : "password"}
+                            autoComplete="off"
+                            autoFocus={k === (h.hasCfAccess ? "cfClientId" : "token")}
+                            value={acces[k]}
+                            onChange={(e) => setAcces({ ...acces, [k]: e.target.value })}
+                            placeholder={mot}
+                            aria-label={`${mot} de ${h.name}`}
+                            className={`min-w-0 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-muted/50 ${k === "token" ? "sm:col-span-2" : ""}`}
+                          />
+                        ))}
+                        <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                          <span className="mr-auto text-2xs text-muted">Vide : ne change pas. L'ancien reste si le poste refuse.</span>
+                          <button type="button" onClick={() => ouvrirModif(null)} className={BUTTON}>
+                            Annuler
+                          </button>
+                          <button disabled={hostBusy || !(acces.token.trim() || (acces.cfClientId.trim() && acces.cfClientSecret.trim()))} className={PRIMARY}>
+                            {hostBusy ? "Essai…" : "Enregistrer"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </div>
                 );
               })}
@@ -1003,6 +692,12 @@ function RemoteSettingsTab() {
                 {hostBusy ? "Ajout…" : "Ajouter"}
               </button>
             </div>
+            {sousWindows && (
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+                <input type="checkbox" checked={parReseau} onChange={(e) => setViaReseau(e.target.checked)} className="accent-[var(--color-accent)]" />
+                Joindre ce poste par le réseau privé
+              </label>
+            )}
             <div className="pt-0.5">
               <button type="button" onClick={() => setCfOpen((v) => !v)} className="text-2xs text-muted hover:text-ink">
                 {cfOpen ? "▾ Masquer l'accès protégé" : "▸ Ajouter le jeton d'un accès protégé (optionnel)"}
@@ -1155,118 +850,60 @@ function RemoteSettingsTab() {
   );
 }
 
-/** Onglet « Connecteurs & Plug-ins » : serveurs MCP, activation/désactivation des plug-ins et règles d'autorisation actives. */
-function ExtrasSettingsTab() {
-  const { loadExtras, togglePlugin, draftCwd, activeId, sessions } = useStore();
-  const cwd = (activeId ? sessions[activeId]?.cwd : null) ?? draftCwd;
+/** Ce que les réglages de Claude permettent et refusent d'avance, en lecture seule (Atelier, Automatismes). */
+export function AutorisationsActives() {
+  const loadExtras = useStore((s) => s.loadExtras);
+  const cwd = useStore((s) => (s.activeId ? s.sessions[s.activeId]?.cwd : null) ?? s.draftCwd);
   const [extras, setExtras] = useState<ExtrasInfo | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [showPerms, setShowPerms] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
     void loadExtras(cwd).then(setExtras);
   }, [cwd, loadExtras]);
-
-  const flip = async (provider: ProviderId, id: string, next: boolean) => {
-    const key = `${provider}:${id}`;
-    setBusyKey(key);
-    setError(null);
-    const r = await togglePlugin(provider, id, next, cwd);
-    setBusyKey(null);
-    if (!r.ok) return setError(r.error);
-    setExtras(r.extras);
-  };
-
+  if (!extras?.permissions || (extras.permissions.allowCount === 0 && extras.permissions.denyCount === 0)) return null;
   return (
-    <>
-      <Section title={`Plug-ins installés${extras ? ` (${extras.plugins.length})` : ""}`}>
-        {!extras ? (
-          <p className="px-4 py-3 text-sm text-muted">Lecture des plug-ins…</p>
-        ) : extras.plugins.length === 0 ? (
-          <p className="px-4 py-3 text-sm text-muted">Aucun plug-in détecté sur Claude ou Antigravity.</p>
-        ) : (
-          extras.plugins.map((p) => {
-            const key = `${p.provider}:${p.id}`;
-            return (
-              <Row
-                key={key}
-                label={`${p.name}${p.version ? ` · v${p.version}` : ""}`}
-                hint={`${p.provider === "claude" ? "Claude" : "Antigravity"}${p.description ? ` — ${p.description}` : ""}`}
-              >
-                <Toggle label={`Activer ${p.name}`} on={p.enabled} disabled={busyKey === key} onChange={() => void flip(p.provider, p.id, !p.enabled)} />
-              </Row>
-            );
-          })
-        )}
-      </Section>
-
-      <Section title={`Connecteurs MCP${extras ? ` (${extras.connectors.length})` : ""}`}>
-        {!extras ? (
-          <p className="px-4 py-3 text-sm text-muted">Lecture des serveurs MCP…</p>
-        ) : extras.connectors.length === 0 ? (
-          <p className="px-4 py-3 text-sm text-muted">Aucun serveur MCP configuré.</p>
-        ) : (
-          extras.connectors.map((c) => (
-            <Row
-              key={`${c.provider}:${c.scope}:${c.name}`}
-              label={c.name}
-              hint={`${c.provider === "shared" ? "Partagé (projet)" : c.provider === "claude" ? "Claude" : "Antigravity"} · ${c.scope === "project" ? "projet" : "utilisateur"}`}
-            >
-              <span className="rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-2xs text-muted">{c.transport}</span>
-            </Row>
-          ))
-        )}
-      </Section>
-
-      {extras?.permissions && (extras.permissions.allowCount > 0 || extras.permissions.denyCount > 0) && (
-        <Section title="Règles d'autorisation actives (lecture seule)">
-          <Row
-            label={`${extras.permissions.allowCount} règle(s) autorisée(s) · ${extras.permissions.denyCount} règle(s) bloquée(s)`}
-            hint="Lues depuis tes réglages Claude (aucune variable d'environnement ni secret lu)"
-          >
-            <button type="button" onClick={() => setShowPerms((v) => !v)} className={BUTTON}>
-              {showPerms ? "Masquer" : "Voir"}
-            </button>
-          </Row>
-          {showPerms && (
-            <div className="space-y-2 px-4 py-3 text-xs">
-              {extras.permissions.deny.length > 0 && (
-                <div>
-                  <div className="mb-1 font-medium text-bad">Refusées ({extras.permissions.denyCount})</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {extras.permissions.deny.map((r) => (
-                      <code key={r} className="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
-                        {r}
-                      </code>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {extras.permissions.allow.length > 0 && (
-                <div>
-                  <div className="mb-1 font-medium text-ok">Autorisées ({extras.permissions.allowCount})</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {extras.permissions.allow.map((r) => (
-                      <code key={r} className="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
-                        {r}
-                      </code>
-                    ))}
-                  </div>
-                </div>
-              )}
+    <Section title="Règles d'autorisation actives (lecture seule)">
+      <Row
+        label={`${extras.permissions.allowCount} règle(s) autorisée(s) · ${extras.permissions.denyCount} règle(s) bloquée(s)`}
+        hint="Lues depuis tes réglages Claude (aucune variable d'environnement ni secret lu)"
+      >
+        <button type="button" onClick={() => setShowPerms((v) => !v)} className={BUTTON}>
+          {showPerms ? "Masquer" : "Voir"}
+        </button>
+      </Row>
+      {showPerms && (
+        <div className="space-y-2 px-4 py-3 text-xs">
+          {extras.permissions.deny.length > 0 && (
+            <div>
+              <div className="mb-1 font-medium text-bad">Refusées ({extras.permissions.denyCount})</div>
+              <div className="flex flex-wrap gap-1.5">
+                {extras.permissions.deny.map((r) => (
+                  <code key={r} className="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
+                    {r}
+                  </code>
+                ))}
+              </div>
             </div>
           )}
-        </Section>
+          {extras.permissions.allow.length > 0 && (
+            <div>
+              <div className="mb-1 font-medium text-ok">Autorisées ({extras.permissions.allowCount})</div>
+              <div className="flex flex-wrap gap-1.5">
+                {extras.permissions.allow.map((r) => (
+                  <code key={r} className="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
+                    {r}
+                  </code>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
-
-      {error && <p className="px-1 text-sm text-bad">{error}</p>}
-    </>
+    </Section>
   );
 }
 
 const SHORTCUTS: [string, string][] = [
-  ["Ctrl + Entrée", "Autoriser la commande ou l'action en attente"],
+  ["Ctrl + Entrée", "Sans message écrit : autoriser la commande ou l'action en attente"],
   ["Ctrl + K", "Ouvrir la palette et rechercher dans les conversations"],
   ["Ctrl + U", "Joindre des fichiers ou des photos au message"],
   ["Ctrl + ,", "Ouvrir ou fermer les réglages"],
@@ -1287,8 +924,8 @@ const FORGE_LABELS: Record<GitRepoEntry["forge"], string> = {
   local: "Local seul",
 };
 
-function GitReposSettingsTab() {
-  const { loadGitRepos, select, set } = useStore();
+export function GitReposSettingsTab() {
+  const { loadGitRepos, select, set } = usePick("loadGitRepos", "select", "set");
   const [repos, setRepos] = useState<GitRepoEntry[] | null>(null);
   const [forge, setForge] = useState<"all" | GitRepoEntry["forge"]>("all");
   const [q, setQ] = useState("");
@@ -1332,8 +969,8 @@ function GitReposSettingsTab() {
   }, [repos, forge, q]);
 
   return (
-    <>
-      <Section title="Dépôts Git connectés (GitHub, GitLab, Gerrit…)">
+    <div className="space-y-[22px]">
+      <div className="rounded-xl border border-line bg-raised">
         <div className="space-y-3 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -1371,7 +1008,7 @@ function GitReposSettingsTab() {
             ))}
           </div>
         </div>
-      </Section>
+      </div>
 
       {!repos && <p className="px-1 text-sm text-muted">Scan des dépôts Git…</p>}
       {repos && filtered.length === 0 && <p className="px-1 text-sm text-muted">Aucun dépôt Git ne correspond.</p>}
@@ -1435,7 +1072,7 @@ function GitReposSettingsTab() {
                     className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-2xs transition-colors hover:border-muted/50 hover:text-ink ${
                       a.archived ? "border-line/50 bg-bg/40 text-muted/70" : "border-line bg-surface text-ink/90"
                     }`}
-                    title={`${a.title} (${a.provider === "claude" ? "Claude" : "Antigravity"})${a.archived ? " · archivé" : ""}`}
+                    title={`${a.title} (${NOM[a.provider]})${a.archived ? " · archivé" : ""}`}
                   >
                     <span className={`h-1.5 w-1.5 rounded-full ${a.provider === "claude" ? "bg-accent" : "bg-live"}`} />
                     <span className="max-w-[11rem] truncate">{a.title}</span>
@@ -1446,23 +1083,20 @@ function GitReposSettingsTab() {
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }
 
-type SettingsTab = "accounts" | "remote" | "repos" | "extras" | "agents" | "profiles" | "workspace" | "appearance" | "shortcuts" | "system";
+type SettingsTab = "comptes" | "appearance" | "shortcuts" | "system" | "remote" | "liste";
 
-const SETTINGS_TABS: { id: SettingsTab; label: string; hint: string }[] = [
-  { id: "accounts", label: "Comptes & Quotas", hint: "Connexions et forfaits" },
-  { id: "workspace", label: "Importer & Espace", hint: "Claude, Antigravity, sections" },
-  { id: "remote", label: "Accès distant", hint: "Remote Control & réseau" },
-  { id: "repos", label: "Dépôts Git", hint: "GitHub, GitLab, Gerrit & agents" },
-  { id: "extras", label: "Connecteurs & Plug-ins", hint: "MCP, extensions, droits" },
-  { id: "agents", label: "Agents & Défauts", hint: "Modèles, modes, saisie" },
-  { id: "profiles", label: "Profils & Contexte", hint: "Conseillers, exécutants, limites" },
-  { id: "appearance", label: "Apparence", hint: "Thème, densité, police" },
-  { id: "shortcuts", label: "Raccourcis", hint: "Navigation clavier" },
-  { id: "system", label: "Système", hint: "Service et notifications" },
+/** Les réglages de l'app seule (forme de Designer, 28/12) : l'atelier a son mode. */
+const SETTINGS_TABS: { id: SettingsTab; cible?: ReturnType<typeof aide>; label: string; hint: string }[] = [
+  { id: "comptes", cible: aide("reglages-comptes"), label: "Comptes", hint: "Connexions et consommation" },
+  { id: "appearance", label: "Apparence", hint: "Thème, densité, logo" },
+  { id: "shortcuts", cible: aide("reglages-raccourcis"), label: "Raccourcis", hint: "Navigation clavier" },
+  { id: "system", cible: aide("reglages-systeme"), label: "Système", hint: "Service et notifications" },
+  { id: "remote", cible: aide("reglages-distance"), label: "Accès distant", hint: "Remote Control et réseau" },
+  { id: "liste", label: "Liste", hint: "Sections de la liste" },
 ];
 
 declare const __HUD_VERSION__: string;
@@ -1485,31 +1119,11 @@ function HudVersion() {
 }
 
 export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {}) {
-  const {
-    theme,
-    compact,
-    ctrlEnter,
-    logo,
-    push,
-    togglePush,
-    logout,
-    providers,
-    projects,
-    sessions,
-    modes,
-    forgetMode,
-    draftProvider,
-    draftCwd,
-    draftIsolate,
-    agentPrefs,
-    saveAgentPrefs,
-    machine,
-    connected,
-    set,
-  } = useStore();
-  const [branchDraft, setBranchDraft] = useState(agentPrefs.branchPrefix);
-  useEffect(() => setBranchDraft(agentPrefs.branchPrefix), [agentPrefs.branchPrefix]);
-  const [tab, setTab] = useState<SettingsTab>(initialTab ?? "accounts");
+  const { theme, compact, ctrlEnter, logo, push, togglePush, logout, projects, sessions, machine, connected, set } = usePick("theme", "compact", "ctrlEnter", "logo", "push", "togglePush", "logout", "projects", "sessions", "machine", "connected", "set");
+  // Au téléphone, la liste des entrées d'abord, puis la page choisie (Designer, 28/12) ;
+  // sur grand écran, la colonne et la page côte à côte, Comptes d'emblée.
+  const [choisi, setChoisi] = useState<SettingsTab | null>(initialTab ?? null);
+  const tab = choisi ?? "comptes";
   const go = (patch: Parameters<typeof set>[0]) => set(patch);
 
   useEffect(() => {
@@ -1520,20 +1134,29 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
 
   const sessionList = Object.values(sessions).filter((s) => !s.archived);
   const activeCount = sessionList.filter((s) => s.status === "running" || s.status === "waiting_permission" || s.status === "waiting_question").length;
-  const savedModes = Object.entries(modes);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-[2px] md:items-center md:p-6" onMouseDown={() => set({ sheet: null })}>
       <div
         role="dialog"
-        aria-label="Réglages"
+        aria-label="Réglages de HUD"
         onMouseDown={(e) => e.stopPropagation()}
         className="flex h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-line bg-bg shadow-2xl md:h-[min(86dvh,820px)] md:w-[min(90vw,1120px)] md:max-w-[1120px] md:rounded-2xl"
       >
         <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line md:hidden" aria-hidden />
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3 md:px-6">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-base font-semibold tracking-tight">Réglages</h2>
+          <div className="flex min-w-0 items-center gap-2.5">
+            {choisi && (
+              <button type="button" onClick={() => setChoisi(null)} aria-label="Retour aux réglages" className="-ml-1 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-accent-text md:hidden">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden>
+                  <path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
+            <h2 className="truncate text-base font-semibold tracking-tight">
+              <span className={choisi ? "max-md:hidden" : ""}>Réglages de HUD</span>
+              {choisi && <span className="md:hidden">{SETTINGS_TABS.find((t) => t.id === choisi)?.label}</span>}
+            </h2>
             <span className="hidden rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted md:inline">Ctrl+,</span>
             <HudVersion />
           </div>
@@ -1544,290 +1167,48 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
           </button>
         </div>
 
-        {/* Navigation horizontale sur mobile, colonne latérale sur grand écran */}
+        {/* Une liste au téléphone, une colonne sur grand écran. */}
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <nav aria-label="Catégories de réglages" className="flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-surface/60 px-3 py-2 md:w-56 md:flex-col md:overflow-y-auto md:border-r md:border-b-0 md:p-3 lg:w-60">
-            {SETTINGS_TABS.map((t) => {
-              const on = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  aria-current={on ? "page" : undefined}
-                  className={`shrink-0 rounded-lg px-3 py-2 text-left transition-colors ${on ? "bg-sel font-medium text-ink" : "text-muted hover:bg-hover hover:text-ink"}`}
-                >
-                  <div className="text-sm">{t.label}</div>
-                  <div className="hidden text-2xs text-muted md:block">{t.hint}</div>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-6 md:py-5">
-            {tab === "accounts" && (
-              <>
-                <AccountsSection />
-                <MultiAccountSection />
-                <Section title="Quotas et consommation">
-                  <button onClick={() => set({ sheet: "usage" })} className="flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left hover:bg-hover">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium">Consommation des forfaits</div>
-                      <div className="text-xs text-muted">Limites de session et de semaine sur les comptes connectés</div>
-                    </div>
-                    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className="text-muted">
-                      <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <nav
+            aria-label="Catégories de réglages"
+            className={`flex shrink-0 flex-col p-4 md:w-56 md:gap-1 md:overflow-y-auto md:border-r md:border-line md:bg-surface/60 md:p-3 lg:w-60 ${choisi ? "max-md:hidden" : "max-md:min-h-0 max-md:flex-1 max-md:overflow-y-auto"}`}
+          >
+            <div className="overflow-hidden rounded-xl border border-line bg-raised max-md:divide-y max-md:divide-line md:contents">
+              {SETTINGS_TABS.map((t) => {
+                const on = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    {...t.cible}
+                    type="button"
+                    onClick={() => setChoisi(t.id)}
+                    aria-current={on ? "page" : undefined}
+                    className={`flex w-full shrink-0 items-center gap-2.5 px-3.5 py-3 text-left transition-colors md:rounded-lg md:px-3 md:py-2 ${on ? "md:bg-sel md:font-medium md:text-ink" : "md:text-muted md:hover:bg-hover md:hover:text-ink"}`}
+                  >
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="text-[15px] font-medium md:text-sm md:font-[inherit]">{t.label}</span>
+                      <span className="text-[12.5px] text-muted md:text-2xs">{t.hint}</span>
+                    </span>
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden className="shrink-0 text-muted md:hidden">
+                      <path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                   </button>
-                </Section>
-              </>
-            )}
+                );
+              })}
+            </div>
+            {/* Pour qui cherche l'ancien emplacement : retirable dans quelques versions (Designer). */}
+            <p className="px-1 pt-3.5 text-[13px] leading-relaxed text-muted md:mt-auto md:px-3 md:pt-3 md:text-2xs">
+              Agents, outils et sauvegarde{"\u00a0:"}{" "}
+              <button type="button" onClick={() => set({ sheet: null, tab: "atelier" })} className="text-accent-text hover:underline">
+                dans l'Atelier
+              </button>
+              .
+            </p>
+          </nav>
 
+          <div className={`min-h-0 flex-1 space-y-5 overflow-y-auto ${choisi ? "" : "max-md:hidden"} px-4 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-6 md:py-5`}>
+            {tab === "comptes" && <Comptes />}
             {tab === "remote" && <RemoteSettingsTab />}
-
-            {tab === "repos" && <GitReposSettingsTab />}
-
-            {tab === "extras" && <ExtrasSettingsTab />}
-
-            {tab === "profiles" && <ProfilesSettingsTab />}
-
-            {tab === "agents" && (
-              <>
-                <Section title="Comportement & Style de réponse · Claude + Antigravity">
-                  <Row
-                    label="Style de sortie"
-                    hint="Appliqué automatiquement par HUD aux sessions Claude et Antigravity"
-                  >
-                    <Select
-                      aria-label="Style de sortie"
-                      value={agentPrefs.outputStyle}
-                      onChange={(v) => void saveAgentPrefs({ outputStyle: v as OutputStyle })}
-                      size="sm"
-                      align="right"
-                      menuMinWidth={210}
-                      className="min-w-[9.5rem]"
-                      options={[
-                        { value: "default", label: "Par défaut", hint: "Style naturel de l'agent" },
-                        { value: "concise", label: "Concis", hint: "Court, direct, faits d'abord" },
-                        { value: "explanatory", label: "Explicatif", hint: "Explique le pourquoi et les choix" },
-                        { value: "learning", label: "Apprentissage", hint: "Guide pas à pas pour comprendre" },
-                        { value: "proactive", label: "Proactif", hint: "Anticipe les risques et la suite" },
-                      ]}
-                    />
-                  </Row>
-                  <Row
-                    label="Vue de transcription par défaut"
-                    hint="Comment le fil affiche les outils et la réflexion (Claude + Antigravity)"
-                  >
-                    <Choices<TranscriptView>
-                      label="Vue de transcription par défaut"
-                      value={agentPrefs.transcriptView}
-                      onChange={(v) => void saveAgentPrefs({ transcriptView: v })}
-                      options={[
-                        ["normal", "Normale"],
-                        ["focus", "Focus"],
-                        ["reasoning", "Raisonnement"],
-                        ["detailed", "Détaillée"],
-                      ]}
-                    />
-                  </Row>
-                  <Row
-                    label="Préfixe de branche Git"
-                    hint="Préfixe utilisé pour les copies isolées (Claude + Antigravity)"
-                  >
-                    <input
-                      aria-label="Préfixe de branche Git"
-                      value={branchDraft}
-                      maxLength={32}
-                      onChange={(e) => setBranchDraft(e.target.value)}
-                      onBlur={() => {
-                        const clean = branchDraft.trim() || "hud/";
-                        if (clean !== agentPrefs.branchPrefix) void saveAgentPrefs({ branchPrefix: clean });
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          const clean = branchDraft.trim() || "hud/";
-                          void saveAgentPrefs({ branchPrefix: clean });
-                          (e.target as HTMLInputElement).blur();
-                        }
-                      }}
-                      placeholder="hud/"
-                      className="w-32 rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink focus:border-muted/50 focus:outline-none"
-                    />
-                  </Row>
-                  <Row
-                    label="Flux de travail dynamiques"
-                    hint="Autoriser les agents à lancer plusieurs sous-agents en parallèle (désactiver économise le quota)"
-                  >
-                    <Toggle
-                      label="Flux de travail dynamiques"
-                      on={agentPrefs.dynamicWorkflows}
-                      onChange={() => void saveAgentPrefs({ dynamicWorkflows: !agentPrefs.dynamicWorkflows })}
-                    />
-                  </Row>
-                  <Row
-                    label="Suggestions de prompts"
-                    hint="Afficher la puce de suite proposée au-dessus de la barre de saisie"
-                  >
-                    <Toggle
-                      label="Suggestions de prompts"
-                      on={agentPrefs.promptSuggestions}
-                      onChange={() => void saveAgentPrefs({ promptSuggestions: !agentPrefs.promptSuggestions })}
-                    />
-                  </Row>
-                  <Row
-                    label="Résumé et prochaines étapes"
-                    hint="Demander un bref récapitulatif et la suite en fin de tâche complexe"
-                  >
-                    <Toggle
-                      label="Résumé et prochaines étapes"
-                      on={agentPrefs.turnSummary}
-                      onChange={() => void saveAgentPrefs({ turnSummary: !agentPrefs.turnSummary })}
-                    />
-                  </Row>
-                  <Row
-                    label="Étiqueter les sessions par statut"
-                    hint="Afficher l'état (« en cours », « attend ton accord »…) sous le nom dans la barre latérale"
-                  >
-                    <Toggle
-                      label="Étiqueter les sessions par statut"
-                      on={agentPrefs.statusBadges}
-                      onChange={() => void saveAgentPrefs({ statusBadges: !agentPrefs.statusBadges })}
-                    />
-                  </Row>
-                  <Row
-                    label="Ouvrir automatiquement les fichiers écrits"
-                    hint="Afficher dans le panneau latéral une page ou un document dès que l'agent l'écrit"
-                  >
-                    <Toggle
-                      label="Ouvrir automatiquement les fichiers écrits"
-                      on={agentPrefs.autoOpenFiles}
-                      onChange={() => void saveAgentPrefs({ autoOpenFiles: !agentPrefs.autoOpenFiles })}
-                    />
-                  </Row>
-                </Section>
-
-                <Section title="Développement local · Claude + Antigravity">
-                  <Row
-                    label="Autoriser le mode de contournement des autorisations"
-                    hint="Ignore toutes les vérifications d'autorisation (risque élevé — désactivé par défaut)"
-                  >
-                    <Toggle
-                      label="Autoriser le mode de contournement des autorisations"
-                      on={agentPrefs.allowBypassMode}
-                      onChange={() => void saveAgentPrefs({ allowBypassMode: !agentPrefs.allowBypassMode })}
-                    />
-                  </Row>
-                  <Row
-                    label="Archiver les sessions inactives"
-                    hint="Archive automatiquement les sessions au repos non épinglées après la durée choisie"
-                  >
-                    <Select
-                      aria-label="Archiver les sessions inactives"
-                      value={agentPrefs.autoArchiveDays === null ? "never" : String(agentPrefs.autoArchiveDays)}
-                      onChange={(v) => void saveAgentPrefs({ autoArchiveDays: v === "never" ? null : Number(v) })}
-                      size="sm"
-                      align="right"
-                      className="min-w-[8.5rem]"
-                      options={[
-                        { value: "never", label: "Jamais" },
-                        { value: "7", label: "Après 7 jours" },
-                        { value: "14", label: "Après 14 jours" },
-                        { value: "30", label: "Après 30 jours" },
-                        { value: "60", label: "Après 60 jours" },
-                      ]}
-                    />
-                  </Row>
-                </Section>
-
-                <Section title="Nouvelle session par défaut">
-                  <Row label="Agent" hint="Fournisseur choisi à l'ouverture d'une nouvelle session">
-                    <Select
-                      aria-label="Agent par défaut"
-                      value={draftProvider}
-                      onChange={(v) => go({ draftProvider: v as typeof draftProvider })}
-                      size="sm"
-                      align="right"
-                      className="min-w-[9.5rem]"
-                      options={providers.map((p) => ({
-                        value: p.id,
-                        label: `${p.name}${p.available ? "" : " (indisponible)"}`,
-                        disabled: !p.available,
-                      }))}
-                    />
-                  </Row>
-                  <Row label="Dossier" hint="Projet ouvert par défaut">
-                    <Select
-                      aria-label="Dossier par défaut"
-                      value={draftCwd ?? ""}
-                      onChange={(v) => go({ draftCwd: v })}
-                      size="sm"
-                      align="right"
-                      menuMinWidth={220}
-                      className="max-w-[13rem]"
-                      options={projects.length === 0 ? [{ value: "", label: "Aucun dossier" }] : projects.map((p) => ({ value: p.path, label: p.name, hint: p.path }))}
-                    />
-                  </Row>
-                  <Row label="Copie isolée" hint="Dans un dépôt git : chaque session travaille sur sa propre branche">
-                    <Toggle label="Copie isolée par défaut" on={draftIsolate} onChange={() => go({ draftIsolate: !draftIsolate })} />
-                  </Row>
-                  <Row label="Envoi au clavier" hint={ctrlEnter ? "Ctrl+Entrée envoie, Entrée va à la ligne" : "Entrée envoie, Maj+Entrée va à la ligne"}>
-                    <Choices<"enter" | "ctrl"> label="Envoi au clavier" value={ctrlEnter ? "ctrl" : "enter"} onChange={(v) => go({ ctrlEnter: v === "ctrl" })} options={[["enter", "Entrée"], ["ctrl", "Ctrl+Entrée"]]} />
-                  </Row>
-                </Section>
-
-                <Section title="Moteurs détectés sur cette machine">
-                  {providers.map((p) => (
-                    <Row key={p.id} label={p.name} hint={p.available ? "Prêt (binaire détecté)" : (p.reason ?? "Indisponible")}>
-                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${p.available ? "bg-ok" : "bg-bad"}`} aria-hidden />
-                    </Row>
-                  ))}
-                </Section>
-
-                {savedModes.length > 0 && (
-                  <Section title="Modes mémorisés par dossier">
-                    {savedModes.map(([key, mode]) => {
-                      const sep = key.indexOf(":");
-                      const prov = (sep > 0 ? key.slice(0, sep) : "claude") as "claude" | "antigravity";
-                      const cwd = sep > 0 ? key.slice(sep + 1) : key;
-                      return (
-                        <Row key={key} label={`${prov === "claude" ? "Claude" : "Antigravity"} · ${mode}`} hint={cwd}>
-                          <button type="button" onClick={() => forgetMode(prov, cwd)} className={BUTTON}>
-                            Oublier
-                          </button>
-                        </Row>
-                      );
-                    })}
-                  </Section>
-                )}
-              </>
-            )}
-
-            {tab === "workspace" && (
-              <>
-                <Section title="Importer tes agents & conversations">
-                  <div className="space-y-3 px-4 py-3.5">
-                    <p className="text-xs leading-relaxed text-muted">
-                      Reprends ton organisation exacte depuis <strong>Claude Desktop</strong> (sections, épinglés, sessions actives sans doublon) ou importe tes fils <strong>Antigravity</strong>.
-                    </p>
-                    <div className="flex flex-wrap gap-2.5">
-                      <button type="button" onClick={() => set({ sheet: "import" })} className={PRIMARY}>
-                        Ouvrir l'assistant d'import (Claude & Antigravity)
-                      </button>
-                    </div>
-                  </div>
-                </Section>
-                <SectionsSettings />
-                <Section title={`Dossiers autorisés (${projects.length})`}>
-                  {projects.length === 0 && <p className="px-4 py-3 text-sm text-muted">Aucun projet trouvé dans les racines configurées.</p>}
-                  {projects.slice(0, 20).map((p) => (
-                    <Row key={p.path} label={p.name} hint={p.path}>
-                      {p.git && <span className="rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-2xs text-muted">git</span>}
-                    </Row>
-                  ))}
-                </Section>
-              </>
-            )}
 
             {tab === "appearance" && (
               <Section title="Interface">
@@ -1837,7 +1218,7 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
                 <Row label="Densité" hint="Compacte réduit légèrement la taille pour afficher plus de contenu">
                   <Choices<"normal" | "compact"> label="Densité" value={compact ? "compact" : "normal"} onChange={(v) => go({ compact: v === "compact" })} options={[["normal", "Normale"], ["compact", "Compacte"]]} />
                 </Row>
-                <Row label="Logo" hint="Le mot affiché en haut de la barre latérale">
+                <Row label="Logo" hint="Le mot et les icônes de HUD, partout où ils paraissent">
                   <Choices<Logo> label="Logo" value={logo} onChange={(v) => go({ logo: v })} options={LOGOS} />
                 </Row>
               </Section>
@@ -1848,12 +1229,29 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
                 <Row label="Envoyer le message">
                   <kbd className="shrink-0 rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-ink">{ctrlEnter ? "Ctrl + Entrée" : "Entrée"}</kbd>
                 </Row>
+                <Row label="Envoyer tout de suite, en interrompant l'agent">
+                  <kbd className="shrink-0 rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-ink">{ctrlEnter ? "Ctrl + Maj + Entrée" : "Ctrl + Entrée"}</kbd>
+                </Row>
                 {SHORTCUTS.map(([keys, desc]) => (
                   <Row key={keys} label={desc}>
                     <kbd className="shrink-0 rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-ink">{keys}</kbd>
                   </Row>
                 ))}
               </Section>
+            )}
+
+            {tab === "liste" && (
+              <>
+                <SectionsSettings />
+                <Section title={`Dossiers autorisés (${projects.length})`}>
+                  {projects.length === 0 && <p className="px-4 py-3 text-sm text-muted">Aucun projet trouvé dans les racines configurées.</p>}
+                  {projects.slice(0, 20).map((p) => (
+                    <Row key={p.path} label={p.name} hint={p.path}>
+                      {p.git && <span className="rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-2xs text-muted">git</span>}
+                    </Row>
+                  ))}
+                </Section>
+              </>
             )}
 
             {tab === "system" && (
@@ -1890,8 +1288,9 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
 
 /** Modale unifiée d'import : reprend en un clic les conversations de l'app Claude ou d'Antigravity. */
 export function ImportSheet() {
-  const { importClaudeApp, listAntigravityImports, importAntigravity, set } = useStore();
-  const [source, setSource] = useState<"claude" | "antigravity">("claude");
+  const { importClaudeApp, listAntigravityImports, importAntigravity, set, importSource } = usePick("importClaudeApp", "listAntigravityImports", "importAntigravity", "set", "importSource");
+  // Ouvert depuis la carte d'un compte : on commence par ce service.
+  const [source, setSource] = useState<"claude" | "antigravity">(importSource);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [claudeLook, setClaudeLook] = useState<ImportPreview | null>(null);
@@ -2016,7 +1415,7 @@ export function ImportSheet() {
                     {claudeLook.cliSessions ? ` · dont ${claudeLook.cliSessions} session${claudeLook.cliSessions > 1 ? "s" : ""} CLI (terminal / tmux)` : ""}.
                   </p>
                   <p className="text-xs leading-relaxed text-muted">
-                    Reprend le rangement exact de l'app Claude Desktop (sections, épinglés, sessions actives). Leur historique est relu directement depuis le disque en arrière-plan.
+                    Reprend le rangement exact de l'app Claude Desktop (sections, sessions gardées en haut, sessions actives). Leur historique est relu directement depuis le disque en arrière-plan.
                   </p>
                   <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-ink/85">
                     <input
@@ -2152,5 +1551,194 @@ export function ImportSheet() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Les défauts des agents : comportement, développement local, nouvelle session, moteurs, modes gardés. */
+export function DefautsAgents() {
+  const { ctrlEnter, providers, projects, modes, forgetMode, draftProvider, draftCwd, draftIsolate, agentPrefs, saveAgentPrefs, set } = usePick("ctrlEnter", "providers", "projects", "modes", "forgetMode", "draftProvider", "draftCwd", "draftIsolate", "agentPrefs", "saveAgentPrefs", "set");
+  const [branchDraft, setBranchDraft] = useState(agentPrefs.branchPrefix);
+  useEffect(() => setBranchDraft(agentPrefs.branchPrefix), [agentPrefs.branchPrefix]);
+  const go = (patch: Parameters<typeof set>[0]) => set(patch);
+  const savedModes = Object.entries(modes);
+  return (
+    <>
+    <Section title="Comportement · Claude + Antigravity">
+      <Row
+        label="Vue de transcription par défaut"
+        hint="Comment le fil affiche les outils et la réflexion (Claude + Antigravity)"
+      >
+        <Choices<TranscriptView>
+          label="Vue de transcription par défaut"
+          value={agentPrefs.transcriptView}
+          onChange={(v) => void saveAgentPrefs({ transcriptView: v })}
+          options={[
+            ["normal", "Normale"],
+            ["focus", "Focus"],
+            ["reasoning", "Raisonnement"],
+            ["detailed", "Détaillée"],
+          ]}
+        />
+      </Row>
+      <Row
+        label="Préfixe de branche Git"
+        hint="Préfixe utilisé pour les copies isolées (Claude + Antigravity)"
+      >
+        <input
+          aria-label="Préfixe de branche Git"
+          value={branchDraft}
+          maxLength={32}
+          onChange={(e) => setBranchDraft(e.target.value)}
+          onBlur={() => {
+            const clean = branchDraft.trim() || "hud/";
+            if (clean !== agentPrefs.branchPrefix) void saveAgentPrefs({ branchPrefix: clean });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              const clean = branchDraft.trim() || "hud/";
+              void saveAgentPrefs({ branchPrefix: clean });
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          placeholder="hud/"
+          className="w-32 rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink focus:border-muted/50 focus:outline-none"
+        />
+      </Row>
+      <Row
+        label="Suggestions de prompts"
+        hint="Afficher la puce de suite proposée au-dessus de la barre de saisie"
+      >
+        <Toggle
+          label="Suggestions de prompts"
+          on={agentPrefs.promptSuggestions}
+          onChange={() => void saveAgentPrefs({ promptSuggestions: !agentPrefs.promptSuggestions })}
+        />
+      </Row>
+      <Row
+        label="Résumé et prochaines étapes"
+        hint="Demander un bref récapitulatif et la suite en fin de tâche complexe"
+      >
+        <Toggle
+          label="Résumé et prochaines étapes"
+          on={agentPrefs.turnSummary}
+          onChange={() => void saveAgentPrefs({ turnSummary: !agentPrefs.turnSummary })}
+        />
+      </Row>
+      <Row
+        label="Étiqueter les sessions par statut"
+        hint="Afficher l'état (« en cours », « attend ton accord »…) sous le nom dans la barre latérale"
+      >
+        <Toggle
+          label="Étiqueter les sessions par statut"
+          on={agentPrefs.statusBadges}
+          onChange={() => void saveAgentPrefs({ statusBadges: !agentPrefs.statusBadges })}
+        />
+      </Row>
+      <Row
+        label="Ouvrir automatiquement les fichiers écrits"
+        hint="Afficher dans le panneau latéral une page ou un document dès que l'agent l'écrit"
+      >
+        <Toggle
+          label="Ouvrir automatiquement les fichiers écrits"
+          on={agentPrefs.autoOpenFiles}
+          onChange={() => void saveAgentPrefs({ autoOpenFiles: !agentPrefs.autoOpenFiles })}
+        />
+      </Row>
+    </Section>
+
+    <Section title="Développement local · Claude + Antigravity">
+      <Row
+        label="Autoriser le mode de contournement des autorisations"
+        hint="Ignore toutes les vérifications d'autorisation (risque élevé — désactivé par défaut)"
+      >
+        <Toggle
+          label="Autoriser le mode de contournement des autorisations"
+          on={agentPrefs.allowBypassMode}
+          onChange={() => void saveAgentPrefs({ allowBypassMode: !agentPrefs.allowBypassMode })}
+        />
+      </Row>
+      <Row
+        label="Archiver les sessions inactives"
+        hint="Archive automatiquement les sessions au repos, sauf celles gardées en haut, après la durée choisie"
+      >
+        <Select
+          aria-label="Archiver les sessions inactives"
+          value={agentPrefs.autoArchiveDays === null ? "never" : String(agentPrefs.autoArchiveDays)}
+          onChange={(v) => void saveAgentPrefs({ autoArchiveDays: v === "never" ? null : Number(v) })}
+          size="sm"
+          align="right"
+          className="min-w-[8.5rem]"
+          options={[
+            { value: "never", label: "Jamais" },
+            { value: "7", label: "Après 7 jours" },
+            { value: "14", label: "Après 14 jours" },
+            { value: "30", label: "Après 30 jours" },
+            { value: "60", label: "Après 60 jours" },
+          ]}
+        />
+      </Row>
+    </Section>
+
+    <Section title="Nouvelle session par défaut">
+      <Row label="Agent" hint="Fournisseur choisi à l'ouverture d'une nouvelle session">
+        <Select
+          aria-label="Agent par défaut"
+          value={draftProvider}
+          onChange={(v) => go({ draftProvider: v as typeof draftProvider })}
+          size="sm"
+          align="right"
+          className="min-w-[9.5rem]"
+          options={providers.map((p) => ({
+            value: p.id,
+            label: `${p.name}${p.available ? "" : " (indisponible)"}`,
+            disabled: !p.available,
+          }))}
+        />
+      </Row>
+      <Row label="Dossier" hint="Projet ouvert par défaut">
+        <Select
+          aria-label="Dossier par défaut"
+          value={draftCwd ?? ""}
+          onChange={(v) => go({ draftCwd: v })}
+          size="sm"
+          align="right"
+          menuMinWidth={220}
+          className="max-w-[13rem]"
+          options={projects.length === 0 ? [{ value: "", label: "Aucun dossier" }] : projects.map((p) => ({ value: p.path, label: p.name, hint: p.path }))}
+        />
+      </Row>
+      <Row label="Copie isolée" hint="Dans un dépôt git : chaque session travaille sur sa propre branche">
+        <Toggle label="Copie isolée par défaut" on={draftIsolate} onChange={() => go({ draftIsolate: !draftIsolate })} />
+      </Row>
+      <Row label="Envoi au clavier" hint={ctrlEnter ? "Ctrl+Entrée envoie, Ctrl+Maj+Entrée envoie tout de suite, Entrée va à la ligne" : "Entrée envoie, Ctrl+Entrée envoie tout de suite, Maj+Entrée va à la ligne"}>
+        <Choices<"enter" | "ctrl"> label="Envoi au clavier" value={ctrlEnter ? "ctrl" : "enter"} onChange={(v) => go({ ctrlEnter: v === "ctrl" })} options={[["enter", "Entrée"], ["ctrl", "Ctrl+Entrée"]]} />
+      </Row>
+    </Section>
+
+    <Section title="Moteurs détectés sur cette machine">
+      {providers.map((p) => (
+        <Row key={p.id} label={p.name} hint={p.available ? "Prêt (binaire détecté)" : (p.reason ?? "Indisponible")}>
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${p.available ? "bg-ok" : "bg-bad"}`} aria-hidden />
+        </Row>
+      ))}
+    </Section>
+
+    {savedModes.length > 0 && (
+      <Section title="Modes mémorisés par dossier">
+        {savedModes.map(([key, mode]) => {
+          const sep = key.indexOf("|");
+          const prov = key.slice(0, sep) as ProviderId;
+          const cwd = key.slice(sep + 1);
+          return (
+            <Row key={key} label={`${NOM[prov] ?? prov} · ${modeLabel({ id: mode, name: mode }).name}`} hint={cwd}>
+              <button type="button" onClick={() => forgetMode(prov, cwd)} className={BUTTON}>
+                Oublier
+              </button>
+            </Row>
+          );
+        })}
+      </Section>
+    )}
+    </>
   );
 }

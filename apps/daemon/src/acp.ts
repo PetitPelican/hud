@@ -54,6 +54,16 @@ export class AcpConnection extends EventEmitter {
     this.child.stderr!.on("data", (d: string) => {
       this.stderrTail = (this.stderrTail + d).slice(-4000);
     });
+    // Une écriture vers un agent qui meurt ou ferme son entrée échoue ici. Sans écouteur, l'erreur arrêtait tout le
+    // service, avec tous les agents (audit d'Archi, 28/12, H4) : elle ne ferme que cette connexion. Un court délai
+    // laisse d'abord parler l'arrêt du processus, qui en dit plus long (son code).
+    this.child.stdin!.on("error", (e) => {
+      setTimeout(() => {
+        if (this.closed) return;
+        this.onClose(`l'agent n'écoute plus : ${e.message}`);
+        if (this.child.exitCode === null && this.child.signalCode === null) void tuerArbre(this.child);
+      }, 300).unref();
+    });
     this.child.on("error", (e) => this.onClose(`le processus de l'agent n'a pas pu partir : ${e.message}`));
     this.child.on("exit", (code, signal) =>
       this.onClose(`le processus de l'agent s'est arrêté (code ${code ?? "?"}${signal ? ", signal " + signal : ""})`),

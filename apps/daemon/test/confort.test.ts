@@ -119,11 +119,11 @@ test("chercher dans les conversations par le service : avec le jeton, et dans ce
   assert.deepEqual(r.map((h: any) => [h.sessionId, h.role]), [[s.id, "user"], [s.id, "assistant"]]);
   assert.equal(r[0].excerpt, "parle-moi du Réséda");
   assert.match(r[1].excerpt, /reçu : parle-moi du Réséda/); // « Bonjour, » et « reçu : … » arrivent en deux morceaux
-  assert.deepEqual((await api("GET", "/api/search?q=introuvable-ici")).body, { hits: [] });
-  assert.deepEqual((await api("GET", "/api/search")).body, { hits: [] });
+  assert.deepEqual((await api("GET", "/api/search?q=introuvable-ici")).body, { hits: [], partiel: false });
+  assert.deepEqual((await api("GET", "/api/search")).body, { hits: [], partiel: false });
   // Une session supprimée ne se trouve plus.
   await mgr.remove(s.id);
-  assert.deepEqual((await api("GET", "/api/search?q=reseda")).body, { hits: [] });
+  assert.deepEqual((await api("GET", "/api/search?q=reseda")).body, { hits: [], partiel: false });
 });
 
 // ── nommer, ranger ───────────────────────────────────────────────────────

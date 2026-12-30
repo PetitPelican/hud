@@ -1,13 +1,15 @@
 // Le logo de HUD, dessiné par le Designer en deux versions, au choix dans les
-// réglages : « contour large » (le défaut) et « inline ». Le réglage change le
-// mot de l'en-tête. L'icône de la fenêtre est la même pour les deux : le h en
-// tube néon ambre, dessiné au pixel à 16 et 20, contour large au-delà (choix de l'humain). Fonctions pures.
+// réglages : « inline » (le défaut depuis le 29/12) et « contour large ». Le réglage change le
+// mot de l'en-tête et, depuis le 28/12 (« le faire changer de partout »),
+// toutes les icônes : l'onglet, le pied de la barre latérale, la fenêtre, la
+// barre des tâches, les raccourcis. Chaque version a sa série, dessinée au
+// pixel à 16, 20 et 24 par le Designer. Fonctions pures.
 
 export type Logo = "large" | "inline";
-export const LOGO_DEFAUT: Logo = "large";
+export const LOGO_DEFAUT: Logo = "inline";
 export const LOGOS: [Logo, string][] = [
-  ["large", "Contour"],
   ["inline", "Inline"],
+  ["large", "Contour"],
 ];
 export const isLogo = (v: unknown): v is Logo => v === "large" || v === "inline";
 
@@ -36,10 +38,14 @@ export const lisible = (logo: Logo, hauteur: number): Logo => (hauteur < 20 ? "i
  */
 export const ECRAN: (typeof TRAIT)[Logo] = { ...TRAIT.large, creux: "M10 3.4V30A20 20 0 0 0 50 30V3.4", retrait: 13.2 };
 
-/** Le trait du mot à une hauteur donnée : l'inline si c'est trop petit, le contour d'écran s'il est petit, le dessin sinon. */
+/** L'inline à l'écran : sous 32 points, sa fente de 2 fait un demi-pixel et le mot se lit plein. Celle de l'icône du pied (Designer, 29/12). */
+export const INLINE_ECRAN: (typeof TRAIT)[Logo] = { ...TRAIT.inline, retrait: 4.6 };
+
+/** Le trait du mot à une hauteur donnée : l'inline si c'est trop petit, la variante d'écran s'il est petit, le dessin sinon. */
 export function trait(logo: Logo, hauteur: number): (typeof TRAIT)[Logo] {
   const l = lisible(logo, hauteur);
-  return l === "large" && hauteur < 32 ? ECRAN : TRAIT[l];
+  if (hauteur >= 32) return TRAIT[l];
+  return l === "large" ? ECRAN : INLINE_ECRAN;
 }
 
 /** Les tailles d'icône de la fenêtre : celles d'un écran à 100 %, 125 % et 150 %, chacune dessinée à part. */
@@ -50,10 +56,33 @@ export const TAILLES = [16, 20, 24, 32, 40, 48] as const;
  * cache, et l'humain voyait encore l'ancienne après réinstallation. Une adresse
  * neuve le force à la reprendre. À changer à chaque nouveau dessin.
  */
-export const ICONES_V = "cuivre-1";
+export const ICONES_V = "inline-1";
+
+/** Le dossier de la série d'une version : le contour à la racine (l'adresse d'avant), l'inline à part. */
+const serie = (logo: Logo): string => (logo === "inline" ? "/logo/inline/" : "/logo/");
 
 /** L'icône de la fenêtre à une taille donnée : la plus proche dessinée, sans la réduire. */
-export function icone(taille: number): string {
+export function icone(taille: number, logo: Logo = LOGO_DEFAUT): string {
   const t = TAILLES.find((x) => x >= taille) ?? TAILLES[TAILLES.length - 1];
-  return `/logo/${t}.png?v=${ICONES_V}`;
+  return `${serie(logo)}${t}.png?v=${ICONES_V}`;
+}
+
+/** L'icône de l'écran d'accueil d'un téléphone (prise quand on l'y pose, pas après). */
+export const iconeAccueil = (logo: Logo = LOGO_DEFAUT): string => (logo === "inline" ? `/logo/inline/icon-180.png?v=${ICONES_V}` : `/icon-180.png?v=${ICONES_V}`);
+
+/**
+ * Le logo que l'humain a choisi sur cet écran, `null` s'il n'a jamais choisi. Jusqu'au 29/12, l'écran gardait
+ * aussi le contour par défaut, comme un choix, sous la clé `logo` : ce contour-là ne compte pas (l'inline est
+ * devenu le défaut, et qui n'a rien choisi le suit). Un choix se garde depuis sous `logo-choisi`.
+ */
+export const logoChoisi = (choisi: unknown, ancien: unknown): Logo | null => (isLogo(choisi) ? choisi : ancien === "inline" ? "inline" : null);
+
+/**
+ * Le logo choisi sur cet écran face à celui que garde le service (celui que suivent la fenêtre et les
+ * raccourcis) : le service n'en a pas encore, on lui donne le nôtre, s'il a été choisi ; il en a un autre,
+ * choisi ailleurs depuis, on le prend. Le dernier choix vaut partout.
+ */
+export function accorder(local: Logo | null, garde: unknown): { prendre?: Logo; donner?: Logo } {
+  if (!isLogo(garde)) return local ? { donner: local } : {};
+  return garde === local ? {} : { prendre: garde };
 }

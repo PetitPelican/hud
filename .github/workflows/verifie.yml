@@ -1,0 +1,89 @@
+name: Vérifie
+
+# À chaque envoi sur main et à chaque proposition : types, essais et fabrication, sur les deux systèmes livrés.
+# La publication (release.yml) appelle ce même contrôle : une seule liste de vérifications.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Un nouvel envoi remplace le contrôle du précédent ; une publication ne se coupe jamais.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'Vérifie' }}
+
+jobs:
+  essais:
+    strategy:
+      fail-fast: false # un échec sur un système ne cache pas l'autre
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # L'écran, joué comme un humain le ferait : vrai service, faux agent, navigateur sans fenêtre.
+  parcours:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build
+      - run: npm run parcours
+      # Ce que l'écran montrait au moment de l'échec ; le décor est inventé, rien de personnel n'y passe.
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: parcours-echecs-${{ matrix.os }}
+          path: parcours-echecs
+          if-no-files-found: ignore
+
+  # L'application se fabrique : une pièce oubliée dans l'assemblage se voit ici, pas le jour de la publication.
+  fabrique:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run app:build
+      - run: npm run app:essai
+      # L'installeur livré, sur cette machine jetable : installer, ouvrir, mettre à jour par-dessus, désinstaller.
+      - if: runner.os == 'Windows'
+        run: iscc scripts\installer.iss
+      - if: runner.os == 'Windows'
+        run: node scripts/essai-installeur.ts

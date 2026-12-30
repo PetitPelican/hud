@@ -67,7 +67,7 @@ beforeEach(() => {
     roots: [work],
     claudeProjectsDir: join(config, "projects"),
     attachmentsDir: join(dir, "images"),
-    queueDir: join(dir, "files"),
+    filesDir: join(dir, "files"),
     command: () => {
       if (bascule) return fauxAgent();
       launched++;

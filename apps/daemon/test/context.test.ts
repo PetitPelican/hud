@@ -169,10 +169,51 @@ test("API /context et /compact : sonde silencieuse sans fuite au fil, synthèse 
     assert.equal(agyCtx.detailed, false);
     assert.equal(agyCtx.percent, 30);
     assert.equal(agyCtx.canCompact, true);
-    assert.match(agyCtx.note, /Antigravity CLI/);
+    assert.match(agyCtx.note, /^Antigravity donne le volume total/);
   } finally {
     await mgr.shutdown();
     await app.close();
+    store.close();
+  }
+});
+
+test("la fenêtre du réglage tient quand Claude dit ensuite la taille du modèle entier", async () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [dir], command: faux });
+  const tour = async (id: string, texte: string) => {
+    const fini = new Promise<void>((ok) => {
+      const vu = (e: any) => {
+        if (e.sessionId !== id || e.type !== "turn_complete") return;
+        mgr.off("event", vu);
+        ok();
+      };
+      mgr.on("event", vu);
+    });
+    await mgr.prompt(id, texte);
+    await fini;
+    return store.lastEvent(id, "context_usage", "claude")?.payload;
+  };
+  try {
+    const s = await mgr.create({ provider: "claude", cwd: dir, title: "Fenêtre" });
+    assert.deepEqual(await tour(s.id, "contexte 100000"), { used: 100000, size: 350000 });
+    assert.deepEqual(await tour(s.id, "modèle entier 200000"), { used: 200000, size: 1000000, limit: 350000 });
+
+    // Une jauge d'avant, sans la fenêtre : l'analyse la corrige, une seule fois.
+    const vieux = await mgr.create({ provider: "claude", cwd: dir, title: "Avant" });
+    assert.deepEqual(await tour(vieux.id, "modèle entier 60000"), { used: 60000, size: 1000000 });
+    await mgr.analyzeContext(vieux.id, true);
+    assert.deepEqual(store.lastEvent(vieux.id, "context_usage", "claude")?.payload, { used: 60000, size: 1000000, limit: 350000 });
+    const seq = store.getSession(vieux.id)!.lastSeq;
+    await mgr.analyzeContext(vieux.id, true);
+    assert.equal(store.getSession(vieux.id)!.lastSeq, seq);
+    assert.deepEqual(await tour(vieux.id, "modèle entier 70000"), { used: 70000, size: 1000000, limit: 350000 });
+
+    // Antigravity dit sa taille telle quelle.
+    const agy = await mgr.create({ provider: "antigravity", cwd: dir, title: "Autre" });
+    await tour(agy.id, "contexte 100");
+    assert.deepEqual(await tour(agy.id, "modèle entier 200"), { used: 200, size: 1000000 });
+  } finally {
+    await mgr.shutdown();
     store.close();
   }
 });

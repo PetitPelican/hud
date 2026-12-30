@@ -1,12 +1,15 @@
 // Le fil de conversation : messages, réflexion repliée, et — le point clé — les
 // appels d'outils regroupés en une ligne discrète qu'on déplie pour le détail.
+import { lignesDiff } from "../lib/demande.ts";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { attachmentUrl } from "../lib/compose.ts";
-import { dropEnvoi, remoteUrl, retryEnvoi, useStore } from "../lib/store.ts";
-import { nextRevealLength } from "../lib/stream.ts";
+import { imageDuFil, localFileHref } from "../lib/liens.ts";
+import { dropEnvoi, remoteUrl, retryEnvoi, useFil, useFilCalme, usePick, useStore } from "../lib/store.ts";
+import { decoupe } from "../lib/blocs.ts";
+import { avance, type Ecriture } from "../lib/stream.ts";
 import { commandFamily } from "../lib/term.ts";
 import { Tasks } from "./Composer.tsx";
 import { ActivityGlyph, VERB } from "./ActivityGlyph.tsx";
@@ -14,7 +17,14 @@ import { HudLoader } from "./HudLoader.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { IconeAuteur, libelleAuteur } from "./Auteur.tsx";
 import type { Attachment, SessionSummary } from "../../../../packages/protocol/src/index.ts";
-import { bundle, bundleLabel, noticeLabel, summarize, thinkingSeconds, toolLabel, type From, type Item, type Shown, type Timeline, type Tool } from "../lib/timeline.ts";
+import { noticeLabel, thinkingSeconds, type From, type Item, type PlanDoc } from "../lib/timeline.ts";
+import { decoupeErreur, memeRangee, nomLangage, rangees, type Rangee } from "../lib/fil.ts";
+import { dureeCourte } from "../lib/parallele.ts";
+import { LigneGestes } from "./Gestes.tsx";
+import { Ligne } from "./Ligne.tsx";
+import { CarteLivrable } from "./Livrable.tsx";
+import { LigneLancement } from "./Parallele.tsx";
+import { D, M, Trait } from "./Pictos.tsx";
 
 /** La session dont ce fil est le fil, et s'il est montré à côté (où l'on regarde sans agir). */
 const Where = createContext<{ id: string | null; side: boolean }>({ id: null, side: false });
@@ -51,127 +61,176 @@ function CodeBlock({ node, children, ...p }: { node?: unknown; children?: React.
   }, [isCode, id, shell]);
   const canRun = isCode && shell === family;
   const [copied, setCopied] = useState(false);
-  const btn = "grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-bg hover:text-ink";
+  const langage = nomLangage(cls);
+  const bouton = "flex h-7 shrink-0 items-center gap-[7px] rounded-[7px] px-2 hover:bg-hover hover:text-ink max-md:h-[34px]";
   return (
-    <div className="group/code relative">
-      <pre {...p}>{children}</pre>
-      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-lg bg-surface/90 opacity-70 group-hover/code:opacity-100 focus-within:opacity-100">
+    <div className="bloc-code">
+      <div className="flex h-[38px] items-center justify-end gap-1 pr-2 pl-4 text-[13px] text-muted">
+        <span className="mr-auto min-w-0 truncate">{langage}</span>
         {canRun && (
-          <button onClick={() => void useStore.getState().runCommand(id!, text)} aria-label="Lancer dans le terminal" title="Lancer dans le terminal de la session" className={btn}>
-            <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden>
-              <path d="M4 2.5v9l7.5-4.5z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-            </svg>
+          <button type="button" onClick={() => void useStore.getState().runCommand(id!, text)} aria-label="Lancer dans le terminal" title="Lancer dans le terminal de la session" className={bouton}>
+            <Trait d={D.execute} />
           </button>
         )}
-        <button
-          onClick={() => {
-            void navigator.clipboard?.writeText(text).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            });
-          }}
-          aria-label={copied ? "Copié" : "Copier"}
-          title={copied ? "Copié" : "Copier"}
-          className={btn}
-        >
-          {copied ? (
-            <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden>
-              <path d="M3 7.5 6 10.5l5-6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          ) : (
-            <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden>
-              <path d="M4.5 4.5h7v7h-7zM2.5 9.5v-7h7" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-            </svg>
-          )}
+        <button type="button" onClick={() => copier(text, setCopied)} className={bouton}>
+          <Trait d={copied ? D.ok : M.copier} />
+          <span aria-live="polite">{copied ? "Copié" : "Copier"}</span>
         </button>
       </div>
+      <pre {...p}>{children}</pre>
     </div>
   );
 }
 
-function localFileHref(href: string): string | null {
-  if (!href || /^(https?:|mailto:|#)/i.test(href)) return null;
-  let p = href;
-  if (/^file:\/\//i.test(p)) {
-    try {
-      p = decodeURIComponent(p.replace(/^file:\/{2,3}/i, ""));
-    } catch {
-      p = p.replace(/^file:\/{2,3}/i, "");
-    }
-  }
-  p = p.replace(/#.*$/, "").trim();
-  return p || null;
+/** Copie, et dit « Copié » un instant ; un refus du navigateur se dit. */
+function copier(texte: string, dire: (fait: boolean) => void) {
+  const ecrire = navigator.clipboard?.writeText(texte) ?? Promise.reject(new Error("presse-papiers indisponible sur cette adresse"));
+  void ecrire.then(
+    () => {
+      dire(true);
+      setTimeout(() => dire(false), 1500);
+    },
+    (e: Error) => useStore.setState({ notice: `Copie impossible : ${e.message}` }),
+  );
 }
 
-export const Md = memo(function Md({ text }: { text: string }) {
-  const { side } = useContext(Where);
+/** `live` : le texte s'écrit encore ; un code pas fermé se colore une fois fini. */
+export const Md = memo(function Md({ text, live = false }: { text: string; live?: boolean }) {
+  const { blocs, ouvert } = useMemo(() => decoupe(text), [text]);
   return (
     <div className="prose-msg">
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
-        components={{
-          pre: CodeBlock,
-          a: ({ node: _n, href, children, ...p }) => {
-            if (href && /^(https?:|mailto:)/i.test(href)) {
-              return (
-                <a {...p} href={href} target="_blank" rel="noreferrer noopener">
-                  {children}
-                </a>
-              );
-            }
-            const local = href ? localFileHref(href) : null;
-            if (local && !side) {
-              return (
-                <button
-                  type="button"
-                  onClick={() => useStore.getState().openFile(local)}
-                  title={`Ouvrir dans HUD : ${local}`}
-                  className="inline font-mono text-[0.92em] text-accent-text underline decoration-accent/50 underline-offset-2 hover:decoration-accent"
-                >
-                  {children}
-                </button>
-              );
-            }
-            return <span className="font-mono text-[0.92em]">{children}</span>;
-          },
-        }}
-      >
-        {text}
-      </Markdown>
+      {/* Un bloc fini garde son rang et son texte : il n'est ni relu ni redessiné. */}
+      {blocs.map((b, i) => (
+        <BlocMd key={i} text={b} couleur={!(live && ouvert && i === blocs.length - 1)} />
+      ))}
     </div>
   );
 });
 
-/** Révèle progressivement un texte en cours de streaming à 60 i/s pour éviter l'effet par à-coups. */
+const GFM = [remarkGfm];
+// Les langages se préparent une fois : le faire à chaque bloc coûtait la moitié de sa lecture.
+const colorer = rehypeHighlight({ detect: false });
+const COULEUR: React.ComponentProps<typeof Markdown>["rehypePlugins"] = [() => colorer];
+
+const BlocMd = memo(function BlocMd({ text, couleur }: { text: string; couleur: boolean }) {
+  const { side } = useContext(Where);
+  return (
+    <Markdown
+      remarkPlugins={GFM}
+      rehypePlugins={couleur ? COULEUR : undefined}
+      components={{
+        pre: CodeBlock,
+        // Trop large, un tableau défile dans son propre cadre.
+        table: ({ node: _n, ...p }) => (
+          <div className="tableau">
+            <table {...p} />
+          </div>
+        ),
+        a: ({ node: _n, href, children, ...p }) => {
+          if (href && /^(https?:|mailto:)/i.test(href)) {
+            return (
+              <a {...p} href={href} target="_blank" rel="noreferrer noopener">
+                {children}
+              </a>
+            );
+          }
+          const local = href ? localFileHref(href) : null;
+          if (local && !side) {
+            return (
+              <button
+                type="button"
+                onClick={() => useStore.getState().openFile(local)}
+                title={`Ouvrir dans HUD : ${local}`}
+                className="inline font-mono text-[0.92em] text-accent-text underline decoration-accent/50 underline-offset-2 hover:decoration-accent"
+              >
+                {children}
+              </button>
+            );
+          }
+          return <span className="font-mono text-[0.92em]">{children}</span>;
+        },
+        img: ({ src, alt }) => {
+          const image = typeof src === "string" ? imageDuFil(src) : null;
+          const nom = alt?.trim() || "image";
+          if (image?.genre === "distante") {
+            return (
+              <a href={image.href} target="_blank" rel="noreferrer noopener" title={image.href}>
+                {nom} (image sur {image.hote})
+              </a>
+            );
+          }
+          if (image && !side) {
+            return (
+              <button
+                type="button"
+                onClick={() => useStore.getState().openFile(image.chemin)}
+                title={`Ouvrir dans HUD : ${image.chemin}`}
+                className="inline text-accent-text underline decoration-accent/50 underline-offset-2 hover:decoration-accent"
+              >
+                {nom}
+              </button>
+            );
+          }
+          return <span>{nom}</span>;
+        },
+      }}
+    >
+      {text}
+    </Markdown>
+  );
+});
+
+/** Un dessin qui coûte plus que cela ne tient pas à chaque image : le texte se redessine alors quinze fois par seconde. */
+const CHER_MS = 9;
+const PAS_MS = 66;
+/** Un texte déjà long quand on arrive dessus (un fil ouvert en plein milieu d'une réponse) se montre d'emblée. */
+const DEJA = 240;
+
+/** Écrit un texte à mesure qu'il arrive, à un débit régulier, et le finit au même pas une fois la réponse terminée. */
 function useSmoothText(text: string, active: boolean): { shown: string; revealing: boolean } {
-  const [len, setLen] = useState(() => (active ? 0 : text.length));
-  const lenRef = useRef(len);
+  const [len, setLen] = useState(() => (active && text.length < DEJA ? 0 : text.length));
+  const etat = useRef<Ecriture>({ len, v: 0 });
   const textRef = useRef(text);
   textRef.current = text;
+  const montre = useRef(0);
+  const depart = useRef(0);
+  const cout = useRef(0);
+  useLayoutEffect(() => {
+    // Lissé : un seul dessin lent (un bloc de code qui se ferme) ne change pas le rythme.
+    if (depart.current) cout.current += (performance.now() - depart.current - cout.current) * 0.3;
+    depart.current = 0;
+  }, [len]);
 
+  const fini = len >= text.length;
   useEffect(() => {
-    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (!active || reduced || text.length < lenRef.current) {
-      lenRef.current = text.length;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || text.length < etat.current.len) {
+      etat.current = { len: text.length, v: 0 };
       setLen(text.length);
       return;
     }
-    if (lenRef.current >= text.length) return;
+    if (fini) return;
     let raf = 0;
-    const tick = () => {
-      const target = textRef.current;
-      const next = nextRevealLength(lenRef.current, target.length, target);
-      lenRef.current = next;
-      setLen(next);
-      if (next < target.length) raf = requestAnimationFrame(tick);
+    let avant = 0;
+    const tick = (t: number) => {
+      const cible = textRef.current.length;
+      // Une image longue (onglet revenu, écran occupé) ne fait pas sauter tout le texte d'un coup.
+      etat.current = avance(etat.current, cible, avant ? Math.min(t - avant, 100) : 16);
+      avant = t;
+      const n = Math.floor(etat.current.len);
+      if (n >= cible || t - montre.current >= (cout.current > CHER_MS ? PAS_MS : 0)) {
+        montre.current = t;
+        depart.current = performance.now();
+        setLen(n);
+      }
+      if (n < cible) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [text, active]);
+    // Le texte qui s'allonge se lit dans `textRef` : relancer la boucle à chaque bout casserait son pas.
+  }, [fini, text.length < len]);
 
-  if (!active || len >= text.length) return { shown: text, revealing: false };
-  return { shown: text.slice(0, len), revealing: true };
+  return fini ? { shown: text, revealing: false } : { shown: text.slice(0, len), revealing: true };
 }
 
 function SmoothMd({ text, streaming }: { text: string; streaming: boolean }) {
@@ -179,7 +238,7 @@ function SmoothMd({ text, streaming }: { text: string; streaming: boolean }) {
   const live = streaming || revealing;
   return (
     <div className={live ? "stream-live" : undefined}>
-      <Md text={shown} />
+      <Md text={shown} live={live} />
     </div>
   );
 }
@@ -199,36 +258,31 @@ function Thinking({ it }: { it: Extract<Item, { kind: "thinking" }> }) {
     return () => clearInterval(t);
   }, [live]);
   const secs = thinkingSeconds(it, now);
+  const texte = <div className="ml-[7px] border-l border-line/80 pl-4 text-xs whitespace-pre-wrap leading-relaxed text-muted/90">{shown}</div>;
+  if (!live)
+    return (
+      <Ligne d={D.other} ouvert={open} basculer={() => setOpen(!open)} detail={texte}>
+        Réflexion · {secs} s
+      </Ligne>
+    );
   return (
     <div className="text-sm text-muted">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:text-ink">
-        {live ? <HudLoader size={16} /> : <Caret open={open} />}
-        <span className={live ? "shimmer-text" : undefined}>
-          {live ? `Réflexion · ${secs} s` : `Réflexion · ${secs} s`}
-        </span>
-        {live && <Caret open={open} />}
+        <HudLoader size={16} />
+        <span className="shimmer-text">Réflexion · {secs} s</span>
+        <Caret open={open} />
       </button>
-      {open && <div className="mt-1.5 ml-[5px] border-l border-line/80 pl-3.5 text-xs whitespace-pre-wrap leading-relaxed text-muted/90">{shown}</div>}
+      {open && <div className="mt-1.5">{texte}</div>}
     </div>
   );
 }
 
-const GLYPH: Record<string, string> = { completed: "✓", failed: "✕", pending: "·", in_progress: "·" };
+const GLYPH_FIN = "M8 5v3.6M8 11h.01M8 2.3a5.7 5.7 0 1 0 0 11.4A5.7 5.7 0 0 0 8 2.3";
+const REPONSE = "M6.5 4 3 7.5 6.5 11M3.2 7.5h6.3a3.3 3.3 0 0 1 3.3 3.3v1.4";
 
 /** Un diff avant/après, ligne à ligne (simple : lignes retirées puis ajoutées autour du commun). */
 export function DiffView({ oldText, newText }: { oldText: string | null; newText: string }) {
-  const a = (oldText ?? "").split("\n");
-  const b = newText.split("\n");
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head++;
-  let tail = 0;
-  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-  const ctx = 2;
-  const rows: { sign: " " | "-" | "+"; text: string }[] = [];
-  for (const l of a.slice(Math.max(0, head - ctx), head)) rows.push({ sign: " ", text: l });
-  for (const l of a.slice(head, a.length - tail)) rows.push({ sign: "-", text: l });
-  for (const l of b.slice(head, b.length - tail)) rows.push({ sign: "+", text: l });
-  for (const l of b.slice(b.length - tail, b.length - tail + ctx)) rows.push({ sign: " ", text: l });
+  const rows = lignesDiff(oldText, newText, 2);
   return (
     <pre className="overflow-x-auto rounded-lg border border-line bg-surface py-2 font-mono text-xs leading-[1.55]">
       {rows.map((r, i) => (
@@ -241,185 +295,54 @@ export function DiffView({ oldText, newText }: { oldText: string | null; newText
   );
 }
 
-function ToolRow({ t }: { t: Tool }) {
-  const { side } = useContext(Where);
-  const [open, setOpen] = useState(false);
-  const has = Boolean(t.output || t.diff || t.input);
-  const live = t.status === "pending" || t.status === "in_progress";
-  // Un fichier lu ou écrit par l'agent s'ouvre à côté du fil.
-  const file = (t.kind === "read" || t.kind === "edit") && t.status === "completed" ? (t.diff?.path ?? t.paths[0]) : undefined;
-  return (
-    <div>
-      <div className="flex items-center gap-1">
-        <button
-          onClick={() => has && setOpen(!open)}
-          aria-expanded={has ? open : undefined}
-          className={`flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left ${has ? "hover:text-ink" : "cursor-default"}`}
-        >
-          <span className={`w-3 shrink-0 text-center ${t.status === "failed" ? "text-bad" : live ? "dot-live text-live" : "text-ok"}`}>{GLYPH[t.status]}</span>
-          <span className="truncate font-mono text-xs" title={t.paths[0] ?? t.title}>{toolLabel(t.kind, t.title, t.paths)}</span>
-        </button>
-        {file && !side && (
-          <button onClick={() => useStore.getState().openFile(file)} className="shrink-0 rounded px-1.5 py-0.5 text-xs text-muted hover:bg-surface hover:text-ink">
-            Ouvrir
-          </button>
-        )}
-      </div>
-      {open && (
-        <div className="mt-1 mb-2 ml-5 space-y-2">
-          {t.diff && (
-            <div>
-              <div className="mb-1 font-mono text-xs text-muted">{t.diff.path}</div>
-              <DiffView oldText={t.diff.oldText} newText={t.diff.newText} />
-            </div>
-          )}
-          {t.output && (
-            <pre className="max-h-72 overflow-auto rounded-lg border border-line bg-surface p-3 font-mono text-xs leading-[1.55] whitespace-pre-wrap">{t.output}</pre>
-          )}
-          {!t.diff && !t.output && t.input !== undefined && (
-            <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-surface p-3 font-mono text-xs whitespace-pre-wrap">
-              {typeof t.input === "string" ? t.input : JSON.stringify(t.input, null, 2)}
-            </pre>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function isAntigravityArtifact(path: string, input: unknown): boolean {
-  const norm = path.replace(/\\/g, "/");
-  const meta = input && typeof input === "object" ? (input as Record<string, any>).ArtifactMetadata : null;
-  if (meta && typeof meta === "object") return meta.UserFacing !== false;
-  const marker = "/.gemini/antigravity-cli/brain/";
-  const idx = norm.indexOf(marker);
-  if (idx < 0) return false;
-  const rest = norm.slice(idx + marker.length);
-  const slash = rest.indexOf("/");
-  if (slash < 0) return false;
-  const rel = rest.slice(slash + 1);
-  if (!rel || rel.startsWith(".system_generated/") || rel.startsWith("scratch/") || rel.includes("/.system_generated/") || rel.includes("/scratch/")) return false;
-  return /\.(?:md|markdown)$/i.test(rel);
-}
-
-function htmlPagesInTools(tools: Tool[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const t of tools) {
-    if (t.kind !== "edit" || t.status !== "completed") continue;
-    const inp = t.input && typeof t.input === "object" ? (t.input as Record<string, any>) : null;
-    const p = t.diff?.path ?? t.paths[0] ?? (typeof inp?.Path === "string" ? inp.Path : typeof inp?.path === "string" ? inp.path : undefined);
-    if (!p || (!/\.html?$/i.test(p) && !isAntigravityArtifact(p, t.input))) continue;
-    const key = p.replace(/\\/g, "/").toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(p);
-  }
-  return out;
-}
-
-/** Carte interactive directe dans le fil dès qu'un agent crée/modifie une page HTML ou maquette. */
-function HtmlPreviewCards({ paths }: { paths: string[] }) {
-  const { side } = useContext(Where);
-  if (!paths.length || side) return null;
-  return (
-    <div className="mt-2 space-y-1.5">
-      {paths.map((p) => {
-        const clean = p.replace(/\\/g, "/");
-        const name = clean.split("/").pop() ?? clean;
-        return (
-          <button
-            key={p}
-            type="button"
-            onClick={() => useStore.getState().openFile(p)}
-            className="group/page flex w-full items-center gap-3 rounded-xl border border-line bg-raised px-3.5 py-2.5 text-left transition-colors hover:border-muted/50 hover:bg-hover"
-          >
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-transparent bg-sel text-accent-text">
-              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
-                <path d="M3 2.5h6.5L13 6v7.5H3zM9.5 2.5V6H13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-ink">{name}</span>
-              <span className="block truncate font-mono text-2xs text-muted">{clean}</span>
-            </span>
-            <span className="shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink group-hover/page:border-muted/50 group-hover/page:text-accent-text">
-              Ouvrir l'aperçu →
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function Tools({ it, inBundle = false }: { it: Extract<Item, { kind: "tools" }>; inBundle?: boolean }) {
-  const transcriptView = useStore((s) => s.agentPrefs.transcriptView);
-  const [open, setOpen] = useState(transcriptView === "detailed");
-  useEffect(() => {
-    setOpen(transcriptView === "detailed");
-  }, [transcriptView]);
-  const s = summarize(it.tools);
-  const htmlPages = inBundle ? [] : htmlPagesInTools(it.tools);
-  return (
-    <div className="text-sm text-muted">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 rounded px-1 py-0.5 text-left hover:text-ink">
-        <Caret open={open} />
-        <span>{s.text}</span>
-        {s.running && <span className="dot-live h-1.5 w-1.5 rounded-full bg-live" aria-hidden />}
-      </button>
-      {open && (
-        <div className="mt-1 ml-[5px] space-y-0.5 border-l border-line pl-3">
-          {it.tools.map((t) => (
-            <ToolRow key={t.id} t={t} />
-          ))}
-        </div>
-      )}
-      <HtmlPreviewCards paths={htmlPages} />
-    </div>
-  );
-}
-
 /** Une question passée, en une ligne par question : ce qui a été demandé, ce qui a été répondu. */
 function Answered({ it }: { it: Extract<Item, { kind: "question" }> }) {
   const r = it.resolved;
   if (!r) return null; // encore ouverte : sa carte est au-dessus de la barre de saisie
   return (
-    <div className="rounded-xl border border-line px-4 py-2.5 text-sm">
+    <div className="ep">
       {it.questions.map((q, i) => {
         const a = r.answers?.[i];
         const said = a ? [...a.selected, ...(a.other ? [a.other] : [])].join(" · ") : r.outcome === "cancelled" ? "annulée" : "écartée";
         return (
-          <div key={i} className="flex flex-wrap gap-x-2 py-0.5 leading-relaxed">
-            <span className="text-muted [overflow-wrap:anywhere]">{q.header ?? q.question}</span>
-            <span className={`[overflow-wrap:anywhere] ${a ? "font-medium" : "text-muted italic"}`}>{said}</span>
-          </div>
+          <Ligne key={i} d={REPONSE} renvoi>
+            {q.header ?? q.question} <span className={`ml-1 ${a ? "font-medium text-ink" : "italic"}`}>{said}</span>
+          </Ligne>
         );
       })}
     </div>
   );
 }
 
-const STOP: Record<string, string> = { cancelled: "Interrompu", max_tokens: "Limite de longueur atteinte", refusal: "Refus du modèle", max_turn_requests: "Limite d'étapes atteinte" };
+const STOP: Record<string, string> = { cancelled: "Interrompu", cancelled_unsent: "Interrompu avant le départ : l'agent n'a pas reçu ce message", service_stopped: "Tour coupé : HUD s'est arrêté pendant que l'agent travaillait", max_tokens: "Limite de longueur atteinte", refusal: "Refus du modèle", max_turn_requests: "Limite d'étapes atteinte" };
 
 /** Les images jointes à un message : vignettes cliquables ouvrant la visionneuse plein écran (zoom, copie, téléchargement). */
-export function Attachments({ list }: { list: Attachment[] }) {
+/**
+ * Les images d'un message. En vignettes (`vignette`), une boîte fixe de 56×40, l'image recadrée dedans ; sinon des
+ * aperçus, jamais plus petits que cette boîte : une image minuscule ne flotte plus à sa taille naturelle (Designer, 28/12).
+ */
+export function Attachments({ list, start = false, vignette = false }: { list: Attachment[]; start?: boolean; vignette?: boolean }) {
   const { id } = useContext(Where);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   if (!id) return null;
   const items = list.map((a) => ({ src: remoteUrl(attachmentUrl(id, a.id)), name: a.name ?? "image.png" }));
   return (
     <>
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className={`flex flex-wrap gap-2 ${start ? "justify-start" : "justify-end"}`}>
         {list.map((a, i) => (
           <button
             key={a.id}
             type="button"
             onClick={() => setPreviewIdx(i)}
             title={a.name ? `${a.name} — cliquer pour agrandir` : "Cliquer pour agrandir"}
-            className="block cursor-zoom-in overflow-hidden rounded-xl border border-line bg-surface transition-colors hover:border-muted/50"
+            className={`block cursor-zoom-in overflow-hidden border border-line bg-surface transition-colors hover:border-muted/50 ${vignette ? "rounded-md" : "rounded-xl"}`}
           >
-            <img src={remoteUrl(attachmentUrl(id, a.id))} alt={a.name ?? "image jointe"} loading="lazy" className="block max-h-44 max-w-[14rem] object-contain" />
+            <img
+              src={remoteUrl(attachmentUrl(id, a.id))}
+              alt={a.name ?? "image jointe"}
+              loading="lazy"
+              className={vignette ? "block h-10 w-14 object-cover" : "block min-h-10 min-w-14 max-h-44 max-w-[14rem] object-contain"}
+            />
           </button>
         ))}
       </div>
@@ -428,99 +351,93 @@ export function Attachments({ list }: { list: Attachment[] }) {
   );
 }
 
-/** Le chevron des lignes repliées : vers la droite fermé, vers le bas ouvert. */
-function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}>
-      <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 /**
- * Ce qu'une autre session a dit à celle-ci : le rapport de fin de tour d'une
- * fille, ou le message d'une session de sa famille. Replié sur une ligne, comme
- * dans l'app Claude ; il se déplie pour le lire. Toucher le nom ouvre la session.
+ * Ce qu'une autre session a dit à celle-ci : le rapport de fin de tour d'une fille, ou le message d'une session de sa
+ * famille. Une ligne, qui se déplie sur le message entier ; de là, on ouvre la session.
  */
 function FromCard({ it, from }: { it: Extract<Item, { kind: "user" }>; from: From }) {
   const known = useStore((s) => Boolean(s.sessions[from.id]));
-  const [open, setOpen] = useState(false);
-  const toggle = () => setOpen(!open);
   return (
-    <div data-from={from.kind} className="min-w-0 [overflow-wrap:anywhere]">
-      <div className="flex items-center gap-1.5 text-meta text-muted">
-        <button onClick={toggle} aria-expanded={open} className="flex items-center gap-1.5 hover:text-ink">
-          <IconeAuteur kind={from.kind} />
-          <span>{libelleAuteur(from.kind)}</span>
-        </button>
-        {known ? (
-          <button onClick={() => useStore.getState().select(from.id)} className="font-medium text-ink underline-offset-2 hover:underline">
-            {from.title}
-          </button>
-        ) : (
-          <span className="font-medium text-ink">{from.title}</span>
-        )}
-        <button onClick={toggle} aria-label={open ? "Replier" : "Déplier"} className="rounded p-0.5 hover:text-ink">
-          <Chevron open={open} />
-        </button>
-      </div>
-      {open && (
-        <div className="mt-2 rounded-2xl border border-line bg-surface px-4 py-3">
-          <Md text={it.text} />
-        </div>
-      )}
+    <div className="ep" data-from={from.kind}>
+      <Ligne
+        d={D.message}
+        detail={
+          <div className="rounded-xl border border-line bg-raised px-4 py-3 text-ink">
+            <Md text={it.text} />
+            {known && (
+              <button type="button" onClick={() => useStore.getState().select(from.id)} className="mt-2 text-xs text-muted underline underline-offset-2 hover:text-ink max-md:min-h-10">
+                Ouvrir la session
+              </button>
+            )}
+          </div>
+        }
+      >
+        {libelleAuteur(from.kind)} <b className="font-medium text-ink">{from.title}</b> <span className="ml-1">{it.text.replace(/\s+/g, " ").trim().slice(0, 200)}</span>
+      </Ligne>
     </div>
   );
 }
 
-/** Un avis glissé dans la conversation (session liée, commande, hook) : une ligne, qui se déplie sur son texte brut. */
+/** Un avis du harnais (session liée, commande, hook) : une ligne, qui se déplie sur son texte d'origine. */
 function NoticeLine({ it }: { it: Extract<Item, { kind: "notice" }> }) {
-  const [open, setOpen] = useState(false);
   return (
-    <div data-notice={it.tag} className="min-w-0">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1.5 text-meta text-muted hover:text-ink">
-        <span>{noticeLabel(it.tag, it.text)}</span>
-        <Chevron open={open} />
-      </button>
-      {open && <pre className="mt-2 max-h-80 overflow-auto rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{it.text.trim()}</pre>}
+    <div className="ep" data-notice={it.tag}>
+      <Ligne d={GLYPH_FIN} detail={<pre className="max-h-80 overflow-auto rounded-xl border border-line bg-raised px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{it.text.trim()}</pre>}>
+        {noticeLabel(it.tag, it.text)}
+      </Ligne>
     </div>
   );
 }
 
-/** Plusieurs choses dites en passant, réunies en une ligne grise qui se déplie sur chacune. */
-function Bundle({ items }: { items: Item[] }) {
-  const transcriptView = useStore((s) => s.agentPrefs.transcriptView);
-  const [open, setOpen] = useState(transcriptView === "detailed");
-  useEffect(() => {
-    setOpen(transcriptView === "detailed");
-  }, [transcriptView]);
-  const l = bundleLabel(items);
-  const htmlPages = useMemo(() => {
-    const allTools: Tool[] = [];
-    for (const it of items) if (it.kind === "tools") allTools.push(...it.tools);
-    return htmlPagesInTools(allTools);
-  }, [items]);
+/** Un plan renvoyé à l'agent ; approuvé, c'est un livrable, en carte. */
+function PlanLine({ plan }: { plan: PlanDoc }) {
   return (
-    <div className="text-sm text-muted">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 rounded px-1 py-0.5 text-left hover:text-ink">
-        <Caret open={open} />
-        <span>{l.text}</span>
-        {l.running && <span className="dot-live h-1.5 w-1.5 rounded-full bg-live" aria-hidden />}
+    <div className="ep">
+      <Ligne
+        d={D.read}
+        detail={
+          <div className="max-h-[60vh] overflow-auto rounded-xl border border-line bg-raised px-4 py-3 text-sm text-ink">
+            <Md text={plan.content} />
+          </div>
+        }
+      >
+        Plan renvoyé <span className="ml-1 text-ink">{plan.title.replace(/^plan\s*:\s*/i, "")}</span>
+      </Ligne>
+    </div>
+  );
+}
+
+/** La fin d'une réponse : la copier, et la durée du tour. */
+function FinReponse({ texte, durationMs }: { texte: string; durationMs: number | null }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="fin -ml-1.5 flex items-center gap-1 text-[13px] text-muted">
+      <button type="button" onClick={() => copier(texte, setCopied)} aria-label={copied ? "Réponse copiée" : "Copier la réponse"} title="Copier la réponse" className="grid h-7 w-7 place-items-center rounded-[7px] hover:bg-hover hover:text-ink max-md:h-9 max-md:w-9">
+        <Trait d={copied ? D.ok : M.copier} />
       </button>
-      {open && (
-        <div className="mt-1.5 ml-[5px] space-y-2 border-l border-line pl-3">
-          {items.map((it) => (
-            <Row key={it.key} it={it} inBundle />
-          ))}
-        </div>
-      )}
-      <HtmlPreviewCards paths={htmlPages} />
+      {durationMs !== null && <span className="tabular-nums">{dureeCourte(Math.max(1000, durationMs))}</span>}
+    </div>
+  );
+}
+
+function Erreur({ message }: { message: string }) {
+  const e = decoupeErreur(message);
+  return (
+    <div role="alert" className="flex gap-3 rounded-[14px] border border-line bg-raised px-4 py-3.5 text-[14px] leading-5 max-md:text-[15px]">
+      <Trait d={GLYPH_FIN} className="mt-0.5 text-bad" />
+      <div className="min-w-0">
+        <div className="font-medium text-ink">{e.titre}</div>
+        <div className="whitespace-pre-line text-muted">{e.suite}</div>
+      </div>
     </div>
   );
 }
 
 /** Bulle utilisateur : les longs messages (> 6 lignes ou > 360 caractères) se replient automatiquement façon Antigravity. */
 function UserBubble({ it }: { it: Extract<Item, { kind: "user" }> }) {
+  // Plusieurs demandes parties ensemble : une seule bulle, chacune en bloc, son numéro (celui de la file) puis son
+  // texte, ses vignettes dessous ; un espace entre les blocs, pas de filet (forme de Designer, 28/12).
+  if (it.blocs && it.blocs.length > 1) return <LotBubble blocs={it.blocs} />;
   const isLong = Boolean(it.text && (it.text.length > 360 || it.text.split("\n").length > 6));
   const [expanded, setExpanded] = useState(false);
   const clamped = isLong && !expanded;
@@ -553,34 +470,77 @@ function UserBubble({ it }: { it: Extract<Item, { kind: "user" }> }) {
   );
 }
 
-function Row({ it, streaming = false, inBundle = false }: { it: Shown; streaming?: boolean; inBundle?: boolean }) {
+function LotBubble({ blocs }: { blocs: NonNullable<Extract<Item, { kind: "user" }>["blocs"]> }) {
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <ol aria-label={`${blocs.length} demandes envoyées ensemble`} className="max-w-[85%] space-y-3 rounded-xl border border-line/80 bg-user px-4 py-3 text-base leading-relaxed">
+        {blocs.map((b) => (
+          <li key={b.rang} className="flex gap-3">
+            <span className="w-4 shrink-0 pt-[3px] text-xs text-muted tabular-nums">{b.rang}</span>
+            <div className="min-w-0 flex-1 space-y-2">
+              {b.text && <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{b.text}</div>}
+              {b.attachments && <Attachments list={b.attachments} start vignette />}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <span className="text-[11.5px] text-muted">{blocs.length} demandes, parties en un message</span>
+    </div>
+  );
+}
+
+function Lancement({ id, title }: { id: string; title: string }) {
+  const { id: sid, side } = useContext(Where);
+  return <LigneLancement id={id} titre={title} sid={sid} cote={side} />;
+}
+
+/** Une ligne finie ne se redessine plus pendant que la dernière s'écrit. */
+const Row = memo(function Row({ it, streaming = false }: { it: Rangee; streaming?: boolean }) {
   const transcriptView = useStore((s) => s.agentPrefs.transcriptView);
-  if (transcriptView === "focus" && !inBundle) {
-    if (it.kind === "thinking" || it.kind === "notice") return null;
-    if (it.kind === "tools") {
-      const htmlPages = htmlPagesInTools(it.tools);
-      return htmlPages.length ? <HtmlPreviewCards paths={htmlPages} /> : null;
-    }
-    if (it.kind === "bundle") {
-      const allTools: Tool[] = [];
-      for (const sub of it.items) if (sub.kind === "tools") allTools.push(...sub.tools);
-      const htmlPages = htmlPagesInTools(allTools);
-      return htmlPages.length ? <HtmlPreviewCards paths={htmlPages} /> : null;
-    }
-  }
+  const { id, side } = useContext(Where);
+  const cwd = useStore((s) => (id ? s.sessions[id]?.cwd : undefined));
+  if (transcriptView === "focus" && (it.kind === "thinking" || it.kind === "notice" || it.kind === "gestes")) return null;
   switch (it.kind) {
-    case "bundle":
-      return <Bundle items={it.items} />;
+    case "gestes":
+      return (
+        <div className="ep">
+          <LigneGestes
+            gestes={it.groupes.flat()}
+            sid={id}
+            cwd={cwd}
+            cote={side}
+            detaille={transcriptView === "detailed"}
+            avant={it.reflexions.length ? <div className="mb-1.5">{it.reflexions.map((r) => <Thinking key={r.key} it={r} />)}</div> : undefined}
+          />
+        </div>
+      );
+    case "livrables":
+      // Dans la vue à côté, on regarde sans agir : rien à ouvrir.
+      return side ? null : (
+        <div className="lv grid grid-cols-1 gap-2">
+          {it.liste.map((l) => (
+            <CarteLivrable key={l.cle} l={l} sid={id} />
+          ))}
+        </div>
+      );
+    case "fin":
+      return <FinReponse texte={it.texte} durationMs={it.durationMs} />;
     case "user":
-      // Écrit par une autre session : une carte à gauche, qui dit qui parle et mène à elle.
+      // Écrit par une autre session : une ligne à gauche, qui dit qui parle.
       if (it.from) return <FromCard it={it} from={it.from} />;
       return <UserBubble it={it} />;
     case "assistant":
-      return streaming ? <SmoothMd text={it.text} streaming /> : <Md text={it.text} />;
+      return <SmoothMd text={it.text} streaming={streaming} />;
     case "notice":
       return <NoticeLine it={it} />;
+    case "plan":
+      return <PlanLine plan={it.plan} />;
     case "thinking":
-      return <Thinking it={it} />;
+      return (
+        <div className="ep">
+          <Thinking it={it} />
+        </div>
+      );
     case "said_in_thought":
       // Sa réponse est restée dans sa réflexion : on la lit comme une parole, en le disant.
       return (
@@ -589,41 +549,52 @@ function Row({ it, streaming = false, inBundle = false }: { it: Shown; streaming
           <Md text={it.text} />
         </div>
       );
-    case "tools":
-      return <Tools it={it} inBundle={inBundle} />;
-    case "error":
+    case "subagent":
       return (
-        <div role="alert" className="rounded-xl border border-bad/40 bg-bad/10 px-4 py-2.5 text-sm text-bad">
-          {it.message}
+        <div className="ep">
+          <Lancement id={it.id} title={it.title} />
         </div>
       );
+    case "lancements":
+      return (
+        <div className="ep grid gap-1 justify-items-start">
+          {it.items.map((x) => (
+            <Lancement key={x.key} id={x.id} title={x.title} />
+          ))}
+        </div>
+      );
+    case "error":
+      return <Erreur message={it.message} />;
     case "refused":
       return (
-        <div className="flex items-start gap-2 text-sm text-muted">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="mt-0.5 shrink-0">
-            <path d="M8 1.8 13 3.6v4c0 3-2.2 5.4-5 6.6-2.8-1.2-5-3.6-5-6.6v-4zM5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            Refusé par HUD : {it.message}. <span className="font-mono text-xs">{it.title}</span>
-          </span>
+        <div className="ep">
+          <Ligne d={D.garde} detail={<BlocRefus commande={it.title} />}>
+            Bloqué : {it.message}
+          </Ligne>
         </div>
       );
     case "question":
       return <Answered it={it} />;
     case "turn_end":
-      return STOP[it.stopReason] ? <div className="text-xs text-muted">{STOP[it.stopReason]}</div> : null;
+      return STOP[it.stopReason] ? <div className="ep text-xs text-muted">{STOP[it.stopReason]}</div> : null;
   }
-}
+}, (a, b) => a.streaming === b.streaming && memeRangee(a.it, b.it));
+
+const BlocRefus = ({ commande }: { commande: string }) => (
+  <pre className="m-0 rounded-xl border border-line bg-raised px-3 py-2.5 font-mono text-xs whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{commande}</pre>
+);
 
 const PAGE = 60;
 
-export function Thread({ tl, sessionId, side = false }: { tl: Timeline; sessionId: string | null; side?: boolean }) {
+export function Thread({ sessionId, side = false }: { sessionId: string | null; side?: boolean }) {
+  const tl = useFil(sessionId);
   const where = useMemo(() => ({ id: sessionId, side }), [sessionId, side]);
   const isLoading = useStore((s) => Boolean(sessionId && s.loading[sessionId]));
   const autoOpenFiles = useStore((s) => s.agentPrefs.autoOpenFiles);
   const busy = useStore((s) => Boolean(sessionId && s.sessions[sessionId]?.status === "running"));
   const doing = useStore((s) => (sessionId ? s.sessions[sessionId]?.doing : undefined));
-  const tasks = useStore((s) => (sessionId ? s.sessions[sessionId]?.tasks : undefined));
+  // Mené par HUD, ses commandes sont au-dessus de la saisie et dans Suivi : pas une troisième fois.
+  const tasks = useStore((s) => (sessionId && s.sessions[sessionId]?.outside ? s.sessions[sessionId]?.tasks : undefined));
   const lastOpenedWrite = useRef<{ sid: string | null; id: string | null }>({ sid: null, id: null });
   useEffect(() => {
     // Trouver le dernier fichier écrit terminé dans la session ; au changement de session, mémoriser sans ouvrir.
@@ -664,7 +635,10 @@ export function Thread({ tl, sessionId, side = false }: { tl: Timeline; sessionI
     stick.current = true;
     anchorHeight.current = null;
   }, [sessionId]);
-  const shown = useMemo(() => bundle(tl.items), [tl.items]);
+  const transcriptView = useStore((s) => s.agentPrefs.transcriptView);
+  const cwd = useStore((s) => (sessionId ? s.sessions[sessionId]?.cwd : undefined));
+  const reflexionSeule = transcriptView === "reasoning" || transcriptView === "detailed";
+  const shown = useMemo(() => rangees(tl.items, { cwd, reflexionSeule, running: tl.running }), [tl.items, cwd, reflexionSeule, tl.running]);
   const hiddenCount = Math.max(0, shown.length - visible);
   const slice = hiddenCount > 0 ? shown.slice(hiddenCount) : shown;
   const loadMore = () => {
@@ -698,8 +672,11 @@ export function Thread({ tl, sessionId, side = false }: { tl: Timeline; sessionI
     return () => follow.disconnect();
   }, []);
   const last = tl.items[tl.items.length - 1];
-  // L'agent travaille sans rien montrer encore : après un message, ou après une réponse à sa question.
-  const waiting = tl.running && tl.pending.length === 0 && (!last || last.kind === "user" || last.kind === "turn_end" || (last.kind === "question" && Boolean(last.resolved)));
+  // Tant que l'agent travaille, quelque chose bouge en bas du fil : ce témoin s'effaçait dès son premier mot, et une
+  // longue commande ne laissait rien voir (demandé le 28/12). Seules sa réflexion en cours (elle a le sien) et une
+  // demande qui attend l'humain le remplacent.
+  const waiting = tl.running && tl.pending.length === 0 && tl.asks.every((a) => a.deferred !== undefined) && !(last?.kind === "thinking" && last.endedAt === null);
+  const fait = last?.kind === "assistant" ? "Écrit…" : last?.kind === "tools" && last.tools.some((t) => t.status === "pending" || t.status === "in_progress") ? "Travaille…" : "Réfléchit…";
   return (
     <Where.Provider value={where}>
       <div
@@ -709,9 +686,13 @@ export function Thread({ tl, sessionId, side = false }: { tl: Timeline; sessionI
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           if (hiddenCount > 0 && el.scrollTop < 120) loadMore();
         }}
+        data-fil
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div ref={inner} className="mx-auto max-w-3xl space-y-4 px-4 pt-6 pb-10 sm:px-6" aria-live="polite">
+        {/* Tout texte du fil se coupe au besoin, même un mot sans espace : une erreur de 258 caractères
+            d'un seul tenant élargissait le fil et le faisait défiler de côté (Harness, 27/12). Les blocs
+            de code gardent leur propre défilement. */}
+        <div ref={inner} className="fil mx-auto max-w-3xl min-w-0 px-4 pt-6 pb-10 [overflow-wrap:anywhere] sm:px-6" aria-live="polite">
           {hiddenCount > 0 && (
             <div className="flex justify-center pb-1">
               <button
@@ -734,10 +715,10 @@ export function Thread({ tl, sessionId, side = false }: { tl: Timeline; sessionI
           ))}
           {/* La liste de tâches de l'agent, sous son dernier message. */}
           {tl.plan && <Tasks plan={tl.plan} />}
-          {(waiting || (busy && tl.pending.length === 0 && tl.asks.length === 0)) && (
-            <div className="flex items-center gap-2.5 pt-1 text-sm" role="status">
+          {(waiting || (busy && !tl.running && tl.pending.length === 0 && tl.asks.length === 0)) && (
+            <div className="flex items-center gap-2.5 pt-1 text-sm" role="status" aria-label="L'agent travaille">
               <ActivityGlyph kind={doing ?? "think"} size={20} />
-              <span className="shimmer-text">{VERB[doing ?? "think"]}…</span>
+              <span className="shimmer-text">{doing ? `${VERB[doing]}…` : fait}</span>
             </div>
           )}
           {tasks?.length ? <TasksLine tasks={tasks} /> : null}
@@ -822,8 +803,9 @@ function TasksLine({ tasks }: { tasks: NonNullable<SessionSummary["tasks"]> }) {
 }
 
 /** Une seconde session, suivie à côté de la principale : on la regarde vivre, et un geste y porte la saisie. */
-export function Beside({ session, tl }: { session: SessionSummary; tl: Timeline }) {
-  const { select, unsplit } = useStore();
+export function Beside({ session }: { session: SessionSummary }) {
+  const tl = useFilCalme(session.id);
+  const { select, unsplit } = usePick("select", "unsplit");
   const state =
     tl.pending.length > 0 || session.status === "waiting_permission"
       ? { text: "Attend ton autorisation — répondre", call: true }
@@ -841,7 +823,7 @@ export function Beside({ session, tl }: { session: SessionSummary; tl: Timeline 
           ×
         </button>
       </header>
-      <Thread tl={tl} sessionId={session.id} side />
+      <Thread sessionId={session.id} side />
       <div className="shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <button onClick={() => select(session.id)} className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-3xl border px-4 py-2 text-sm ${state.call ? "border-transparent bg-sel font-medium text-accent-text" : "border-line bg-raised text-muted hover:text-ink"}`}>
           {(state.call || tl.running) && <span className={`h-2 w-2 rounded-full ${state.call ? "bg-accent" : "dot-live bg-live"}`} aria-hidden />}

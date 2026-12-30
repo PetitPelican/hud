@@ -1,11 +1,13 @@
 // Le menu « + » de la saisie : réunit les actions de Claude Desktop et d'Antigravity
 // (fichiers/photos Ctrl+U, dossiers, @ mentions, commandes slash, connecteurs MCP,
 // plug-ins avec bascule directe, et mode d'autorisation) avec sous-menus latéraux au survol.
+import { Nom } from "./Menu.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { completeCommand, shortDescription } from "../lib/commands.ts";
 import { modeLabel } from "../lib/reglages.ts";
-import { useStore } from "../lib/store.ts";
+import { usePick, useStore } from "../lib/store.ts";
 import type { ExtrasInfo, ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import { useSorteOutils } from "../lib/outils-onglet.ts";
 
 type Sub = null | "folder" | "commands" | "connectors" | "plugins" | "mode";
 
@@ -40,7 +42,7 @@ export function PlusMenu({
   onInsertText: (snippet: string, replaceAll?: boolean) => void;
   onStartMention: () => void;
 }) {
-  const { dirs, loadExtras, togglePlugin, setMode, projects, set } = useStore();
+  const { dirs, loadExtras, togglePlugin, setMode, projects, set } = usePick("dirs", "loadExtras", "togglePlugin", "setMode", "projects", "set");
   const [at, setAt] = useState<{ bottom: number; left: number; maxHeight: number } | null>(null);
   const [sub, setSub] = useState<Sub>(null);
   const [query, setQuery] = useState("");
@@ -181,7 +183,7 @@ export function PlusMenu({
       position: "fixed",
       bottom: at.bottom,
       left: fitsRight ? rightPos : Math.max(8, Math.min(at.left + 12, (typeof window !== "undefined" ? window.innerWidth : 800) - flyW - 8)),
-      maxHeight: Math.min(460, at.maxHeight + 40),
+      maxHeight: at.maxHeight,
     };
   };
 
@@ -191,6 +193,7 @@ export function PlusMenu({
         ref={btn}
         type="button"
         onClick={() => (at ? close() : open())}
+        data-aide="joindre"
         aria-label="Ajouter du contexte ou une action"
         aria-haspopup="menu"
         aria-expanded={Boolean(at)}
@@ -211,7 +214,7 @@ export function PlusMenu({
             onMouseEnter={cancelHoverClose}
             onMouseLeave={scheduleSubClose}
             style={{ position: "fixed", bottom: at.bottom, left: at.left, maxHeight: at.maxHeight }}
-            className="z-50 w-[19rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-line bg-raised p-1.5 shadow-2xl"
+            className="z-50 w-[19rem] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-2xl border border-line bg-raised p-1.5 shadow-2xl"
           >
             <button
               type="button"
@@ -347,18 +350,18 @@ export function PlusMenu({
               onMouseEnter={cancelHoverClose}
               onMouseLeave={scheduleSubClose}
               style={flyoutStyle()}
-              className="z-50 w-[19rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-line bg-raised p-1.5 shadow-2xl"
+              className="z-50 flex w-[19rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-line bg-raised p-1.5 shadow-2xl"
             >
               {sub === "folder" && (
-                <div>
+                <div className="flex min-h-0 flex-col">
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Rechercher un dossier…"
                     aria-label="Rechercher un dossier"
-                    className="mb-1.5 w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
+                    className="mb-1.5 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
                   />
-                  <div className="max-h-72 overflow-y-auto">
+                  <div className="min-h-0 overflow-x-hidden overflow-y-auto">
                     {folderList.length === 0 ? (
                       <p className="px-2.5 py-2 text-xs text-muted">Aucun sous-dossier trouvé.</p>
                     ) : (
@@ -375,7 +378,7 @@ export function PlusMenu({
                           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-muted">
                             <path d="M2 4.5h4l1.5 1.5H14v6.5H2z" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
                           </svg>
-                          <span className="min-w-0 flex-1 truncate font-mono text-xs">{d}/</span>
+                          <Nom className="flex-1 font-mono text-xs">{d}/</Nom>
                         </button>
                       ))
                     )}
@@ -406,15 +409,15 @@ export function PlusMenu({
               )}
 
               {sub === "commands" && (
-                <div>
+                <div className="flex min-h-0 flex-col">
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Rechercher une commande…"
                     aria-label="Rechercher une commande"
-                    className="mb-1.5 w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
+                    className="mb-1.5 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
                   />
-                  <div className="max-h-72 overflow-y-auto">
+                  <div className="min-h-0 overflow-x-hidden overflow-y-auto">
                     {commands.length === 0 ? (
                       <p className="px-2.5 py-2 text-xs text-muted">Aucune commande disponible.</p>
                     ) : (
@@ -430,8 +433,8 @@ export function PlusMenu({
                             }}
                             className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-hover"
                           >
-                            <span className="font-mono text-xs text-ink">/{c.name}</span>
-                            {desc && <span className="mt-0.5 line-clamp-2 text-2xs text-muted">{desc}</span>}
+                            <Nom className="w-full font-mono text-xs text-ink">/{c.name}</Nom>
+                            {desc && <span className="mt-0.5 line-clamp-2 text-2xs text-muted [overflow-wrap:anywhere]">{desc}</span>}
                           </button>
                         );
                       })
@@ -441,15 +444,15 @@ export function PlusMenu({
               )}
 
               {sub === "connectors" && (
-                <div>
+                <div className="flex min-h-0 flex-col">
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Rechercher un connecteur…"
                     aria-label="Rechercher un connecteur"
-                    className="mb-1.5 w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
+                    className="mb-1.5 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
                   />
-                  <div className="max-h-64 overflow-y-auto">
+                  <div className="min-h-0 overflow-x-hidden overflow-y-auto">
                     {!extras ? (
                       <p className="px-2.5 py-2 text-xs text-muted">Lecture des connecteurs…</p>
                     ) : activeConnectors.length === 0 ? (
@@ -466,13 +469,13 @@ export function PlusMenu({
                           className={ROW + " py-1.5"}
                         >
                           <span className="h-2 w-2 shrink-0 rounded-full bg-ok" aria-hidden />
-                          <span className="min-w-0 flex-1 truncate text-xs">{c.name}</span>
+                          <Nom className="flex-1 text-xs">{c.name}</Nom>
                           <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-2xs text-muted">{c.scope === "project" ? "projet" : c.transport}</span>
                         </button>
                       ))
                     )}
                   </div>
-                  <div className="mt-1 border-t border-line pt-1">
+                  <div className="mt-1 shrink-0 border-t border-line pt-1">
                     {session?.commands.some((c) => c.name === "mcp") && (
                       <button
                         type="button"
@@ -489,7 +492,8 @@ export function PlusMenu({
                       type="button"
                       onClick={() => {
                         close();
-                        set({ sheet: "settings" });
+                        useSorteOutils.getState().montrer("services");
+                        set({ tab: "atelier", atelierEntree: "outils" });
                       }}
                       className={ROW + " py-1.5 text-xs text-muted"}
                     >
@@ -501,15 +505,15 @@ export function PlusMenu({
               )}
 
               {sub === "plugins" && (
-                <div>
+                <div className="flex min-h-0 flex-col">
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Rechercher des plug-ins…"
                     aria-label="Rechercher des plug-ins"
-                    className="mb-1.5 w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
+                    className="mb-1.5 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
                   />
-                  <div className="max-h-64 overflow-y-auto">
+                  <div className="min-h-0 overflow-x-hidden overflow-y-auto">
                     {!extras ? (
                       <p className="px-2.5 py-2 text-xs text-muted">Lecture des plug-ins…</p>
                     ) : activePlugins.length === 0 ? (
@@ -519,10 +523,10 @@ export function PlusMenu({
                         <div key={p.provider + p.id} className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-hover">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-baseline gap-1.5">
-                              <span className="truncate text-xs font-medium text-ink">{p.name}</span>
+                              <Nom className="text-xs font-medium text-ink">{p.name}</Nom>
                               {p.version && <span className="shrink-0 font-mono text-2xs text-muted">v{p.version}</span>}
                             </div>
-                            {p.description && <p className="mt-0.5 line-clamp-1 text-2xs text-muted">{p.description}</p>}
+                            {p.description && <p className="mt-0.5 line-clamp-1 text-2xs text-muted [overflow-wrap:anywhere]" title={p.description}>{p.description}</p>}
                           </div>
                           <button
                             type="button"
@@ -539,12 +543,13 @@ export function PlusMenu({
                       ))
                     )}
                   </div>
-                  <div className="mt-1 border-t border-line pt-1">
+                  <div className="mt-1 shrink-0 border-t border-line pt-1">
                     <button
                       type="button"
                       onClick={() => {
                         close();
-                        set({ sheet: "settings" });
+                        useSorteOutils.getState().montrer("extensions");
+                        set({ tab: "atelier", atelierEntree: "outils" });
                       }}
                       className={ROW + " py-1.5 text-xs text-muted"}
                     >
@@ -556,7 +561,7 @@ export function PlusMenu({
               )}
 
               {sub === "mode" && session && (
-                <div className="space-y-0.5">
+                <div className="min-h-0 space-y-0.5 overflow-x-hidden overflow-y-auto">
                   {session.modes
                     .filter((m) => !modeLabel(m).danger || m.id === session.mode || useStore.getState().agentPrefs.allowBypassMode)
                     .map((m) => {
@@ -574,7 +579,7 @@ export function PlusMenu({
                         }}
                         className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover"
                       >
-                        <span className="min-w-0 flex-1">
+                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                           <span className={`block text-sm font-medium ${l.danger ? "text-bad" : "text-ink"}`}>{l.name}</span>
                           {l.description && <span className="mt-0.5 block text-xs leading-snug text-muted">{l.description}</span>}
                         </span>

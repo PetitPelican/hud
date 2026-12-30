@@ -31,6 +31,67 @@ export function delaiLu(ms: number): string {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.max(1, Math.round(ms / 1000))} s`;
 }
 
+type Attente = { deferred?: number; delaissee?: boolean };
+
+/** L'agent attend encore la réponse : ni mise de côté, ni tour fini sans elle. */
+export const attend = (a: Attente): boolean => a.deferred === undefined && !a.delaissee;
+
+/** La pastille de l'onglet Backlog : l'agent attend, ou tout est de côté ; `null` : aucune question. */
+export function pastille(asks: (Attente & { requestId: string })[], envoyees: readonly string[] = []): "attend" | "cote" | null {
+  const restent = asks.filter((a) => !envoyees.includes(a.requestId));
+  return restent.some(attend) ? "attend" : restent.length ? "cote" : null;
+}
+
+/** Ce qui reste avant la mise de côté, et la part du délai ; `null` : rien à décompter (ou rien de connu). */
+export function decompte(a: Attente & { askedAt?: number; deferAfterMs?: number }, maintenant: number): { texte: string; part: number } | null {
+  if (!attend(a) || a.askedAt === undefined || !a.deferAfterMs) return null;
+  const reste = Math.min(a.deferAfterMs, a.askedAt + a.deferAfterMs - maintenant);
+  if (reste <= 0) return null;
+  const s = Math.ceil(reste / 1000);
+  return { texte: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`, part: (reste / a.deferAfterMs) * 100 };
+}
+
+/**
+ * L'ordre où les questions se montrent, partout le même : le décompte le plus court d'abord, puis celles que l'agent
+ * attend sans délai, puis les mises de côté ; à égalité, la plus ancienne en tête.
+ */
+export function parUrgence<T extends Attente & { askedAt?: number; deferAfterMs?: number }>(asks: readonly T[]): T[] {
+  const rang = (a: T): number => (!attend(a) ? 2 : a.askedAt !== undefined && a.deferAfterMs ? 0 : 1);
+  return [...asks].sort((a, b) => rang(a) - rang(b) || (rang(a) === 0 ? a.askedAt! + a.deferAfterMs! - (b.askedAt! + b.deferAfterMs!) : 0));
+}
+
+/** Une réponse est commencée : une case cochée ou un texte saisi. */
+export const commencee = (ds: readonly Draft[]): boolean => ds.some((d) => d.selected.length > 0 || d.other.trim() !== "");
+
+/** La question de la carte : celle qu'on a choisie, sinon celle qu'on est en train de remplir, sinon la plus pressée. */
+export function aMontrer<T extends Attente & { requestId: string; askedAt?: number; deferAfterMs?: number }>(asks: readonly T[], choisie: string | null, remplie: (id: string) => boolean): T | undefined {
+  const l = parUrgence(asks);
+  return l.find((a) => a.requestId === choisie) ?? l.find((a) => remplie(a.requestId)) ?? l[0];
+}
+
+/** Une seule question à choix unique : un clic envoie. Sinon on coche, puis « Envoyer ». */
+export const dUnGeste = (questions: readonly Question[]): boolean => questions.length === 1 && !questions[0]!.multiSelect;
+
+const motsDe = (t: string): string => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** La question qui dit la même chose qu'une tâche « attend ta réponse » : le même texte, ou l'un contenu dans l'autre. */
+export function memeQuestion<T extends { questions: Question[] }>(titre: string, asks: readonly T[]): T | undefined {
+  const t = motsDe(titre);
+  if (!t) return undefined;
+  return asks.find((a) =>
+    a.questions.some((q) => {
+      const m = motsDe(q.question);
+      return m === t || (Math.min(m.length, t.length) >= 15 && (m.includes(t) || t.includes(m)));
+    }),
+  );
+}
+
+/** « il y a 48 s », « il y a 18 min », « il y a 1 h », « il y a 3 j ». */
+export function ilYa(quand: number, maintenant: number): string {
+  const s = Math.max(0, Math.floor((maintenant - quand) / 1000));
+  return `il y a ${s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86_400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86_400)} j`}`;
+}
+
 /** Les questions en attente, de la plus ancienne à la plus récente, avec ce qu'en dit la liste du panneau. */
 export function enAttente<T extends { requestId: string; questions: Question[]; deferred?: number }>(asks: T[]): { requestId: string; titre: string; autres: number; misDeCote: boolean }[] {
   return asks.map((a) => ({

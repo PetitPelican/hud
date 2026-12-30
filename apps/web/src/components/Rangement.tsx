@@ -1,9 +1,10 @@
 // Le menu de rangement de la liste, comme celui de l'app Claude : grouper par,
 // trier par, afficher ; chaque entrée ouvre son sous-menu à côté (ou à sa
 // place, sur un écran étroit). Le choix est gardé sur l'appareil.
+import { Nom } from "./Menu.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isDefault, type Rangement } from "../lib/groups.ts";
-import { useStore } from "../lib/store.ts";
+import { usePick } from "../lib/store.ts";
 
 type Sub = "group" | "sort" | "show";
 const GROUP: [Rangement["group"], string][] = [
@@ -41,7 +42,7 @@ const Chevron = () => (
 function Radio({ on, onPick, children }: { on: boolean; onPick: () => void; children: ReactNode }) {
   return (
     <button type="button" role="menuitemradio" aria-checked={on} data-item onClick={onPick} className={ROW}>
-      <span className="flex-1">{children}</span>
+      <Nom>{children}</Nom>
       {on && <Check />}
     </button>
   );
@@ -64,7 +65,7 @@ function Box({ on, onPick, children }: { on: boolean; onPick: () => void; childr
 
 /** Le bouton du rangement (trois traits qui raccourcissent) et son menu. */
 export function RangementMenu({ className = "" }: { className?: string }) {
-  const { rangement: r, setRangement, sections, tab, set } = useStore();
+  const { rangement: r, setRangement, sections, tab, set } = usePick("rangement", "setRangement", "sections", "tab", "set");
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const [sub, setSub] = useState<{ which: Sub; top: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -243,7 +244,7 @@ export function RangementMenu({ className = "" }: { className?: string }) {
         {!isDefault(r) && <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-live" aria-hidden />}
       </button>
       {at && (
-        <div ref={panel} role="menu" aria-label="Ranger la liste" style={{ position: "fixed", top: at.top, left: at.left, width: PANEL_W, maxHeight: window.innerHeight - at.top - 8 }} className={`${PANEL} overflow-y-auto`}>
+        <div ref={panel} role="menu" aria-label="Ranger la liste" style={{ position: "fixed", top: at.top, left: at.left, width: PANEL_W, maxHeight: window.innerHeight - at.top - 8 }} className={`${PANEL} overflow-x-hidden overflow-y-auto`}>
           {sub && !beside ? (
             content(sub.which)
           ) : (
@@ -254,7 +255,7 @@ export function RangementMenu({ className = "" }: { className?: string }) {
               {!chat && (
                 <>
                   <Line />
-                  <button type="button" role="menuitem" data-item onClick={() => (close(), set({ sheet: "settings" }))} className={ROW}>
+                  <button type="button" role="menuitem" data-item onClick={() => (close(), set({ sheet: "settings_liste" }))} className={ROW}>
                     Nouvelle section
                   </button>
                 </>

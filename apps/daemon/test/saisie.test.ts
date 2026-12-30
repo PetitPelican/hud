@@ -217,6 +217,8 @@ test("un agent qui ne lit pas les images : le message ne part pas amputé, c'est
 
 test("un message écrit pendant un tour attend, puis part de lui-même, chacun à son tour", async () => {
   const s = await mgr.create({ provider: "claude", cwd: dir });
+  // Chaque message de l'humain est décoché : un par tour, c'est ce que cet essai éprouve.
+  mgr.on("event", (e: any) => e.type === "message_queued" && !e.payload.from && mgr.setQueuedTogether(e.sessionId, e.payload.queueId, false));
   await mgr.prompt(s.id, "patiente un peu");
   await mgr.prompt(s.id, "deuxième", [{ mimeType: "image/png", data: b64(PNG) }]);
   await mgr.prompt(s.id, "troisième");
@@ -290,19 +292,24 @@ test("on n'empile pas sans fin : au-delà de vingt messages en attente, le suiva
   assert.equal(compte("user_message"), 1);
 });
 
-test("l'agent mort et introuvable : les messages en attente ne partiront pas, et c'est dit", async () => {
+// Jusqu'au 28/12, ces messages étaient marqués perdus et leurs images effacées (audit d'Archi, H5).
+test("l'agent mort et introuvable : les messages en attente sont gardés en pause, et c'est dit", async () => {
   const s = await mgr.create({ provider: "claude", cwd: dir });
+  // Chaque message de l'humain est décoché : un par tour, c'est ce que cet essai éprouve.
+  mgr.on("event", (e: any) => e.type === "message_queued" && !e.payload.from && mgr.setQueuedTogether(e.sessionId, e.payload.queueId, false));
   await mgr.prompt(s.id, "patiente puis plante");
   await mgr.prompt(s.id, "premier en attente", [{ mimeType: "image/png", data: b64(PNG) }]);
   await mgr.prompt(s.id, "second en attente");
   panne = true; // l'agent meurt, et ne se relance plus
-  await until((e) => e.type === "message_unqueued" && (e.payload as any).reason === "lost");
+  await until((e) => e.type === "queue_updated" && (e.payload as any).paused === true);
   await new Promise((r) => setTimeout(r, 100));
-  assert.deepEqual(events.filter((e) => e.type === "message_unqueued").map((e) => (e.payload as any).reason), ["sent", "lost"]);
-  assert.equal(events.filter((e) => e.type === "error").length, 2); // la mort de l'agent, puis la relance impossible
-  assert.equal(readdirSync(join(images, s.id)).length, 1); // l'image du message parti reste au fil ; rien d'autre
+  assert.deepEqual(events.filter((e) => e.type === "message_unqueued").map((e) => (e.payload as any).reason), []);
+  const erreurs = events.filter((e) => e.type === "error").map((e) => (e.payload as any).message as string);
+  assert.equal(erreurs.length, 2); // la mort de l'agent, puis la relance impossible
+  assert.match(erreurs[1]!, /2 messages attendent, gardés dans la file/);
+  assert.equal(readdirSync(join(images, s.id)).length, 1); // l'image du message gardé
   assert.equal(mgr.get(s.id)!.status, "idle");
-  assert.deepEqual(store.openQueued(s.id), []);
+  assert.equal(store.openQueued(s.id).length, 2);
 });
 
 // Audit du CTO, 22/12 : la file ne vivait qu'en mémoire ; un redémarrage (réinstallation, panne) la perdait.

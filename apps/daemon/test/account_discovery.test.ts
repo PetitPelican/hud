@@ -17,7 +17,7 @@ test("un second compte Claude déjà connecté (~/.claude-pro) est trouvé ; le 
     compte(join(home, ".claude-pro"), "moi@boite.fr", "Boîte");
     compte(join(home, ".claude-copie"), "moi@perso.fr", "Perso"); // même compte que le principal
     mkdirSync(join(home, ".claude-competences")); // pas de compte
-    symlinkSync(join(home, ".claude-pro"), join(home, ".claude-lien"));
+    symlinkSync(join(home, ".claude-pro"), join(home, ".claude-lien"), "junction"); // une jonction : Windows la crée sans droit particulier
     const found = discoverClaudeConfigDirs(home);
     assert.equal(found.length, 1);
     assert.equal(found[0]!.id, "claude-dir-pro");

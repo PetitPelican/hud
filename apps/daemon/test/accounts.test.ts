@@ -4,14 +4,19 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { Accounts, readAntigravityLoginStatus, readClaudeAccountMeta, readClaudeStatus } from "../src/accounts.ts";
+import { Accounts, readAntigravityLoginStatus, readClaudeAccountMeta, readClaudeStatus, readOpencodeAccounts, readOpencodeDevice } from "../src/accounts.ts";
 import { buildServer } from "../src/server.ts";
 import { SessionManager } from "../src/sessions.ts";
 import { Store } from "../src/store.ts";
 
 const FAKE = join(import.meta.dirname, "fake-agent.mjs");
 const dir = mkdtempSync(join(tmpdir(), "cockpit-comptes-"));
-after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+/** Une connexion laissée en attente par un essai qui échoue garderait son faux agent, et ce processus, vivants. */
+const ouverts: Accounts[] = [];
+after(() => {
+  for (const a of ouverts) a.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+});
 let n = 0;
 const faux = (env: Record<string, string>) => () => ({ ok: true as const, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, ...env } } });
 const absent = () => ({ ok: false as const, reason: "la commande d'Antigravity (agy) est introuvable" });
@@ -21,10 +26,11 @@ function comptes(env: Record<string, string> = {}, opts: Partial<ConstructorPara
   const claude = join(dir, `claude-${++n}`);
   const agy = join(dir, `agy-${n}`);
   const a = new Accounts({ claude: faux({ FAKE_AUTH_FILE: claude, ...env }), antigravity: faux({ FAKE_AUTH_FILE: agy }), dir: join(dir, `c${n}`), ...opts });
+  ouverts.push(a);
   return { a, claude, agy };
 }
 
-const until = async (f: () => Promise<boolean>, ms = 8000) => {
+const until = async (f: () => Promise<boolean>, ms = 20_000) => {
   const end = Date.now() + ms;
   while (!(await f())) {
     if (Date.now() > end) throw new Error("trop long");
@@ -68,6 +74,24 @@ test("les deux agents non connectés, puis Antigravity absent de la machine", as
   assert.equal(g2.installed, false);
   assert.equal(g2.connected, null);
   assert.match(g2.detail!, /introuvable/);
+});
+
+test("ce qu'on sait déjà des comptes : un agent lent ne fait pas attendre les autres, un relevé ancien se rend puis se refait", async () => {
+  let t = 1_000_000;
+  const lent = () => ({ ok: true as const, cmd: { command: process.execPath, args: ["-e", "setTimeout(() => {}, 4000)"], env: { ...process.env } } });
+  const { a, claude } = comptes({}, { antigravity: lent, now: () => t });
+  await a.one("claude");
+  let debut = performance.now();
+  assert.deepEqual((await a.connus(200)).map((x) => x.provider), ["claude"], "Antigravity n'a pas répondu : il manque, sans être inventé");
+  assert.ok(performance.now() - debut < 2000, "l'agent lent a fait attendre");
+  await a.one("antigravity");
+  // Six minutes plus tard, Claude s'est connecté : le relevé d'avant part tout de suite, le nouveau suit.
+  t += 6 * 60_000;
+  writeFileSync(claude, "1");
+  debut = performance.now();
+  assert.deepEqual((await a.connus(3000)).map((x) => [x.provider, x.connected])[0], ["claude", false]);
+  assert.ok(performance.now() - debut < 200, "tout est connu : rien à attendre");
+  await until(async () => (await a.connus()).find((x) => x.provider === "claude")!.connected === true);
 });
 
 test("Claude : la page revient d'elle-même, le compte est connecté", async () => {
@@ -157,6 +181,62 @@ test("Claude : se déconnecter efface le compte de la machine", async () => {
   assert.equal(existsSync(claude), false);
 });
 
+// ── OpenCode : l'humain, 28/12, aux boutons, « 2. Bouton dans HUD d'abord » ──
+
+/** Des comptes avec OpenCode, dont la commande est celle du mode protocole (`opencode acp`), comme dans le service. */
+function avecOpencode(env: Record<string, string> = {}) {
+  const f = join(dir, `opencode-${++n}`);
+  const claude = join(dir, `claude-oc-${n}`);
+  const oc = faux({ FAKE_AUTH_FILE: f, ...env })();
+  const a = new Accounts({ claude: faux({ FAKE_AUTH_FILE: claude }), antigravity: absent, opencode: () => ({ ok: true, cmd: { ...oc.cmd, args: [...oc.cmd.args, "acp"] } }), dir: join(dir, `o${n}`) });
+  return { a, f, claude };
+}
+
+test("OpenCode : les comptes connectés se lisent, une sortie illisible n'est pas « non connecté »", () => {
+  const une = (c: unknown[]) => JSON.stringify([{ id: "anthropic", connections: [{ id: "x", label: "autre" }] }, { id: "opencode", name: "OpenCode", connections: c }]);
+  assert.deepEqual(readOpencodeAccounts(une([{ type: "credential", id: "c1", label: "a@b.fr", method: "oauth" }])), [{ id: "c1", label: "a@b.fr", method: "compte OpenCode" }]);
+  assert.deepEqual(readOpencodeAccounts("[]"), []);
+  assert.deepEqual(readOpencodeAccounts('[{"id":"anthropic","connections":[{"id":"x"}]}]'), [], "un compte d'un autre service ne compte pas");
+  assert.equal(readOpencodeAccounts("Error: service unavailable"), null);
+  assert.equal(readOpencodeDevice("Enter code: ABCD-1234\nhttps://opencode.ai/console/dev"), null, "une adresse coupée en route n'est pas lue");
+});
+
+test("OpenCode : la carte donne la page et le code, puis le compte connecté ; aucun code à coller", async () => {
+  const { a } = avecOpencode({ FAKE_LOGIN_AUTO: "1" });
+  const avant = (await a.list()).find((x) => x.provider === "opencode")!;
+  assert.deepEqual([avant.installed, avant.connected, avant.version], [true, false, "2.6.7"]);
+  await a.login("opencode");
+  await until(async () => Boolean((await a.one("opencode")).login?.url));
+  const l = (await a.one("opencode")).login!;
+  assert.equal(l.url, "https://opencode.ai/console/device?user_code=ABCD-1234&client_id=opencode-cli");
+  assert.match(l.message!, /ABCD-1234/);
+  assert.equal(l.acceptsCode, false);
+  assert.throws(() => a.code("opencode", "ABCD-1234"), /aucune connexion n'attend de code/);
+  await until(async () => (await a.one("opencode")).connected === true);
+  const s = await a.one("opencode");
+  assert.deepEqual([s.login?.status, s.email, s.method], ["done", "a@b.fr", "compte OpenCode"]);
+  a.close();
+});
+
+test("OpenCode : une page refusée se dit, sans décor de terminal", async () => {
+  const { a } = avecOpencode({ FAKE_LOGIN_REFUS: "1" });
+  await a.login("opencode");
+  await until(async () => (await a.one("opencode")).login?.status === "failed");
+  assert.equal((await a.one("opencode")).login!.message, "La connexion n'a pas abouti : Authorization denied");
+  a.close();
+});
+
+test("OpenCode : se déconnecter ne touche qu'à lui, jamais au compte Claude", async () => {
+  const { a, f, claude } = avecOpencode();
+  writeFileSync(f, "1");
+  writeFileSync(claude, "1");
+  assert.equal((await a.one("opencode")).connected, true);
+  const s = await a.logout("opencode");
+  assert.equal(s.connected, false);
+  assert.equal(existsSync(f), false);
+  assert.equal(existsSync(claude), true, "le compte Claude reste connecté");
+});
+
 test("par le service : jeton exigé, agent inconnu refusé, code transmis", async () => {
   const store = new Store(":memory:");
   const mgr = new SessionManager(store, { roots: [dir] });
@@ -202,6 +282,11 @@ test("ajouter un compte ne bascule pas dessus ; un compte inconnu ne se connecte
     // Basculer reste un geste à part.
     const b = (await (await fetch(base + `/api/account-profiles/${r.profile.id}/activate`, { method: "POST", headers: h, body: "{}" })).json()) as { active: { claude: string } };
     assert.equal(b.active.claude, r.profile.id);
+    // Antigravity et OpenCode ne tiennent pas un deuxième compte ici : le proposer toucherait au principal.
+    for (const provider of ["antigravity", "opencode"]) {
+      const refus = await fetch(base + "/api/account-profiles", { method: "POST", headers: h, body: JSON.stringify({ provider, label: "Second" }) });
+      assert.equal(refus.status, 400, provider);
+    }
     assert.equal((await fetch(base + "/api/account-profiles/inconnu/account", { headers: h })).status, 404);
     assert.equal((await fetch(base + "/api/account-profiles/inconnu/login", { method: "POST", headers: h, body: "{}" })).status, 404);
     assert.equal((await fetch(base + `/api/account-profiles/${r.profile.id}/code`, { method: "POST", headers: h, body: JSON.stringify({ code: 3 }) })).status, 400);
@@ -216,6 +301,40 @@ test("ajouter un compte ne bascule pas dessus ; un compte inconnu ne se connecte
 // naissait sans console et Windows 11 ouvrait une fenêtre de Terminal (mesuré le 10/12/2026).
 import { existsSync as exists } from "node:fs";
 import { claudeCli, providerCommand } from "../src/config.ts";
+
+test("se déconnecter d'un compte ajouté : lui seul, sa ligne part, et le principal reprend", async () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [dir] });
+  const token = "jeton-d-essai-0123456789abcdef";
+  const data = mkdtempSync(join(tmpdir(), "profils-"));
+  const principal = join(data, "principal-connecte");
+  writeFileSync(principal, "1");
+  const avant = { ...process.env };
+  Object.assign(process.env, { COCKPIT_AGENT_CLAUDE: JSON.stringify([process.execPath, FAKE]), FAKE_AUTH_FILE: principal, FAKE_AUTH_PAR_DOSSIER: "1" });
+  const app = await buildServer({ config: { dataDir: data, host: "127.0.0.1", port: 0, token, roots: [dir], webDir: null }, manager: mgr, accounts: comptes().a, providers: () => [] });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}/api/account-profiles`;
+  const h = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const appel = async (chemin: string, corps?: unknown) => (await (await fetch(base + chemin, { headers: h, ...(corps ? { method: "POST", body: JSON.stringify(corps) } : {}) })).json()) as any;
+  try {
+    const { profile } = await appel("", { provider: "claude", label: "Claude 2" });
+    writeFileSync(join(profile.configDir, "connecte"), "1");
+    assert.equal((await appel(`/${profile.id}/activate`, {})).active.claude, profile.id);
+    assert.equal((await appel(`/${profile.id}/account`)).connected, true);
+    assert.equal((await appel(`/${profile.id}/logout`, {})).connected, false);
+    const apres = await appel("");
+    assert.equal(apres.active.claude, "claude-default", "le principal reprend");
+    assert.ok(!apres.profiles.some((p: { id: string }) => p.id === profile.id), "aucune ligne vide ne reste");
+    assert.equal(existsSync(join(profile.configDir, "connecte")), false, "sa connexion est effacée, pas seulement oubliée");
+    assert.equal(existsSync(principal), true, "le principal reste connecté");
+    assert.equal((await fetch(base + "/inconnu/logout", { method: "POST", headers: h, body: "{}" })).status, 404);
+  } finally {
+    for (const k of ["COCKPIT_AGENT_CLAUDE", "FAKE_AUTH_FILE", "FAKE_AUTH_PAR_DOSSIER"]) avant[k] === undefined ? delete process.env[k] : (process.env[k] = avant[k]);
+    await app.close();
+    store.close();
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
 
 test("la CLI de Claude se trouve à côté de l'adaptateur et se lance sans lui", async () => {
   const c = providerCommand("claude");

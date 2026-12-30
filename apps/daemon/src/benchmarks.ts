@@ -1,4 +1,4 @@
-// Benchmark des modèles Claude et Gemini, tous niveaux d'effort, d'après l'API publique
+// Benchmark des modèles Claude, Gemini et OpenCode Go, tous niveaux d'effort, d'après l'API publique
 // d'Artificial Analysis (https://artificialanalysis.ai/api/v2, clé gratuite, en-tête
 // `x-api-key`). Aucun chiffre n'est écrit à la main : sans clé ou sans réponse, le
 // benchmark le dit et reste vide. Le crédit « Données : Artificial Analysis » est
@@ -8,13 +8,16 @@
 // n'est pas montré. Mesuré le 20/12/2026 dans leur documentation : 100 requêtes par
 // 24 h, 200 modèles par page, une entrée par niveau d'effort, l'effort entre
 // parenthèses à la fin du nom (« Claude Opus 5.5 (High) »).
+import { execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProviderId } from "../../../packages/protocol/src/index.ts";
+import { opencodeExe } from "./config.ts";
 
 export const AA_BASE = "https://artificialanalysis.ai/api/v2";
 // 5 : le relevé de la v4 lisait le créateur par un « slug » absent de la réponse, et restait vide.
-const SCHEMA_VERSION = 5;
+// 6 : les modèles d'OpenCode Go (l'humain, 28/12, relayé par Harness).
+export const SCHEMA_VERSION = 6;
 /** Au-delà, le relevé est refait à l'ouverture (si une clé est là). */
 const STALE_MS = 12 * 60 * 60_000;
 /** Garde-fou : jamais plus de pages par relevé (le palier gratuit compte 100 requêtes par jour). */
@@ -32,6 +35,8 @@ export type BenchmarkEntry = {
   creator: string;
   /** Le modèle sans son effort (« Claude Opus 5.5 »). */
   model: string;
+  /** Pour un modèle d'OpenCode Go : son identifiant dans le catalogue (« opencode-go/minimax-m4 »). */
+  goId?: string;
   /** L'effort tel qu'Artificial Analysis le nomme, en minuscules ; null s'il n'en donne pas. */
   effort: string | null;
   releaseDate: string | null;
@@ -56,6 +61,8 @@ export type BenchmarksPayload = {
   note: string | null;
   keyConfigured: boolean;
   entries: BenchmarkEntry[];
+  /** Les modèles du catalogue Go sans chiffres chez Artificial Analysis : dits, au lieu de disparaître. */
+  goSansChiffres?: string[];
 };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -88,21 +95,34 @@ function creatorOf(m: AaModel): { key: string; provider: ProviderId | undefined 
   return { key, provider: CREATORS[key] };
 }
 
-/** Les entrées Claude et Gemini récentes d'une liste Artificial Analysis. */
-export function parseAaModels(models: unknown[]): BenchmarkEntry[] {
+/** Un nom de modèle réduit à ses lettres et chiffres : « DeepSeek V4.1 Flash » et « deepseek-v4.1-flash » se rejoignent. */
+const nomCourt = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Les entrées Claude et Gemini récentes d'une liste Artificial Analysis, et celles des modèles servis par
+ * OpenCode Go. Un modèle Go se reconnaît à son nom, comparé au catalogue que rend `opencode models` (`goIds`) :
+ * aucun créateur n'est deviné, et le catalogue dit ce que Go sert aujourd'hui. Un modèle d'Anthropic ou de
+ * Google servi aussi par Go reste chez Claude ou Gemini.
+ */
+export function parseAaModels(models: unknown[], goIds: readonly string[] = []): BenchmarkEntry[] {
+  const go = new Map<string, string>();
+  for (const id of goIds) if (id.startsWith("opencode-go/")) go.set(nomCourt(id.slice("opencode-go/".length)), id);
   const all: BenchmarkEntry[] = [];
   for (const raw of models) {
     const m = raw as AaModel;
     if (!m || typeof m.name !== "string") continue;
-    const { key: creatorSlug, provider } = creatorOf(m);
-    if (!provider) continue;
+    const { key: creatorSlug, provider: suivi } = creatorOf(m);
     const { model, effort } = splitEffort(m.name);
+    const goId = suivi ? undefined : go.get(nomCourt(model));
+    const provider: ProviderId | undefined = suivi ?? (goId ? "opencode" : undefined);
+    if (!provider) continue;
     const cost = m.artificial_analysis_intelligence_index_cost;
     all.push({
       id: String(m.id ?? m.slug ?? m.name),
       provider,
       creator: typeof m.model_creator?.name === "string" ? m.model_creator.name : creatorSlug,
       model,
+      ...(goId ? { goId } : {}),
       effort,
       releaseDate: typeof m.release_date === "string" ? m.release_date : null,
       aaIndex: num(m.evaluations?.artificial_analysis_intelligence_index),
@@ -122,6 +142,7 @@ export function parseAaModels(models: unknown[]): BenchmarkEntry[] {
   }
   return all.filter((e) => {
     if (e.aaIndex === null) return false;
+    if (e.goId) return true; // servi par Go aujourd'hui, d'après son catalogue : jamais écarté pour son âge
     const t = e.releaseDate ? Date.parse(e.releaseDate) : NaN;
     const top = newest.get(e.provider);
     return Number.isFinite(t) && top !== undefined && top - t <= RECENT_DAYS * 86_400_000;
@@ -160,6 +181,30 @@ export class AaKeyStore {
   }
 }
 
+/** Les modèles d'OpenCode Go dans la sortie de `opencode models` : un identifiant par ligne (mesuré le 28/12/2026). */
+export function lireCatalogueGo(sortie: string): string[] {
+  return sortie
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("opencode-go/"));
+}
+
+/**
+ * Le catalogue d'OpenCode Go, lu au relevé : la liste bouge, elle n'est jamais figée ici. `--standalone` : un
+ * serveur privé, le temps de la lecture, sans dépendre du service d'arrière-plan d'OpenCode. Sans OpenCode sur
+ * le poste : aucun modèle Go, et ce n'est pas une erreur. Lire le catalogue ne demande pas de compte.
+ */
+export function catalogueGo(): Promise<string[]> {
+  const exe = opencodeExe();
+  if (!exe) return Promise.resolve([]);
+  return new Promise((resolve, reject) => {
+    execFile(exe, ["models", "--standalone"], { timeout: 60_000, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      if (err) reject(new Error(err.killed ? "délai dépassé" : err.message.split("\n")[0]!));
+      else resolve(lireCatalogueGo(stdout));
+    });
+  });
+}
+
 type Fetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 export class BenchmarkStore {
@@ -168,12 +213,15 @@ export class BenchmarkStore {
   private readonly keys: AaKeyStore;
   private readonly fetchImpl: Fetch;
   private readonly now: () => number;
+  private readonly goCatalog: () => Promise<string[]>;
 
-  constructor(dataDir: string, keys: AaKeyStore = new AaKeyStore(dataDir), fetchImpl: Fetch = fetch as unknown as Fetch, now: () => number = Date.now) {
+  /** `goCatalog` : le catalogue d'OpenCode Go (le service passe `catalogueGo`) ; aucun par défaut. */
+  constructor(dataDir: string, keys: AaKeyStore = new AaKeyStore(dataDir), fetchImpl: Fetch = fetch as unknown as Fetch, now: () => number = Date.now, goCatalog: () => Promise<string[]> = async () => []) {
     this.file = join(dataDir, "benchmarks-cache.json");
     this.keys = keys;
     this.fetchImpl = fetchImpl;
     this.now = now;
+    this.goCatalog = goCatalog;
   }
 
   private cached(): BenchmarksPayload | null {
@@ -237,15 +285,26 @@ export class BenchmarkStore {
       const note = `Relevé impossible : ${(e as Error).message}.` + (old ? " Dernier relevé affiché." : "");
       return old ? { ...old, note } : this.empty(note);
     }
+    // Le catalogue Go illisible n'arrête pas le relevé : Claude et Gemini restent, et l'écran dit ce qui manque.
+    let goIds: string[] = [];
+    let note: string | null = null;
+    try {
+      goIds = await this.goCatalog();
+    } catch (e) {
+      note = `Catalogue d'OpenCode Go illisible (${(e as Error).message}) : ses modèles manquent.`;
+    }
     const payload: BenchmarksPayload = {
       schemaVersion: SCHEMA_VERSION,
       indexVersion: indexVersion ? `Artificial Analysis Intelligence Index v${indexVersion.replace(/^v/i, "")}` : "Artificial Analysis Intelligence Index",
       updatedAt: this.now(),
       source: "aa",
-      note: null,
+      note,
       keyConfigured: true,
-      entries: parseAaModels(models),
+      entries: parseAaModels(models, goIds),
     };
+    const vus = new Set(payload.entries.map((e) => e.goId));
+    const sans = goIds.filter((id) => !vus.has(id));
+    if (sans.length) payload.goSansChiffres = sans;
     try {
       mkdirSync(join(this.file, ".."), { recursive: true });
       writeFileSync(this.file, JSON.stringify(payload, null, 2), "utf8");

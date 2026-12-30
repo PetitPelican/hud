@@ -8,6 +8,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
+import { gitDuPoste } from "./programmes.ts";
 
 /** Ce qu'une session garde de sa copie isolée. */
 export type Worktree = {
@@ -27,7 +28,7 @@ type Out = { ok: boolean; out: string; err: string };
 /** git, sans jamais attendre une saisie : une demande de mot de passe échoue au lieu de bloquer le service. */
 function git(cwd: string, args: string[], timeout = 30000): Promise<Out> {
   return new Promise((resolve) => {
-    execFile("git", args, { cwd, timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } }, (err, stdout, stderr) => {
+    execFile(gitDuPoste(), args, { cwd, timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: String(stdout), err: String(stderr) });
     });
   });

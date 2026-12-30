@@ -1,5 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+// Avant tout composant : les feuilles à couches des composants ne doivent pas déclarer la leur les premières.
+import "./couches.css";
 import { App } from "./App.tsx";
 import { appliqueLargeurGardee } from "./components/RightPanelBar.tsx";
 import "./styles.css";

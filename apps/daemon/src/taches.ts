@@ -11,6 +11,9 @@ const UTILE = /"(backgroundTaskId|async_launched|persistent|task_type)"|task-not
 const PAGE_SERVIE = /(?:^|[\s/])(page\.py|live-server|http\.server)\b|\btailscale\s+serve\b|\b(?:npx|pnpm|yarn|bunx)\s+serve\b|\b(?:vite|next\s+dev|astro\s+dev|quarto\s+preview|dev:web)\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?dev\b/i;
 const ESSAI = /\b(essai\.sh|vitest|jest|pytest|xcodebuild|node\s+--test|npm\s+test)\b/i;
 
+/** La commande sert une page : elle reste allumée, personne n'en attend la fin. */
+export const sertUnePage = (cmd: string): boolean => PAGE_SERVIE.test(cmd) && !ESSAI.test(cmd);
+
 export class Taches {
   private appels = new Map<string, { title: string; serve: boolean }>();
   private ouvertes = new Map<string, Tache>();
@@ -34,7 +37,7 @@ export class Taches {
       if (b?.type === "tool_use" && LANCE.has(b.name)) {
         const cmd = String(b.input?.command ?? "");
         const dit = b.input?.description || cmd.split("\n")[0];
-        this.appels.set(b.id, { title: String(dit || "Tâche de fond").slice(0, 120), serve: b.name === "Bash" && PAGE_SERVIE.test(cmd) && !ESSAI.test(cmd) });
+        this.appels.set(b.id, { title: String(dit || "Tâche de fond").slice(0, 120), serve: b.name === "Bash" && sertUnePage(cmd) });
         // Les appels sans suite ne s'accumulent pas.
         if (this.appels.size > 200) this.appels.delete(this.appels.keys().next().value!);
       }

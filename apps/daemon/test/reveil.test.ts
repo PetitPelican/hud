@@ -17,7 +17,7 @@ const dire = (socketPath: string, corps: string, path = "/reveil") =>
     req.end(corps);
   });
 
-test("le réveil ne prend qu'un dossier et un numéro, sur une prise à soi seul", async (t) => {
+test("le réveil ne prend qu'un dossier et un numéro, sur une prise à soi seul", { skip: process.platform === "win32" && "prise locale : le service ne l'ouvre pas sous Windows" }, async (t) => {
   const prise = join(mkdtempSync(join(tmpdir(), "r-")), "reveil.sock");
   const vus: string[] = [];
   let etat: Reveil = "reveille";

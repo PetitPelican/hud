@@ -4,6 +4,7 @@ import type { PermissionOption } from "../../../../packages/protocol/src/index.t
 
 const LABEL: Record<string, { label: string; danger?: boolean }> = {
   "exit-plan-default": { label: "Approuver, et valider chaque modification" },
+  "exit-plan-accept-edits": { label: "Approuver, et accepter les modifications" },
   "exit-plan-auto": { label: "Approuver, en mode Auto" },
   "exit-plan-bypass": { label: "Approuver, sans aucune autorisation", danger: true },
   reject: { label: "Continuer à planifier" },

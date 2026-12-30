@@ -135,6 +135,35 @@ test("ranger à la main : pas sous soi-même ni sous sa fille ; supprimer la mè
   store.close();
 });
 
+test("déplacer une session emmène celles rangées sous elle, jusqu'aux petites-filles ; celles d'ailleurs restent", () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [projets] });
+  mgr.importClaudeApp(readClaudeApp(fauxClaude()));
+  const by = Object.fromEntries(mgr.list().map((s) => [s.title, s]));
+  const [qa, po, ops, cto] = ["ALPHA-QA", "ALPHA-PO", "ALPHA-OPS", "CTO"].map((t) => by[t]!.id) as [string, string, string, string];
+  const [a, b, c] = ["A", "B", "C"].map((n) => mgr.createSection(n).id) as [string, string, string];
+  for (const id of [qa, po, ops, cto]) mgr.place(id, { sectionId: null });
+  mgr.place(po, { parentId: qa });
+  mgr.place(ops, { parentId: po });
+  mgr.place(cto, { parentId: qa, sectionId: c }); // rangée ailleurs exprès : sa mère ne l'emmène pas
+  const ou = () => [qa, po, ops, cto].map((id) => mgr.get(id)!.sectionId);
+  const vues: string[] = [];
+  mgr.on("session", (s) => vues.push(s.id));
+  mgr.place(qa, { sectionId: a });
+  assert.deepEqual(ou(), [a, a, a, c]);
+  assert.deepEqual(new Set(vues), new Set([qa, po, ops]), "l'écran apprend chaque déplacement");
+  // Une fille déplacée seule part avec les siennes, pas avec sa mère.
+  mgr.place(po, { sectionId: b });
+  assert.deepEqual(ou(), [a, b, b, c]);
+  mgr.place(po, { sectionId: a });
+  mgr.place(qa, { sectionId: null });
+  assert.deepEqual(ou(), [null, null, null, c]);
+  // Détacher ne range rien ailleurs.
+  mgr.place(po, { parentId: null });
+  assert.deepEqual(ou(), [null, null, null, c]);
+  store.close();
+});
+
 test("une session reprise : sa conversation d'avant vient au fil une fois, avant le premier message", async () => {
   const FAKE = join(import.meta.dirname, "fake-agent.mjs");
   const store = new Store(":memory:");
@@ -225,10 +254,12 @@ test("par le service : sections, rangement d'une session, reprise à blanc puis 
   try {
     assert.equal((await fetch(base + "/api/sections")).status, 401);
     const look = await call("POST", "/api/import/claude-app", { look: true });
-    assert.deepEqual(look.json, { sections: ["PC", "Projets"], sessions: 5, linked: 3 });
+    assert.deepEqual(look.json, { sections: ["PC", "Projets"], sessions: 5, linked: 3, nouvelles: 4 });
     assert.equal(mgr.list().length, 0); // à blanc : rien n'a bougé
     const done = await call("POST", "/api/import/claude-app", {});
     assert.equal(done.json.created, 4);
+    // Une session d'un dossier refusé n'est jamais reprise : la proposer encore serait une promesse vide.
+    assert.equal((await call("POST", "/api/import/claude-app", { look: true })).json.nouvelles, 0, "ce qui est dans HUD n'est plus à reprendre");
     const boot = await call("GET", "/api/bootstrap");
     assert.equal(boot.json.sections.length, 2);
     const s = await call("POST", "/api/sections", { name: "Nouvelle" });

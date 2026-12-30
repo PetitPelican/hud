@@ -9,7 +9,7 @@ import { FuseV1Options, FuseVersion, flipFuses } from "@electron/fuses";
 import { packager } from "@electron/packager";
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { closure } from "./deps.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -24,8 +24,9 @@ rmSync(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 mkdirSync(stage, { recursive: true });
 
 // ── nos fichiers ────────────────────────────────────────────────────────
-for (const dossier of [["apps", "desktop", "src"], ["apps", "desktop", "assets"], ["apps", "daemon", "src"], ["apps", "web", "dist"], ["packages", "protocol", "src"]]) {
-  cpSync(join(root, ...dossier), join(stage, ...dossier), { recursive: true });
+for (const dossier of [["apps", "desktop", "src"], ["apps", "desktop", "assets"], ["apps", "daemon", "src"], ["apps", "web", "dist"], ["packages", "protocol", "src"], ["packages", "guide"]]) {
+  // Le banc de mesure du guide et ses questions servent à écrire l'aide, pas à l'app.
+  cpSync(join(root, ...dossier), join(stage, ...dossier), { recursive: true, filter: (f) => !/^(mesure\.py|questions(-montrer)?\.json)$/.test(basename(f)) });
 }
 const desktop = lire(join(root, "apps", "desktop", "package.json"));
 const daemon = lire(join(root, "apps", "daemon", "package.json"));
@@ -56,7 +57,7 @@ writeFileSync(
 const iconPath =
   process.platform === "darwin" && existsSync(join(root, "apps", "desktop", "assets", "icon.icns"))
     ? join(root, "apps", "desktop", "assets", "icon.icns")
-    : join(root, "apps", "desktop", "assets", process.platform === "darwin" ? "icon.png" : "icon.ico");
+    : join(root, "apps", "desktop", "assets", "inline", process.platform === "darwin" ? "icon.png" : "icon.ico"); // le logo par défaut
 
 // ── l'application ───────────────────────────────────────────────────────
 const [done] = await packager({

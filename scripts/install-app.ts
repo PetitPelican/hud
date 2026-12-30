@@ -15,10 +15,11 @@
 // été remplacé (mesuré le 20/12 : fichiers installés plus vieux que le build). Le journal dit
 // où elle s'arrête, et la fin compare les fichiers copiés à ceux du build.
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { dataDir, portDuService } from "../apps/daemon/src/config.ts";
 import { verifierRepos } from "../apps/desktop/src/garde-install.ts";
+import { arretDesNotres, echanger, preparer, ranger } from "../apps/desktop/src/remplacer.ts";
 
 const NOM = "HUD";
 const retirer = process.argv.includes("--remove");
@@ -59,7 +60,7 @@ const lanceurDe = (dir: string) => join(dir, "resources", "app", "apps", "deskto
 function poserRaccourcis(): boolean {
   const q = (x: string) => "'" + x.replace(/'/g, "''") + "'";
   const conhost = join(process.env.WINDIR ?? "C:\\Windows", "System32", "conhost.exe");
-  const icone = join(cible, "resources", "app", "apps", "desktop", "assets", "icon.ico");
+  const icone = join(cible, "resources", "app", "apps", "desktop", "assets", "inline", "icon.ico"); // le logo par défaut ; un autre choix est reporté ensuite par le veilleur
   const lignes = ["$w = New-Object -ComObject WScript.Shell"];
   for (const r of raccourcis(NOM)) {
     const args = ["--headless", `"${process.execPath}"`, `"${lanceurDe(cible)}"`, ...r.args].join(" ");
@@ -76,12 +77,12 @@ function estLeNotre(dir: string, nom: string): boolean {
 }
 
 /**
- * Arrête une installation (son service par son lanceur, puis son programme), et la retire avec ses raccourcis si on
- * le demande. `siRepos` : le service juge lui-même, au moment de s'arrêter, qu'aucune session ne travaille ni
+ * Arrête une installation (son service par son lanceur, puis son programme) ; `retrait` : la retire aussi, avec ses
+ * raccourcis. `siRepos` : le service juge lui-même, au moment de s'arrêter, qu'aucune session ne travaille ni
  * n'attend l'humain ; s'il refuse, rien n'est arrêté et `false` revient (audit du CTO, 22/12 : un tour pouvait
  * partir entre le contrôle du repos et l'arrêt).
  */
-async function arreter(dir: string, nom: string, avecRaccourcis: boolean, siRepos = false): Promise<boolean> {
+async function arreter(dir: string, nom: string, retrait: boolean, siRepos = false): Promise<boolean> {
   const exe = join(dir, `${nom}.exe`);
   if (!existsSync(exe)) return true;
   // Une application en marche tient ses fichiers : on lui demande de s'arrêter, service compris —
@@ -92,16 +93,17 @@ async function arreter(dir: string, nom: string, avecRaccourcis: boolean, siRepo
   }
   spawnSync(exe, ["--quit"], { stdio: "ignore", windowsHide: true, timeout: 20000 });
   // Le veilleur d'icône (icone-fenetre.ps1) et tout lanceur résiduel tiennent un verrou sur le dossier tant que la fenêtre Edge est ouverte.
-  const killHolders = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${dir.replace(/'/g, "''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
-  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", killHolders], { stdio: "ignore", windowsHide: true, timeout: 10000 });
+  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", arretDesNotres(dir)], { stdio: "ignore", windowsHide: true, timeout: 20000 });
   await new Promise((r) => setTimeout(r, 400));
   for (let i = 0; i < 40; i++) {
     const vivants = execFileSync("tasklist", ["/FI", `IMAGENAME eq ${nom}.exe`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
     if (!vivants.includes(`${nom}.exe`)) break;
     await new Promise((r) => setTimeout(r, 250));
   }
-  if (avecRaccourcis) for (const r of raccourcis(nom)) rmSync(join(menu, r.nom + ".lnk"), { force: true });
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  if (retrait) {
+    for (const r of raccourcis(nom)) rmSync(join(menu, r.nom + ".lnk"), { force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
   return true;
 }
 
@@ -132,6 +134,16 @@ if (!repos.ok) {
 if (repos.actives.length && forcer) {
   console.warn(`attention : --force passé avec ${repos.actives.length} session(s) non au repos`);
 }
+// La nouvelle d'abord, copiée à côté et vérifiée, pendant que l'ancienne tourne : sans build ou sans place, rien ne s'arrête.
+if (!retirer) {
+  try {
+    preparer(source, cible, `${NOM}.exe`);
+    journal("nouvelle application copiée à côté, identique au build");
+  } catch (e) {
+    journal(`refus : ${(e as Error).message}`);
+    throw e;
+  }
+}
 const ancienne = join(local, "Programs", ANCIEN);
 if (existsSync(join(ancienne, `${ANCIEN}.exe`)) && estLeNotre(ancienne, ANCIEN)) {
   await arreter(ancienne, ANCIEN, true);
@@ -140,19 +152,21 @@ if (existsSync(join(ancienne, `${ANCIEN}.exe`)) && estLeNotre(ancienne, ANCIEN))
 journal("arrêt de l'installation en place");
 if (!(await arreter(cible, NOM, retirer, !forcer))) {
   journal("refus : une session s'est mise au travail juste avant l'arrêt ; le service a refusé, rien n'est touché");
+  ranger(cible);
   console.error("installation refusée : une session s'est mise au travail juste avant l'arrêt ; rien n'a été touché");
   process.exit(1);
 }
-journal(`installation en place arrêtée${existsSync(cible) ? " — son dossier est encore là" : ", dossier retiré"}`);
+journal("installation en place arrêtée");
 
 if (retirer) {
   console.log(`application retirée de ${cible} (les données du service sont gardées)`);
 } else {
-  if (!existsSync(join(source, `${NOM}.exe`))) {
-    journal("refus : l'application n'est pas fabriquée");
-    throw new Error("l'application n'est pas fabriquée : npm run app:build");
+  try {
+    await echanger(cible, `${NOM}.exe`);
+  } catch (e) {
+    journal(`ÉCHEC : ${(e as Error).message}`);
+    throw e;
   }
-  cpSync(source, cible, { recursive: true });
   // La preuve : les sources du service installées sont celles du build.
   const temoin = join("resources", "app", "apps", "daemon", "src", "server.ts");
   const pareil = existsSync(join(cible, temoin)) && readFileSync(join(cible, temoin)).equals(readFileSync(join(source, temoin)));
@@ -161,6 +175,7 @@ if (retirer) {
     console.error(`la copie n'a pas remplacé ${temoin} : installation à refaire`);
     process.exit(1);
   }
+  if (!ranger(cible)) journal("l'ancienne application est encore tenue par un programme : elle partira à la prochaine installation");
   const ok = poserRaccourcis();
   console.log(`application installée dans ${cible}`);
   console.log(ok ? `raccourcis « ${NOM} » et « Arrêter ${NOM} » posés au menu Démarrer` : `raccourcis non posés : lance « node ${lanceurDe(cible)} » à la main`);

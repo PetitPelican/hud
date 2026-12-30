@@ -21,9 +21,21 @@ export const RELAY_SCRIPT = join(import.meta.dirname, "relay-mcp.ts");
 /** D'où vient un message que l'humain n'a pas écrit : une autre session. */
 export type From = { id: string; title: string; kind: "report" | "message" };
 
+/** Les balises qui disent à un agent qui lui parle : HUD, le programme de l'agent, une autre session. */
+const BALISES = /<(?=\s*\/?\s*(?:message-de-session|rapport-de-session|system-reminder|hud-preferences|handoff-agent|reprise-conversation|tour-hors-hud|auto-compact)\b)/gi;
+
+/**
+ * Un texte venu d'une autre session ne peut ni fermer sa balise, ni en ouvrir une : la suite passerait pour les mots
+ * de l'humain (audit d'Archi, 28/12, M2). Le signe d'ouverture devient « ‹ », le reste se lit tel quel.
+ */
+export const sansBalises = (text: string): string => text.replace(BALISES, "‹");
+
 /** Le texte tel que l'agent le reçoit : balisé, pour qu'il sache qui parle. */
 export function wrapFor(from: From, text: string): string {
   const tag = from.kind === "report" ? "rapport-de-session" : "message-de-session";
-  const name = from.title.replace(/["<>]/g, "");
-  return `<${tag} nom="${name}" id="${from.id}">\n${text}\n</${tag}>`;
+  const name = from.title.replace(/["<>\r\n]/g, "");
+  return `<${tag} nom="${name}" id="${from.id}">\n${sansBalises(text)}\n</${tag}>`;
 }
+
+/** Le refus d'une « information » entre agents (l'humain, 29/12) : un message réveille toujours ; ce qui n'appelle rien s'écrit en note. */
+export const PAS_D_INFORMATION = `Une information ne se poste pas : elle réveillerait l'agent pour un tour. Écris-la en note, il la lira à son prochain message : harnais note "<agent>" "<texte>"`;

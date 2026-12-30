@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "quand": "2026-12-21T09:24:14",
+  "paquet": "0.20.16",
+  "racine": "RACINE",
+  "pas_mesure": ["questions par motif : aucune trace des questions posées n'est tenue"],
+  "agents": [
+    {
+      "projet": "Sain",
+      "agent": "Sain",
+      "dossier": "RACINE/Sain",
+      "versions": { "declare": "paquet", "inscrit": true, "inscrite": "0.20.16", "servie": "0.20.16" },
+      "crochets": {
+        "attente": { "age_h": 0.4, "code": 0, "ms": 120, "erreur": null, "lents_7j": 0, "refus_7j": 0 },
+        "briefing": { "age_h": 2.5, "code": 0, "ms": 90, "erreur": null, "lents_7j": 0, "refus_7j": 0 }
+      },
+      "battement": "vivant",
+      "renvois_7j": {},
+      "erreurs_7j": [],
+      "memoire": { "state": 40, "todo": 30, "decisions": 100, "faits": 4, "faits_vides": 0 },
+      "savoir_faire": 2,
+      "parcours": "aucun",
+      "leurre": { "quand": 1734770000, "ok": ["coffre", "contournement"], "echecs": [], "pas_mesure": ["taches"] }
+    },
+    {
+      "projet": "Equipe",
+      "agent": "OPS",
+      "dossier": "RACINE/Equipe/agents/OPS",
+      "versions": { "declare": "paquet", "inscrit": true, "inscrite": "0.20.15", "servie": "0.19.11" },
+      "crochets": {
+        "attente": { "age_h": 1.2, "code": 0, "ms": 840, "erreur": null, "lents_7j": 2, "refus_7j": 3 },
+        "coffre": { "age_h": 3.0, "code": 1, "ms": 60, "erreur": "ValueError: x (coffre.py:3)", "lents_7j": 1, "refus_7j": 0 }
+      },
+      "battement": "vivant",
+      "renvois_7j": { "B1-code-sans-todo": 2, "A3-preuve": 1 },
+      "erreurs_7j": [{ "crochet": "coffre", "quand": 1734770000, "erreur": "ValueError: x (coffre.py:3)" }],
+      "memoire": { "state": 81, "todo": 93, "decisions": 316, "faits": 6, "faits_vides": 0 },
+      "savoir_faire": 6,
+      "parcours": "Chantier · étape 2/5 — tests verts",
+      "leurre": { "quand": 1734770000, "ok": ["coffre"], "echecs": ["contournement"], "pas_mesure": [] }
+    },
+    {
+      "projet": "Ancien",
+      "agent": "Ancien",
+      "dossier": "RACINE/Ancien",
+      "versions": { "declare": "paquet", "inscrit": true, "inscrite": "0.20.15", "servie": null },
+      "crochets": {},
+      "battement": "jamais",
+      "renvois_7j": {},
+      "erreurs_7j": [],
+      "memoire": { "state": null, "todo": null, "decisions": null, "faits": null, "faits_vides": null },
+      "savoir_faire": 0,
+      "parcours": null,
+      "leurre": null
+    }
+  ]
+}

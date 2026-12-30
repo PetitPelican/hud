@@ -1,9 +1,12 @@
 // Barre d'onglets commune en tête du panneau de droite :
-// bascule en un clic entre Détails (suivi/parcours), Fichiers (arborescence),
-// Modifications (diff Git) et Terminal — façon barre droite Claude Desktop.
+// bascule en un clic entre Suivi, Fichiers (arborescence), Modifications (diff),
+// Git, Terminal et Backlog. Des pictogrammes : le nom paraît au survol et au clavier.
 import { useState } from "react";
+import { D, Trait } from "./Pictos.tsx";
+import "../git.css";
 import { bornePanneau, CLE_LARGEUR, lisLargeur, VAR_LARGEUR } from "../lib/largeur.ts";
-import { useStore, type Panel } from "../lib/store.ts";
+import { usePick, useStore, type Panel } from "../lib/store.ts";
+import { pastille } from "../lib/questions.ts";
 
 /** La largeur du panneau de droite sur grand écran : la même pour Suivi, Fichiers, Diff et Terminal, pour qu'il ne bouge pas quand on change de section. Réglée à la souris (variable CSS posée sur la page), sinon celle d'origine. */
 export const LARGEUR_PANNEAU = "lg:w-[var(--panneau-w,min(26rem,36vw))] lg:max-w-[70vw]";
@@ -68,35 +71,21 @@ export function PoigneePanneau() {
   );
 }
 
-const RIGHT_TABS: { id: Exclude<Panel, null | "file">; label: string; title: string; icon: string }[] = [
-  {
-    id: "rail",
-    label: "Suivi",
-    title: "Suivi, parcours, contexte et résultats",
-    icon: "M3 4.5h10M3 8h7M3 11.5h5",
-  },
-  {
-    id: "files",
-    label: "Fichiers",
-    title: "Explorateur de fichiers (Ctrl+Maj+F)",
-    icon: "M2.5 4h4l1.4 1.6h5.6v6.9h-11V4z",
-  },
-  {
-    id: "diff",
-    label: "Diff",
-    title: "Modifications Git (Ctrl+Maj+D)",
-    icon: "M4.5 3.5v9M2.5 6h4M9.5 6h4M9.5 10h4",
-  },
-  {
-    id: "terminal",
-    label: "Terminal",
-    title: "Terminal intégré (Ctrl+`)",
-    icon: "M3 4.5 6.5 8 3 11.5M8 11.5h5",
-  },
+/** `aide` : l'identifiant que l'aide de l'app sait montrer. */
+const RIGHT_TABS: { id: Exclude<Panel, null | "file">; label: string; trace: string; aide?: string; epais?: number }[] = [
+  { id: "rail", label: "Suivi", aide: "suivi", trace: "M2.6 4.2l1.1 1.1 1.9-2.2M8 4.3h5.4M2.6 10.4l1.1 1.1 1.9-2.2M8 10.5h5.4" },
+  { id: "files", label: "Fichiers", aide: "fichiers", trace: "M2.2 12.8V3.4h4l1.5 1.8h6.1v7.6z" },
+  { id: "diff", label: "Modifications", aide: "modifications", trace: "M4 2.4h5.2L12.4 5.6v8H4zM8.2 6v3.4M6.5 7.7h3.4M6.5 11.3h3.4" },
+  { id: "git", label: "Git", aide: "git", trace: "M4.8 5.4v5.2M11.4 6.6c0 2.6-6.6 1.6-6.6 4M3.2 3.8a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M3.2 12.2a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M9.8 5a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0" },
+  { id: "terminal", label: "Terminal", aide: "terminal", trace: "M2 3h12v10H2zM4.8 6l2 2-2 2M8.4 10.2h2.8" },
+  { id: "backlog", label: "Backlog", aide: "backlog", trace: "M2.5 9.5 4.2 3.5h7.6l1.7 6v3h-11zM2.5 9.5h3.2l.8 1.5h3l.8-1.5h3.2", epais: 1.5 },
 ];
 
 export function RightPanelBar({ active, onClose }: { active: Exclude<Panel, null | "file">; onClose: () => void }) {
-  const { set, activeId, openTerminal, terminals } = useStore();
+  const { set, voirParallele, activeId, openTerminal, terminals } = usePick("set", "voirParallele", "activeId", "openTerminal", "terminals");
+
+  // Le point de l'onglet Backlog : ambre tant que l'agent attend, gris quand tout est de côté.
+  const point = useStore((s) => pastille((activeId && s.timelines[activeId]?.asks) || [], s.sentAsks));
 
   const pick = (id: Exclude<Panel, null | "file">) => {
     if (id === "terminal" && activeId) {
@@ -106,44 +95,25 @@ export function RightPanelBar({ active, onClose }: { active: Exclude<Panel, null
         return;
       }
     }
-    set({ panel: id });
+    // « Suivi », sur le détail d'un sous-agent : retour au suivi.
+    if (id === "rail") voirParallele(null);
+    else set({ panel: id });
   };
 
   return (
-    <div className="bar flex shrink-0 items-center gap-1 border-b border-line px-2 py-2">
-      <div role="tablist" aria-label="Panneaux de droite" className="flex min-w-0 flex-1 items-center gap-0.5">
-        {RIGHT_TABS.map((t) => {
-          const on = active === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              title={t.title}
-              onClick={() => pick(t.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-2xs font-medium transition-all ${
-                on
-                  ? "border border-transparent bg-sel text-accent-text"
-                  : "border border-transparent text-muted hover:bg-hover hover:text-ink"
-              }`}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden className="shrink-0">
-                <path d={t.icon} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <span className="truncate">{t.label}</span>
-            </button>
-          );
-        })}
+    <div className="bar flex h-14 shrink-0 items-center gap-0.5 border-b border-line pr-2 pl-2.5">
+      <div role="tablist" aria-label="Panneaux de droite" className="go">
+        {RIGHT_TABS.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={active === t.id} aria-label={t.id === "backlog" && point ? `Backlog : ${point === "attend" ? "une question attend ta réponse" : "des questions mises de côté"}` : t.label} data-n={t.label} data-aide={t.aide} onClick={() => pick(t.id)}>
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={t.epais ?? 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d={t.trace} />
+            </svg>
+            {t.id === "backlog" && point && <i aria-hidden className={`absolute right-1.5 top-1 h-2 w-2 rounded-full ${point === "attend" ? "bg-accent" : "bg-muted"}`} />}
+          </button>
+        ))}
       </div>
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Fermer le panneau de droite"
-        title="Fermer"
-        className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink"
-      >
-        ×
+      <button type="button" onClick={onClose} aria-label="Fermer la barre" title="Fermer" className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink max-sm:h-9 max-sm:w-9">
+        <Trait d={D.non} />
       </button>
     </div>
   );

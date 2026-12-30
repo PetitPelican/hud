@@ -10,6 +10,9 @@
 // Antigravity : son serveur ACP annonce ses façons de se connecter (`oauth-personal`,
 // Google) ; une session qui s'ouvre dit qu'il est connecté. Pas mesuré : la
 // connexion elle-même (le poste l'était déjà).
+// OpenCode (mesuré le 28/12/2026, version 2.6.7) : `auth list --format json` rend les comptes connectés (nom et
+// adresse, jamais le jeton) ; `auth login opencode --method device`, sans terminal, écrit une page et un code, puis
+// attend qu'on les valide, depuis n'importe quel appareil. Jamais `auth export`, qui imprime les identifiants.
 //
 // Le cockpit ne lit ni ne garde aucun jeton : le code collé passe à la commande
 // et nulle part ailleurs.
@@ -27,6 +30,8 @@ type Command = () => { ok: true; cmd: AgentCommand } | { ok: false; reason: stri
 export type AccountsOptions = {
   claude: Command;
   antigravity: Command;
+  /** Absent : OpenCode ne se montre pas. */
+  opencode?: Command;
   /** Où Antigravity ouvre sa session de contrôle. */
   dir: string;
   timeoutMs?: number;
@@ -35,7 +40,7 @@ export type AccountsOptions = {
   now?: () => number;
 };
 
-const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Antigravity" };
+const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" };
 // « claude.ai » : ce que la commande dit d'un compte de forfait (mesuré le 10/12/2026, forfait Team).
 const METHODS: Record<string, string> = { claudeai: "forfait Claude", "claude.ai": "forfait Claude", console: "console Anthropic (facturée à l'usage)", oauth_token: "jeton de compte", api_key: "clé d'API", none: "" };
 
@@ -107,6 +112,34 @@ export function readAntigravityLoginStatus(out: string): { connected: boolean; e
   return null;
 }
 
+/** Les couleurs, le curseur et les filets que la commande d'OpenCode dessine, même sans terminal. */
+const sansDecor = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/^[\s┌│└◇◒◐◓◑●■▲]+/gm, "");
+
+/** Lit `opencode auth list --format json` : les comptes OpenCode connectés ; `null` si la sortie ne se lit pas. */
+export function readOpencodeAccounts(out: string): { id: string; label: string | null; method: string | null }[] | null {
+  const i = out.indexOf("[");
+  if (i < 0) return null;
+  try {
+    const l = JSON.parse(out.slice(i, out.lastIndexOf("]") + 1)) as { id?: unknown; connections?: unknown }[];
+    if (!Array.isArray(l)) return null;
+    const c = l.find((x) => x?.id === "opencode")?.connections;
+    return (Array.isArray(c) ? (c as { id?: unknown; label?: unknown; method?: unknown }[]) : []).map((x) => ({
+      id: typeof x.id === "string" ? x.id : "",
+      label: typeof x.label === "string" && x.label.trim() ? x.label.trim() : null,
+      method: x.method === "oauth" ? "compte OpenCode" : x.method === "key" ? "clé d'API" : null,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** La page et le code que `auth login --method device` écrit. */
+export function readOpencodeDevice(out: string): { url: string; code: string | null } | null {
+  const t = sansDecor(out);
+  const url = /https:\/\/\S+(?=\s)/.exec(t)?.[0];
+  return url ? { url, code: /Enter code:\s*(\S+)/i.exec(t)?.[1] ?? null } : null;
+}
+
 /** La dernière ligne lisible d'une sortie : ce qu'on montre quand ça échoue. */
 function lastLine(out: string): string {
   const lines = out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^https?:\/\//.test(l));
@@ -134,12 +167,27 @@ export class Accounts {
   }
 
   /**
-   * L'état des deux agents ; `fresh` refait la vérification, sinon on garde le
+   * L'état des agents ; `fresh` refait la vérification, sinon on garde le
    * dernier relevé cinq minutes (vérifier Antigravity ouvre une session chez lui).
    */
   async list(fresh = false): Promise<AccountState[]> {
     const old = (p: ProviderId) => this.now() - this.states.get(p)!.checkedAt > 5 * 60_000;
-    return Promise.all((["claude", "antigravity"] as const).map((p) => (fresh || !this.states.has(p) || old(p) ? this.check(p) : Promise.resolve(this.view(p)))));
+    return Promise.all((["claude", "antigravity", ...(this.opts.opencode ? (["opencode"] as const) : [])] as ProviderId[]).map((p) => (fresh || !this.states.has(p) || old(p) ? this.check(p) : Promise.resolve(this.view(p)))));
+  }
+
+  /**
+   * Ce qu'on sait déjà, sans faire attendre celui qui demande : le dernier relevé, même ancien, se refait
+   * derrière. Un agent jamais relevé a `attente` pour répondre ; passé ce délai, il manque à la liste.
+   */
+  async connus(attente = 1500): Promise<AccountState[]> {
+    const releve = this.list().catch((e: unknown) => console.warn("comptes : relevé manqué :", e));
+    const attendus = 2 + (this.opts.opencode ? 1 : 0);
+    if (this.states.size < attendus) {
+      let t: NodeJS.Timeout | undefined;
+      await Promise.race([releve, new Promise((ok) => (t = setTimeout(ok, attente)))]);
+      clearTimeout(t);
+    }
+    return [...this.states.keys()].map((p) => this.view(p));
   }
 
   /** L'état d'un seul agent, avec la même règle des cinq minutes que `list`. */
@@ -156,7 +204,7 @@ export class Accounts {
   check(p: ProviderId): Promise<AccountState> {
     let c = this.checking.get(p);
     if (!c) {
-      c = (p === "claude" ? this.checkClaude() : this.checkAntigravity())
+      c = (p === "claude" ? this.checkClaude() : p === "opencode" ? this.checkOpencode() : this.checkAntigravity())
         .then((s) => {
           this.states.set(p, s);
           return this.view(p);
@@ -196,6 +244,23 @@ export class Accounts {
       organization: s.connected ? (s.organization ?? meta.organization) : null,
       version,
     };
+  }
+
+  /** La commande d'OpenCode sans son mode protocole, pour ses gestes de compte. */
+  private opencode(): ReturnType<Command> {
+    const c = this.opts.opencode?.() ?? { ok: false as const, reason: "OpenCode n'est pas géré ici" };
+    return c.ok ? { ok: true, cmd: { ...c.cmd, args: c.cmd.args.filter((a) => a !== "acp") } } : c;
+  }
+
+  private async checkOpencode(): Promise<AccountState> {
+    const c = this.opencode();
+    if (!c.ok) return this.base("opencode", false, c.reason);
+    const [r, v] = await Promise.all([run(c.cmd, ["auth", "list", "--format", "json"], this.t()), run(c.cmd, ["--version"], this.t())]);
+    const version = /\d+\.\d+\.\d+/.exec(v.out)?.[0] ?? null;
+    const comptes = r.code === 0 ? readOpencodeAccounts(r.out) : null;
+    if (!comptes) return { ...this.base("opencode", true, "OpenCode n'a pas dit son état : " + (lastLine(sansDecor(r.out)) || "pas de réponse")), version };
+    const noms = comptes.map((x) => x.label).filter((x): x is string => Boolean(x));
+    return { ...this.base("opencode", true, null), connected: comptes.length > 0, method: comptes[0]?.method ?? null, email: noms.join(", ") || null, version };
   }
 
   private async checkAntigravity(): Promise<AccountState> {
@@ -241,6 +306,7 @@ export class Accounts {
     this.logins.set(p, login);
     login.timer = setTimeout(() => this.end(p, login, "failed", "La connexion n'a pas abouti à temps : relance-la."), this.opts.loginMs ?? 10 * 60_000);
     if (p === "claude") this.loginClaude(login);
+    else if (p === "opencode") this.loginOpencode(login);
     else this.loginAntigravity(login);
     return this.view(p);
   }
@@ -264,6 +330,8 @@ export class Accounts {
     if (this.logins.get("claude") !== login) return; // annulée pendant qu'on cherchait la commande
     const child = spawn(a.cmd.command, [...a.cmd.args, ...a.args], { env: a.cmd.env ?? process.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     login.child = child;
+    // La commande finie pendant qu'on lui donne le code : sa fin le dit, l'écriture ratée n'arrête pas le service.
+    child.stdin!.on("error", () => {});
     let out = "";
     const read = (d: Buffer) => {
       out += d;
@@ -274,6 +342,24 @@ export class Accounts {
     child.stderr!.on("data", read);
     child.on("error", (e) => this.end("claude", login, "failed", "La connexion n'a pas pu démarrer : " + e.message));
     child.on("close", (code) => this.end("claude", login, code === 0 ? "done" : "failed", code === 0 ? null : lastLine(out) || "La connexion s'est arrêtée sans aboutir."));
+  }
+
+  private loginOpencode(login: Login): void {
+    const c = this.opencode();
+    if (!c.ok) return this.end("opencode", login, "failed", c.reason);
+    login.state = { ...login.state, message: "OpenCode prépare sa page de connexion…" };
+    const child = spawn(c.cmd.command, [...c.cmd.args, "auth", "login", "opencode", "--method", "device"], { env: c.cmd.env ?? process.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    login.child = child;
+    let out = "";
+    const read = (d: Buffer) => {
+      out += d;
+      const page = login.state.url ? null : readOpencodeDevice(out);
+      if (page) login.state = { ...login.state, url: page.url, code: page.code, message: "Ouvre la page de connexion, sur l'appareil que tu veux" + (page.code ? `, et vérifie qu'elle montre le code ${page.code}.` : ".") };
+    };
+    child.stdout!.on("data", read);
+    child.stderr!.on("data", read);
+    child.on("error", (e) => this.end("opencode", login, "failed", "La connexion n'a pas pu démarrer : " + e.message));
+    child.on("close", (code) => this.end("opencode", login, code === 0 ? "done" : "failed", code === 0 ? null : "La connexion n'a pas abouti : " + (lastLine(sansDecor(out)) || "OpenCode s'est arrêté.")));
   }
 
   private loginAntigravity(login: Login): void {
@@ -302,7 +388,7 @@ export class Accounts {
   code(p: ProviderId, code: string): AccountState {
     const login = this.logins.get(p);
     const clean = code.trim();
-    if (!login || login.state.status !== "waiting" || !login.child?.stdin) throw new Error("aucune connexion n'attend de code");
+    if (!login || login.state.status !== "waiting" || !login.state.acceptsCode || !login.child?.stdin) throw new Error("aucune connexion n'attend de code");
     if (!clean || clean.length > 2000 || /\s/.test(clean)) throw new Error("ce code ne se lit pas : colle-le tel que la page le donne");
     login.child.stdin.write(clean + "\n");
     login.state = { ...login.state, message: "Code transmis, vérification en cours…" };
@@ -335,6 +421,19 @@ export class Accounts {
       } finally {
         conn.close();
         await Promise.race([conn.done, new Promise((r) => setTimeout(r, 2500))]);
+      }
+      return this.check(p);
+    }
+    if (p === "opencode") {
+      const c = this.opencode();
+      if (!c.ok) throw new Error(c.reason);
+      const l = await run(c.cmd, ["auth", "list", "--format", "json"], this.t());
+      const comptes = readOpencodeAccounts(l.out);
+      if (!comptes) throw new Error("La déconnexion a échoué : OpenCode n'a pas dit quels comptes sont connectés");
+      // L'identifiant de chaque compte est donné : sans lui, la commande ouvre un choix dans un terminal.
+      for (const x of comptes) {
+        const r = await run(c.cmd, ["auth", "logout", "opencode", x.id], this.t());
+        if (r.code !== 0) throw new Error("La déconnexion a échoué : " + (lastLine(sansDecor(r.out)) || "sans message"));
       }
       return this.check(p);
     }

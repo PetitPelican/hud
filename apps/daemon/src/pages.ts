@@ -20,7 +20,7 @@ const MARKDOWN = /\.(?:md|markdown)$/i;
 type Tool = { kind: string; status: string; path: string | null; publishes: boolean };
 
 /** Le fichier qu'une publication d'artefact met en ligne : la page d'entrée. */
-function published(title: unknown, input: any): string | null {
+export function published(title: unknown, input: any): string | null {
   const path =
     title === "Artifact"
       ? input?.file_path
@@ -30,7 +30,7 @@ function published(title: unknown, input: any): string | null {
   return typeof path === "string" && path ? path : null;
 }
 
-const LINK = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+/;
+export const LINK = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+/;
 
 const PAGE = /\.html?$/i;
 
@@ -55,6 +55,11 @@ export function written(rows: Iterable<{ id: string; type: string; payload: stri
     try {
       p = JSON.parse(r.payload);
     } catch {
+      continue;
+    }
+    // Un fichier montré par l'agent (`show_artifact`) est une page au même titre qu'un fichier écrit.
+    if (r.type === "artifact") {
+      if (p && typeof p.path === "string" && p.path) done(r.id, p.path);
       continue;
     }
     if (!p || typeof p.toolCallId !== "string") continue;

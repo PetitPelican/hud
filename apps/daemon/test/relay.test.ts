@@ -241,7 +241,7 @@ test("le serveur d'outils parle MCP et relaie au service, refus compris", async 
     assert.equal((await ask(1, "initialize", { protocolVersion: "2025-06-18" })).result.serverInfo.name, "cockpit");
     child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const tools = (await ask(2, "tools/list")).result.tools.map((t: { name: string }) => t.name);
-    assert.deepEqual(tools, ["list_sessions", "start_session", "send_message"]);
+    assert.deepEqual(tools, ["list_sessions", "start_session", "show_artifact", "send_message"]);
     const list = await ask(3, "tools/call", { name: "list_sessions", arguments: {} });
     assert.match(list.result.content[0].text, /"relation": "fille"/);
     assert.doesNotMatch(list.result.content[0].text, /sœur/); // une session sans mère n'a pas de sœurs
@@ -252,6 +252,17 @@ test("le serveur d'outils parle MCP et relaie au service, refus compris", async 
   } finally {
     child.kill();
   }
+});
+
+test("une information ne se poste pas : le relais la refuse, dit où l'écrire, et l'autre agent n'est pas réveillé", async () => {
+  const { mere, fille } = await famille();
+  const envoi = (corps: object) => fetch(base + "/api/relay/send", { method: "POST", headers: { authorization: `Bearer ${relayToken(TOKEN, fille)}`, "x-cockpit-session": fille, "content-type": "application/json" }, body: JSON.stringify({ to: mere, message: "pour ton information", ...corps }) });
+  const refus = await envoi({ information: true });
+  assert.equal(refus.status, 400);
+  assert.match(((await refus.json()) as { error: string }).error, /réveillerait l'agent.*harnais note "<agent>" "<texte>"/);
+  assert.equal(said(mere).length, 0, "rien n'est arrivé chez l'autre agent");
+  assert.equal((await envoi({ information: false })).status, 200, "sans l'option, c'est un message : il part");
+  await until(() => said(mere).length === 1);
 });
 
 test("file en pause chez la destinataire : l'envoyeuse apprend que son message attend", async () => {

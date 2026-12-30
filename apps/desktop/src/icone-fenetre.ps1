@@ -7,19 +7,31 @@
 # les images du .ico à la taille exacte que Windows attend, et on la repose si
 # Edge la remplace.
 #
-#   pwsh -File icone-fenetre.ps1 -Ico <chemin du .ico> [-Titre HUD] [-Attente 30]
+# Le logo choisi dans les réglages (le contour ou l'inline) est gardé par le
+# service dans -Reglage : le veilleur le relit chaque seconde, pose l'icône de
+# cette version à la fenêtre et la reporte sur les raccourcis de HUD (menu
+# Démarrer, barre des tâches, bureau) qui portent l'une de ses deux icônes.
+# Demande de l'humain, 28/12 : « le faire changer de partout ».
+#
+#   pwsh -File icone-fenetre.ps1 -Ico <.ico du contour> [-IcoInline <.ico de l'inline>] [-Reglage <apparence.json>] [-Titre HUD] [-Attente 30]
 #
 # Un seul veilleur à la fois (verrou nommé) ; il s'arrête quand plus aucune
-# fenêtre de HUD n'est ouverte. Rien d'écrit sur le disque.
+# fenêtre de HUD n'est ouverte. Il n'écrit que les raccourcis à changer.
 param(
   [Parameter(Mandatory)] [string]$Ico,
+  [string]$IcoInline = "",
+  [string]$Reglage = "",
   [string]$Titre = "HUD",
-  [int]$Attente = 30
+  [int]$Attente = 30,
+  [string[]]$DossiersRaccourcis = @(), # où chercher les raccourcis ; par défaut le menu Démarrer, le bureau, la barre des tâches
+  [string]$NomVerrou = "Local\HUD-icone-fenetre"
 )
 $ErrorActionPreference = "Stop"
 if (-not (Test-Path -LiteralPath $Ico)) { exit 2 }
+$Ico = [System.IO.Path]::GetFullPath($Ico)
+if ($IcoInline -and (Test-Path -LiteralPath $IcoInline)) { $IcoInline = [System.IO.Path]::GetFullPath($IcoInline) } else { $IcoInline = "" }
 
-$verrou = New-Object System.Threading.Mutex($false, "Local\HUD-icone-fenetre")
+$verrou = New-Object System.Threading.Mutex($false, $NomVerrou)
 if (-not $verrou.WaitOne(0)) { exit 0 } # un autre veilleur tient déjà les fenêtres
 
 Add-Type @"
@@ -37,6 +49,10 @@ public static class HudIcone {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode)] static extern void SHChangeNotify(int e, uint f, string a, IntPtr b);
+
+  /** Dit à l'explorateur qu'un raccourci a changé d'icône (SHCNE_UPDATEITEM, SHCNF_PATHW). */
+  public static void Change(string chemin) { SHChangeNotify(0x2000, 0x5, chemin, IntPtr.Zero); }
 
   /** Les fenêtres visibles d'Edge (classe Chrome_WidgetWin_1) qui portent exactement ce titre. */
   public static List<IntPtr> Fenetres(string titre) {
@@ -78,14 +94,65 @@ public static class HudIcone {
 }
 "@
 
+# Le .ico de la version choisie : le contour si l'humain l'a choisi, l'inline sinon (le défaut depuis le 29/12).
+# Un contour gardé sans « choisi » est l'ancien défaut, pas un choix : même règle que le service (apparence.ts).
+$script:vuLe = $null
+$script:choisi = $IcoInline
+function Choisi {
+  if (-not $IcoInline) { return $Ico }
+  if (-not $Reglage) { return $IcoInline }
+  try {
+    $f = Get-Item -LiteralPath $Reglage -ErrorAction Stop
+    if ($f.LastWriteTimeUtc -ne $script:vuLe) {
+      $script:vuLe = $f.LastWriteTimeUtc
+      $r = Get-Content -LiteralPath $Reglage -Raw | ConvertFrom-Json
+      $script:choisi = if ($r.logo -eq "large" -and $r.choisi -eq $true) { $Ico } else { $IcoInline }
+    }
+  } catch {
+    $script:vuLe = $null; $script:choisi = $IcoInline # pas de réglage (jamais choisi) ou illisible : le défaut
+  }
+  return $script:choisi
+}
+
+# Les raccourcis de HUD : ceux qui portent l'une de ses deux icônes, et eux seuls, prennent celle de la version choisie.
+function Raccourcis([string]$voulu) {
+  if (-not $IcoInline) { return }
+  $dossiers = if ($DossiersRaccourcis.Count) { $DossiersRaccourcis } else { @(
+    [Environment]::GetFolderPath("Programs"),
+    [Environment]::GetFolderPath("Desktop"),
+    (Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
+  ) }
+  $dossiers = $dossiers | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+  $w = New-Object -ComObject WScript.Shell
+  foreach ($d in $dossiers) {
+    foreach ($lnk in Get-ChildItem -LiteralPath $d -Filter *.lnk -File -ErrorAction SilentlyContinue) {
+      try {
+        $s = $w.CreateShortcut($lnk.FullName)
+        $porte = ($s.IconLocation -replace ',-?\d+$', '')
+        if (-not $porte) { continue }
+        $porte = [System.IO.Path]::GetFullPath($porte)
+        $nous = ($porte -ieq $Ico) -or ($porte -ieq $IcoInline)
+        if ($nous -and -not ($porte -ieq $voulu)) {
+          $s.IconLocation = "$voulu,0"
+          $s.Save()
+          [HudIcone]::Change($lnk.FullName)
+        }
+      } catch { } # un raccourci qu'on ne peut lire ni écrire reste tel quel ; la fenêtre, elle, change
+    }
+  }
+}
+
 $debut = Get-Date
 $vu = $false
 $absent = 0
+$pose = $null
 while ($true) {
+  $voulu = Choisi
+  if ($voulu -ne $pose) { Raccourcis $voulu; $pose = $voulu }
   $fenetres = [HudIcone]::Fenetres($Titre)
   if ($fenetres.Count -gt 0) {
     $vu = $true; $absent = 0
-    foreach ($h in $fenetres) { [void][HudIcone]::Tiens($h, $Ico) }
+    foreach ($h in $fenetres) { [void][HudIcone]::Tiens($h, $voulu) }
   } elseif ($vu) {
     # la page recharge parfois : on laisse quelques secondes avant de conclure qu'elle est fermée
     if (++$absent -ge 5) { break }

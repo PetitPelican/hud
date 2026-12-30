@@ -29,8 +29,8 @@ self.addEventListener("push", (e) => {
       body: typeof m.body === "string" ? m.body : "Un agent a besoin de toi.",
       tag: typeof m.tag === "string" && m.tag ? m.tag : "cockpit",
       renotify: true,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      icon: "/logo/inline/icon-192.png",
+      badge: "/logo/inline/icon-192.png",
       data: { sessionId: typeof m.sessionId === "string" ? m.sessionId : null },
     })
   );

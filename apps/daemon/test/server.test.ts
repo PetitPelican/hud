@@ -3,11 +3,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { FastifyInstance } from "fastify";
+import { findPython } from "../src/harnais.ts";
 import { buildServer } from "../src/server.ts";
 import { SessionManager } from "../src/sessions.ts";
 import { Store } from "../src/store.ts";
@@ -392,11 +393,142 @@ test("subscribe avec batch: true renvoie le rejeu groupé en lots `events` avant
   assert.equal(done.lastSeq, 10);
   const batches = b.got.filter((m) => m.type === "events") as Extract<ServerMessage, { type: "events" }>[];
   assert.equal(batches.length, 1, "tous les événements rejoués partent dans un seul lot");
-  assert.deepEqual(batches[0]!.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  // Le rejeu est condensé : les deux bouts de la réponse (8 et 9) n'en font qu'un, au rang du dernier. Aucun texte ne se perd.
+  assert.deepEqual(batches[0]!.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6, 7, 9, 10]);
+  const texte = (l: ServerMessage[]) => l.flatMap((m) => (m.type === "event" ? [m.event] : m.type === "events" ? m.events : [])).filter((e) => e.type === "assistant_text_delta").map((e) => (e.payload as { text: string }).text).join("");
+  assert.ok(texte(a.got).length > 0);
+  assert.equal(texte(b.got), texte(a.got), "le texte rejoué est celui reçu en direct");
   assert.equal(b.got.filter((m) => m.type === "event").length, 0, "aucun envoi événement par événement en mode lot");
   b.ws.close();
 });
 
+test("la santé du parc se relève par /api/harnais/sante, avec le jeton, sur la racine de l'atelier", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  // Le faux paquet vit hors de la racine pour ne pas devenir un « projet » des autres essais.
+  const paquet = mkdtempSync(join(tmpdir(), "cockpit-srv-paquet-"));
+  const prev = process.env.HUD_HARNAIS_ROOT;
+  try {
+    mkdirSync(join(paquet, "py"));
+    mkdirSync(join(paquet, ".claude-plugin"));
+    writeFileSync(join(paquet, ".claude-plugin", "plugin.json"), JSON.stringify({ version: "0.21.0" }));
+    const fixture = join(import.meta.dirname, "fixtures", "mesure-format1.json");
+    writeFileSync(
+      join(paquet, "py", "main.py"),
+      [
+        "import json, sys",
+        "a = sys.argv[1:]",
+        'assert a[:2] == ["mesure", "--json"], a',
+        `m = json.load(open(${JSON.stringify(fixture)}, encoding="utf-8"))`,
+        'm["racine"] = a[a.index("--racine") + 1]',
+        "print(json.dumps(m))",
+        "",
+      ].join("\n"),
+    );
+    process.env.HUD_HARNAIS_ROOT = paquet;
+    assert.equal((await fetch(`http://${base}/api/harnais/sante`)).status, 401);
+    const r = await fetch(`http://${base}/api/harnais/sante`, { headers: auth });
+    assert.equal(r.status, 200);
+    const body = (await r.json()) as any;
+    assert.equal(body.etat, "ok", body.error);
+    assert.equal(body.version, "0.21.0");
+    assert.equal(body.racine, dir);
+    assert.equal(body.mesure.racine, dir);
+    assert.equal(body.mesure.agents.length, 3);
+
+    // Paquet d'avant la mesure : un état « ancien » explicite, toujours en 200, jamais une liste vide.
+    writeFileSync(join(paquet, "py", "main.py"), 'import sys\nsys.stderr.write("harnais : sous-commande inconnue\\n")\n');
+    const old = (await (await fetch(`http://${base}/api/harnais/sante`, { headers: auth })).json()) as any;
+    assert.equal(old.etat, "ancien");
+    assert.equal(old.mesure, null);
+    assert.match(old.error, /0\.21/);
+  } finally {
+    if (prev === undefined) delete process.env.HUD_HARNAIS_ROOT;
+    else process.env.HUD_HARNAIS_ROOT = prev;
+    rmSync(paquet, { recursive: true, force: true });
+  }
+});
+
+test("Monitoring : lire ne lance rien, une vérification hors liste est refusée, un écart ne part que sur son clic et une seule fois", async (t) => {
+  if (!findPython()) return t.skip("aucun Python 3 sur ce poste");
+  const paquet = mkdtempSync(join(tmpdir(), "cockpit-srv-verif-"));
+  const prev = process.env.HUD_HARNAIS_ROOT;
+  try {
+    const dossier = join(paquet, "verifications");
+    const journal = join(paquet, "appels.jsonl");
+    mkdirSync(join(paquet, "py"));
+    mkdirSync(join(paquet, ".claude-plugin"));
+    mkdirSync(dossier);
+    writeFileSync(join(paquet, ".claude-plugin", "plugin.json"), JSON.stringify({ version: "1.0.0" }));
+    const liste = [{ numero: 1, nom: "versions", libelle: "Versions", frequence_h: 24, livree: true, duree_max_s: 30 }];
+    const res = {
+      numero: 1,
+      nom: "versions",
+      etat: "mauvais",
+      quand: "2026-12-22T14:05:00+01:00",
+      duree_s: 1,
+      paquet: "1.0.0",
+      claude_code: null,
+      ecarts: [{ agent: "Projet", constat: "sert la 0.9.4", geste: "relancer au repos", destinataire: "agent" }],
+      pas_mesure: [],
+    };
+    writeFileSync(join(dossier, "versions.json"), JSON.stringify(res));
+    writeFileSync(
+      join(paquet, "py", "main.py"),
+      [
+        "import json, sys",
+        "a = sys.argv[1:]",
+        `open(${JSON.stringify(journal)}, "a", encoding="utf-8").write(json.dumps(a) + "\\n")`,
+        `if a == ["verifie", "--liste", "--json"]: print(${JSON.stringify(JSON.stringify(liste))})`,
+        `elif a == ["verifie", "--dossier"]: print(${JSON.stringify(dossier)})`,
+        `elif a == ["verifie", "versions", "--json"]: print(open(${JSON.stringify(join(dossier, "versions.json"))}, encoding="utf-8").read())`,
+        "else: sys.exit(2)",
+        "",
+      ].join("\n"),
+    );
+    process.env.HUD_HARNAIS_ROOT = paquet;
+    const s = (await (await fetch(`http://${base}/api/sessions`, { method: "POST", headers: auth, body: JSON.stringify({ provider: "claude", cwd: join(dir, "Projet") }) })).json()) as any;
+    const w = open();
+    await w.ready;
+    w.say({ type: "subscribe", sessionId: s.id, lastSeq: 0 });
+    await w.until((m) => m.type === "replay_done");
+
+    assert.equal((await fetch(`http://${base}/api/harnais/verifications`)).status, 401);
+    const rep = (await (await fetch(`http://${base}/api/harnais/verifications`, { headers: auth })).json()) as any;
+    assert.equal(rep.etat, "ok", rep.error);
+    assert.equal(rep.resultats.versions.etat, "mauvais");
+    assert.equal(rep.cibles.versions[0].sessionId, s.id);
+    const lus = readFileSync(journal, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => (JSON.parse(l) as string[]).join(" "));
+    assert.ok(
+      lus.every((l) => l === "verifie --liste --json" || l === "verifie --dossier"),
+      "lire ne lance rien",
+    );
+
+    const post = (path: string, body: unknown = {}) => fetch(`http://${base}${path}`, { method: "POST", headers: auth, body: JSON.stringify(body) });
+    assert.equal((await post("/api/harnais/verifications/regles/lancer")).status, 400, "hors liste");
+    assert.equal((await post("/api/harnais/verifications/..%2Fversions/lancer")).status, 400);
+    const lance = await post("/api/harnais/verifications/versions/lancer");
+    assert.equal(lance.status, 200);
+    assert.equal(((await lance.json()) as any).resultat.nom, "versions");
+    assert.ok(!w.got.some(isEvent("user_message")), "lancer n'envoie rien à un agent");
+
+    assert.equal((await post("/api/harnais/verifications/versions/ecarts/0/envoyer", { quand: "2026-12-21T00:00:00+01:00" })).status, 409, "autre résultat");
+    const env = await post("/api/harnais/verifications/versions/ecarts/0/envoyer", { quand: res.quand });
+    assert.equal(env.status, 200);
+    const msg = (await w.until(isEvent("user_message"))) as any;
+    assert.match(msg.event.payload.text, /sert la 0\.9\.4/);
+    assert.equal((await post("/api/harnais/verifications/versions/ecarts/0/envoyer", { quand: res.quand })).status, 409, "une seule fois");
+    const apres = (await (await fetch(`http://${base}/api/harnais/verifications`, { headers: auth })).json()) as any;
+    assert.ok(apres.envois.versions["0"].at > 0);
+    w.ws.close();
+  } finally {
+    if (prev === undefined) delete process.env.HUD_HARNAIS_ROOT;
+    else process.env.HUD_HARNAIS_ROOT = prev;
+    rmSync(paquet, { recursive: true, force: true });
+  }
+});
 // Audit du CTO, 22/12 : la fiche du harnais d'un agent lisait n'importe quel dossier du poste.
 test("la fiche du harnais d'un agent ne lit que sous les dossiers autorisés", async () => {
   const dehors = mkdtempSync(join(tmpdir(), "cockpit-dehors-"));

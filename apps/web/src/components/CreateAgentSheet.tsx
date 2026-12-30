@@ -4,10 +4,16 @@
 // support du triptyque projet (PO · QA · OPS), et séparation Super-outils vs Capacités.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROVIDER } from "./Composer.tsx";
+import { Marque } from "./Marque.tsx";
 import { Select } from "./Select.tsx";
+import { gardesDe } from "../lib/gardes.ts";
 import { toolVisual } from "../lib/harnaisVisuals.ts";
 import { commandeDeBase, partagerOutils } from "../lib/commandes.ts";
-import { useStore } from "../lib/store.ts";
+import { usePick, useStore } from "../lib/store.ts";
+import { aUnAgent } from "../lib/aide-logique.ts";
+import { PrerequisPoste } from "./aide/PrerequisPoste.tsx";
+import { useAide } from "../lib/aide.ts";
+import { cleanFolderName, DEFAULT_TRIPTYQUE, membresEquipe, workflowsDe } from "../lib/creation.ts";
 import type { CreateAgentResult, HarnaisProfileSheet, ProviderId, TeamMemberSpec } from "../../../../packages/protocol/src/index.ts";
 
 const ROLE_INFO: Record<TeamMemberSpec["role"], { label: string; color: string; desc: string }> = {
@@ -16,12 +22,6 @@ const ROLE_INFO: Record<TeamMemberSpec["role"], { label: string; color: string; 
   ops: { label: "OPS · Production", color: "#22c55e", desc: "Code, infrastructure et seul autorisé en Production (avec accord)." },
   nxt: { label: "NXT · Futur", color: "#a78bfa", desc: "Préparation des prochaines versions et chantiers d'exploration." },
 };
-
-const DEFAULT_TRIPTYQUE: TeamMemberSpec[] = [
-  { name: "PO", role: "po" },
-  { name: "QA", role: "qa" },
-  { name: "OPS", role: "ops" },
-];
 
 type DomainId = "all" | "tech" | "data" | "design" | "conseil";
 
@@ -74,27 +74,22 @@ function Bascule({ on }: { on: boolean }) {
   );
 }
 
-function cleanFolderName(raw: string): string {
-  return raw
-    .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/^\.+/, "")
-    .slice(0, 64);
-}
-
 export function CreateAgentSheet() {
-  const { harnais, loadHarnais, createAgent, openAgentSession, openTeamSessions, projects, providers, draftProvider, set } = useStore();
+  const premier = useStore((s) => !aUnAgent(s.sessions));
+  const { harnais, loadHarnais, createAgent, openAgentSession, openTeamSessions, projects, providers, draftProvider, set } = usePick("harnais", "loadHarnais", "createAgent", "openAgentSession", "openTeamSessions", "projects", "providers", "draftProvider", "set");
+  // Venu de « Tous les réglages » de l'aide : ce qu'elle proposait est déjà là.
+  const [propose] = useState(() => useAide.getState().prerempli);
+  useEffect(() => useAide.setState({ prerempli: null }), []);
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [mode, setMode] = useState<"solo" | "team_project" | "team_member">("solo");
-  const [name, setName] = useState("");
+  const [mode, setMode] = useState<"solo" | "team_project" | "team_member">(propose?.forme === "equipe" ? "team_project" : "solo");
+  const [name, setName] = useState(propose?.nom ?? "");
   const [teamPrefix, setTeamPrefix] = useState("");
   const [prefixTouched, setPrefixTouched] = useState(false);
   const [locationKind, setLocationKind] = useState<"root" | "existing">("root");
   const [parentDir, setParentDir] = useState("");
   const [subFolder, setSubFolder] = useState("");
   const [provider, setProvider] = useState<ProviderId>(draftProvider);
-  const [cap, setCap] = useState("");
+  const [cap, setCap] = useState(propose?.objectif ?? "");
   const [teamMembers, setTeamMembers] = useState<TeamMemberSpec[]>(DEFAULT_TRIPTYQUE);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("dev");
   const [domainFilter, setDomainFilter] = useState<DomainId>("all");
@@ -197,11 +192,16 @@ export function CreateAgentSheet() {
     setSelectedProfileId(p.id);
     setHarnaisProfil(p.harnaisProfil);
     setEnabledTools(p.recommendedTools);
-    const wf = new Set<string>(["parcours"]);
-    if (/^(bi|pbi|viz)$/i.test(p.id)) wf.add("pbi");
-    if (/^(qa|designer|dev|editeur)$/i.test(p.id)) wf.add("ecart");
-    setEnabledWorkflows(Array.from(wf));
+    setEnabledWorkflows(workflowsDe(p.id));
   };
+
+  const [aReporter, setAReporter] = useState(propose?.forme === "seul" ? propose.profil : "");
+  useEffect(() => {
+    const fiche = profiles.find((p) => p.id === aReporter);
+    if (!fiche) return;
+    applyProfile(fiche);
+    setAReporter("");
+  }, [profiles, aReporter]);
 
   const toggleTool = (id: string) => {
     setEnabledTools((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
@@ -271,36 +271,15 @@ export function CreateAgentSheet() {
       return;
     }
     if (mode === "team_project" && res.createdAgents.length > 0) {
-      const pref = teamPrefix.trim();
-      const shortOf = (raw: string) => {
-        const idx = raw.lastIndexOf(" · ");
-        return (idx >= 0 ? raw.slice(idx + 3) : raw).trim();
-      };
-      const isQa = (a: { name: string; role: string | null }) => (a.role ?? "").toLowerCase() === "qa" || shortOf(a.name).toUpperCase() === "QA";
-      const hasQa = res.createdAgents.some(isQa);
-      // Ordre d'équipe : QA en tête (parent), puis PO, puis OPS, puis le reste.
-      const rank = (a: { name: string; role: string | null }) => {
-        const r = (a.role ?? "").toLowerCase();
-        const s = shortOf(a.name).toUpperCase();
-        if (r === "qa" || s === "QA") return 0;
-        if (r === "po" || s === "PO") return 1;
-        if (r === "ops" || s === "OPS") return 2;
-        return 3;
-      };
-      const sorted = [...res.createdAgents].sort((a, b) => rank(a) - rank(b));
-      const members = sorted.map((a, idx) => ({
-        cwd: a.cwd,
-        title: `${pref}${shortOf(a.name)}`,
-        isParent: hasQa ? isQa(a) : idx === 0,
-      }));
-      const openErr = await openTeamSessions(members, provider);
+      const members = membresEquipe(res.createdAgents, teamPrefix);
+      const openErr = await openTeamSessions(members, provider, propose?.premier_message);
       setBusy(false);
       if (openErr) setError(openErr);
       return;
     }
     const first = res.createdAgents[0];
     const openTarget = first ? { cwd: first.cwd, title: first.name } : { cwd: res.cwd, title: name.trim() };
-    const openErr = await openAgentSession(openTarget.cwd, provider, openTarget.title);
+    const openErr = await openAgentSession(openTarget.cwd, provider, openTarget.title, propose?.premier_message);
     setBusy(false);
     if (openErr) {
       set({ notice: `Créé dans ${res.cwd}, mais ouverture impossible : ${openErr}`, sheet: null });
@@ -309,6 +288,8 @@ export function CreateAgentSheet() {
     } else {
       set({ notice: `Agent « ${name.trim()} » créé dans ${res.cwd} et ouvert.` });
     }
+    // Ce qui manque à son profil se dit, sans remplacer l'avis de création.
+    if (!openErr && res.profilManque) set({ notice: `Agent « ${name.trim()} » créé et ouvert. ${res.profilManque}` });
   };
 
   const totalBudgetMax = useMemo(() => toolTypes.reduce((s, t) => s + t.estimatedTokens, 0) || 45000, [toolTypes]);
@@ -365,6 +346,8 @@ export function CreateAgentSheet() {
     );
   };
 
+  // Tant que le poste n'est pas lu, on ne dit pas le paquet introuvable.
+  const gardes = gardesDe(provider, !harnais || harnais.version !== null);
   const canNext1 = Boolean(cleanFolderName(name) && effectiveParentDir);
 
   return (
@@ -380,7 +363,7 @@ export function CreateAgentSheet() {
           <div>
             <h2 className="text-base font-semibold">Créer un agent ou une équipe</h2>
             <p className="mt-0.5 text-xs text-muted">
-              Crée automatiquement le dossier neuf, la mémoire structurée, les consignes, les 17 gardes et le budget d'outils.
+              Crée automatiquement le dossier neuf, la mémoire structurée, les consignes et le budget d'outils. {gardes.phrase}
             </p>
           </div>
           <button type="button" onClick={close} aria-label="Fermer" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
@@ -389,6 +372,11 @@ export function CreateAgentSheet() {
             </svg>
           </button>
         </div>
+        {premier && (
+          <div className="shrink-0 px-5 pt-3">
+            <PrerequisPoste />
+          </div>
+        )}
 
         {/* Barre d'étapes visuelle */}
         <div className="grid shrink-0 grid-cols-3 gap-2 border-b border-line/70 bg-bg/50 px-5 py-2.5 text-xs">
@@ -497,8 +485,8 @@ export function CreateAgentSheet() {
 
                 <div className="space-y-1.5">
                   <span className="text-xs font-medium text-muted">Moteur IA au démarrage</span>
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-line bg-raised p-1">
-                    {(["claude", "antigravity"] as ProviderId[]).map((pid) => {
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-line bg-raised p-1">
+                    {(["claude", "antigravity", "opencode"] as ProviderId[]).map((pid) => {
                       const avail = providers.find((p) => p.id === pid)?.available ?? true;
                       return (
                         <button
@@ -510,7 +498,7 @@ export function CreateAgentSheet() {
                             provider === pid ? "bg-sel text-ink" : "text-muted hover:text-ink"
                           }`}
                         >
-                          <span className="h-2 w-2 rounded-full" style={{ background: PROVIDER[pid].dot }} />
+                          <Marque service={pid} />
                           {PROVIDER[pid].name}
                         </button>
                       );
@@ -652,6 +640,9 @@ export function CreateAgentSheet() {
                 <p className="mt-1 text-xs text-muted">
                   La racine porte la <strong>mémoire partagée</strong> et les <strong>règles communes</strong>. Chaque agent travaille dans son propre dossier isolé et ne peut pas modifier les fichiers des autres.
                 </p>
+                <p className="mt-2 text-xs text-muted">
+                  Ces agents naissent sans fiche de métier posée. Tu la choisis ensuite dans l'Atelier, sur la page de chaque agent : « Comment il travaille », ligne « Profil ».
+                </p>
 
                 <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
                   {teamMembers.map((m) => {
@@ -680,8 +671,8 @@ export function CreateAgentSheet() {
                   <p className="mt-1 text-muted">QA vérifie les livrables et centralise les questions pour t'éviter le bruit.</p>
                 </div>
                 <div className="rounded-xl border border-line/70 bg-raised/50 p-3 text-xs">
-                  <div className="font-medium text-ink">17 gardes actives</div>
-                  <p className="mt-1 text-muted">Secrets protégés, commits vérifiés et consignes partagées sur Claude comme sur Antigravity.</p>
+                  <div className="font-medium text-ink">{gardes.titre}</div>
+                  <p className="mt-1 text-muted">{gardes.phrase}</p>
                 </div>
               </div>
             </div>
@@ -924,7 +915,7 @@ export function CreateAgentSheet() {
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm text-ink">Créer aussi un pont AGENTS.md</span>
                     <span className="mt-0.5 block text-muted">
-                      Facultatif : le harnais injecte déjà CLAUDE.md dans Antigravity automatiquement. Utile pour ouvrir le projet dans Codex ou Cursor.
+                      Facultatif : la création ne branche pas le harnais dans Antigravity, ni ses gardes ni CLAUDE.md. Ce fichier renvoie vers CLAUDE.md, pour les outils qui lisent AGENTS.md.
                     </span>
                   </span>
                   <Bascule on={createAgentsMd} />

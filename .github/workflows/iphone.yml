@@ -1,0 +1,32 @@
+name: iPhone
+
+# L'app iPhone et iPad compile-t-elle encore ? Sans signature : rien n'est livré d'ici.
+on:
+  push:
+    branches: [main]
+    paths: ["apps/ios/**", ".github/workflows/iphone.yml"]
+  pull_request:
+    paths: ["apps/ios/**", ".github/workflows/iphone.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - name: Compiler pour le simulateur
+        working-directory: apps/ios
+        run: |
+          xcodegen generate
+          xcodebuild build -project HUD.xcodeproj -scheme HUD -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO

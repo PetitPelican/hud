@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MenuFichier } from "./MenuFichier.tsx";
 import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.tsx";
-import { useStore } from "../lib/store.ts";
+import { usePick } from "../lib/store.ts";
+import { useRelecture } from "../lib/relecture.ts";
 import { ancetres } from "../lib/visionneuse.ts";
 
 type Entry = { name: string; path: string; kind: "dir" | "file"; dimmed?: boolean };
@@ -20,7 +21,7 @@ function fileGlyph(name: string): string {
 }
 
 export function FilesPanel({ sessionId, tick }: { sessionId: string; tick: number }) {
-  const { tree, git, openFile, activeFile, set, arbo } = useStore();
+  const { tree, git, openFile, activeFile, set, arbo } = usePick("tree", "git", "openFile", "activeFile", "set", "arbo");
   const [query, setQuery] = useState("");
   const [dirs, setDirs] = useState<Record<string, Entry[]>>({});
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({});
@@ -48,22 +49,10 @@ export function FilesPanel({ sessionId, tick }: { sessionId: string; tick: numbe
     [sessionId, tree],
   );
 
-  // Charge la racine + l'état Git (pour les marqueurs M / +).
-  useEffect(() => {
-    setLoading(true);
-    void Promise.all([
-      loadDir(""),
-      git(sessionId)
-        .then((g) => {
-          const map: Record<string, string> = {};
-          for (const f of g?.files ?? []) {
-            map[f.path.replace(/\\/g, "/")] = f.status;
-          }
-          setGitMap(map);
-        })
-        .catch(() => setGitMap({})),
-    ]).finally(() => setLoading(false));
-  }, [sessionId, tick, loadDir, git]);
+  // La racine, puis l'état git (pour les marqueurs M / +), chacun à son rythme : git est le plus lent des deux.
+  useEffect(() => setLoading(true), [sessionId]);
+  useRelecture(sessionId, tick, () => loadDir(""), () => setLoading(false), 0);
+  useRelecture(sessionId, tick, () => git(sessionId), (g) => setGitMap(Object.fromEntries((g?.files ?? []).map((f) => [f.path.replace(/\\/g, "/"), f.status]))));
 
   // Recherche filtrée côté service quand on tape dans le champ.
   useEffect(() => {

@@ -34,6 +34,8 @@ test("file d'attente : pause sur session au repos, édition, réordonnancement, 
   const mgr = new SessionManager(store, { roots: [dir], command: faux });
   try {
     const s = await mgr.create({ provider: "claude", cwd: dir, title: "File" });
+    // Chaque message de l'humain est décoché : un par tour, c'est ce que cet essai éprouve.
+    mgr.on("event", (e: any) => e.type === "message_queued" && !e.payload.from && mgr.setQueuedTogether(e.sessionId, e.payload.queueId, false));
     // Mise en pause à l'arrêt : les messages s'empilent sans partir.
     mgr.pauseQueue(s.id, true);
     await mgr.prompt(s.id, "premier");
@@ -123,6 +125,40 @@ test("file d'attente : « envoyer maintenant » interrompt le tour en cours et p
   }
 });
 
+test("envoi immédiat (Ctrl+Entrée) : le message interrompt le tour et part avant la file ; au repos, il part comme un autre", async () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [dir], command: faux });
+  const partis = () => store.eventsSince(s.id, 0, "claude").filter((e) => e.type === "user_message").map((e) => (e.payload as any).text as string);
+  const s = await mgr.create({ provider: "claude", cwd: dir, title: "Immédiat" });
+  try {
+    await mgr.prompt(s.id, "lent");
+    await mgr.prompt(s.id, "apres-1");
+    const fini = waitFor(mgr, s.id, (e) => e.type === "turn_complete" && partis().includes("apres-1"));
+    await mgr.prompt(s.id, "urgent", [], undefined, "client-immediat-1", false, true);
+    await fini;
+    assert.equal(partis()[0], "lent");
+    assert.match(partis()[1]!, /urgent/);
+    assert.match(partis()[2]!, /apres-1/);
+    // Le même envoi répété par l'écran ne part pas deux fois, et n'interrompt rien.
+    await mgr.prompt(s.id, "urgent", [], undefined, "client-immediat-1", false, true);
+    assert.equal(partis().length, 3);
+    // Au repos : rien à interrompre, il part tout de suite.
+    const seul = waitFor(mgr, s.id, (e) => e.type === "turn_complete");
+    await mgr.prompt(s.id, "bonjour", [], undefined, "client-immediat-2", false, true);
+    await seul;
+    assert.equal(partis().length, 4);
+    // File en pause : comme l'éclair, l'envoi immédiat la relance.
+    mgr.pauseQueue(s.id, true);
+    const relance = waitFor(mgr, s.id, (e) => e.type === "turn_complete");
+    await mgr.prompt(s.id, "encore", [], undefined, "client-immediat-3", false, true);
+    await relance;
+    assert.match(partis()[4]!, /encore/);
+  } finally {
+    await mgr.shutdown();
+    store.close();
+  }
+});
+
 test("file d'attente : pause pendant un tour retient le message suivant à la fin du tour", async () => {
   const store = new Store(":memory:");
   const mgr = new SessionManager(store, { roots: [dir], command: faux });
@@ -205,17 +241,17 @@ test("file d'attente : modifier un message y ajoute et en retire des images, six
     const q = store.eventsSince(s.id, 0, "claude").find((e) => e.type === "message_queued")!.payload as any;
     const premiere = q.attachments[0].id as string;
 
-    mgr.editQueued(s.id, q.queueId, "deux images", [png]);
+    mgr.editQueued(s.id, q.queueId, "deux images", undefined, [png]);
     assert.equal(item().attachments.length, 2);
 
-    mgr.editQueued(s.id, q.queueId, "une seule", [], [premiere]);
+    mgr.editQueued(s.id, q.queueId, "une seule", undefined, [], [premiere]);
     assert.equal(item().attachments.length, 1);
     assert.equal(mgr.attachmentPath(s.id, premiere), null, "l'image retirée quitte le disque");
 
     // Refus : rien ne change, ni le texte ni les images.
-    assert.throws(() => mgr.editQueued(s.id, q.queueId, "trop", Array(6).fill(png)), /6 images/);
-    assert.throws(() => mgr.editQueued(s.id, q.queueId, "fausse", [{ mimeType: "image/png", data: "YWJj" }]), /image/);
-    assert.throws(() => mgr.editQueued(s.id, q.queueId, " ", [], [item().attachments[0].id]), /message vide/);
+    assert.throws(() => mgr.editQueued(s.id, q.queueId, "trop", undefined, Array(6).fill(png)), /6 images/);
+    assert.throws(() => mgr.editQueued(s.id, q.queueId, "fausse", undefined, [{ mimeType: "image/png", data: "YWJj" }]), /image/);
+    assert.throws(() => mgr.editQueued(s.id, q.queueId, " ", undefined, [], [item().attachments[0].id]), /message vide/);
     assert.equal(item().text, "une seule");
     assert.equal(readdirSync(join(pieces, s.id)).length, 1);
   } finally {
@@ -309,7 +345,7 @@ test("limite de quota : la file est préservée et mise en pause, puis resumeQuo
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(mgr.list().find((x) => x.id === sNoQueue.id)?.halted, "limit");
 
-    // Relance groupée de tous les agents arrêtés par quota : les 3 messages de s1 repartent dans l'ordre.
+    // Relance groupée de tous les agents arrêtés par quota : les 3 messages de s1, cochés, repartent ensemble et dans l'ordre.
     const completed: string[] = [];
     const doneAll = new Promise<void>((resolve, reject) => {
       const t = setTimeout(() => reject(new Error("timeout resumeQuotaStopped")), 10_000);
@@ -319,7 +355,7 @@ test("limite de quota : la file est préservée et mise en pause, puis resumeQuo
         if (ev.sessionId === s.id && ev.type === "user_message") completed.push(ev.payload.text);
         if (ev.sessionId === s.id && ev.type === "turn_complete") s1Turns++;
         if (ev.sessionId === sNoQueue.id && ev.type === "turn_complete") s2Turns++;
-        if (s1Turns >= 3 && s2Turns >= 1) {
+        if (s1Turns >= 1 && s2Turns >= 1) {
           clearTimeout(t);
           mgr.off("event", onEv);
           resolve();

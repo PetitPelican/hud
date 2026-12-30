@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
-import { tuerArbre } from "../src/arbre.ts";
+import { descendance, tuerArbre } from "../src/arbre.ts";
 
 const vivant = (pid: number) => {
   try {
@@ -27,4 +27,12 @@ test("arrêter un processus arrête aussi ses enfants", { skip: process.platform
   } finally {
     if (vivant(petit)) process.kill(petit);
   }
+});
+
+test("la descendance se lit dans la liste du système (Mac et Linux), sans tourner en rond", () => {
+  const ps = "    1     0\n   10     1\n   11    10\n   12    10\n   13    12\n   99     1\n    0     0\n";
+  assert.deepEqual(descendance(ps, 10), [11, 12, 13]);
+  assert.deepEqual(descendance(ps, 99), []);
+  assert.deepEqual(descendance("5 6\n6 5\n", 5), [6]);
+  assert.deepEqual(descendance("", 10), []);
 });

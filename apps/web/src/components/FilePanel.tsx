@@ -5,7 +5,8 @@
 import { useEffect, useState } from "react";
 import { Md } from "./Thread.tsx";
 import { fileSize, type FileView } from "../lib/files.ts";
-import { railByDefault, useStore } from "../lib/store.ts";
+import { adresseFenetre } from "../lib/liens.ts";
+import { railByDefault, usePick } from "../lib/store.ts";
 
 type State = { view: FileView } | { error: string } | null;
 
@@ -23,7 +24,7 @@ function readSavedWidth(): number {
 }
 
 export function FilePanel({ sessionId, path, tick }: { sessionId: string; path: string; tick: number }) {
-  const { file, set } = useStore();
+  const { file, set } = usePick("file", "set");
   const [state, setState] = useState<State>(null);
   // « Aperçu » montre la page ou le texte mis en forme ; « Source » montre ce que l'agent a écrit.
   const [source, setSource] = useState(false);
@@ -99,7 +100,7 @@ export function FilePanel({ sessionId, path, tick }: { sessionId: string; path: 
 
   const openPopout = () => {
     if (!view) return;
-    window.open(view.raw, "_blank", "noopener,noreferrer,width=1200,height=840");
+    window.open(adresseFenetre(view.raw, view.kind), "_blank", "noopener,noreferrer,width=1200,height=840");
   };
 
   return (

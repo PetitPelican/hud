@@ -1,11 +1,13 @@
 // Pont entre HUD et le paquet `harnais@atelier` :
 // découverte du paquet, lecture des outils/compétences/profils/parcours,
-// veilleur de répétitions en lecture seule et création guidée d'agents.
+// veilleur de répétitions et santé du parc en lecture seule, création guidée d'agents.
 import { tuerArbre } from "./arbre.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { ecrireReglages, lireReglages } from "./atomique.ts";
+import { lireFichePosee } from "./fiche-posee.ts";
 import { detectProfileClass } from "./profiles.ts";
 import type {
   AgentMemoryFile,
@@ -13,6 +15,7 @@ import type {
   CreateAgentRequest,
   CreateAgentResult,
   HarnaisAgentStatus,
+  HarnaisHealthReport,
   HarnaisHookEntry,
   HarnaisInstructionFile,
   HarnaisOverview,
@@ -30,6 +33,7 @@ import type {
   UpdateAgentToolsRequest,
   UpdateAgentToolsResult,
 } from "../../../packages/protocol/src/index.ts";
+import { HarnaisMesure, SauvegardeInventaire, type SauvegardeReport } from "../../../packages/protocol/src/index.ts";
 
 /** Catalogue des outils fournis par le paquet harnais (lecture et organisation). */
 const HARNAIS_TOOLS: HarnaisTool[] = [
@@ -115,20 +119,11 @@ const HARNAIS_TOOLS: HarnaisTool[] = [
     readOnly: false,
   },
   {
-    id: "maj",
-    name: "Mise à jour groupée du parc",
-    category: "maintenance",
-    command: "agents maj [--go] · harnais aligne",
-    summary: "Met à jour le harnais et les profils puis relance chaque agent au repos sans couper une question en attente.",
-    version: "0.20.13",
-    readOnly: false,
-  },
-  {
     id: "antigravity",
-    name: "Pont Antigravity (17 gardes + consignes)",
+    name: "Pont Antigravity (gardes + consignes)",
     category: "garde",
     command: "harnais antigravity-manifeste --go",
-    summary: "Traduit les 17 gardes du harnais et injecte automatiquement la hiérarchie CLAUDE.md dans Antigravity.",
+    summary: "Traduit les gardes du harnais et injecte automatiquement la hiérarchie CLAUDE.md dans Antigravity.",
     version: "0.20.13",
     readOnly: false,
   },
@@ -183,13 +178,13 @@ export const HARNAIS_TOOL_TYPES: HarnaisToolType[] = [
   { id: "sous-agents", label: "Sous-agents", description: "Déléguer une recherche ou sous-tâche en parallèle.", tools: ["Agent", "Task"], estimatedTokens: 1500, stackDependent: false, defaultEnabled: true },
   { id: "envoi de fichiers", label: "Envoi de fichiers", description: "Te remettre directement un fichier téléchargeable.", tools: ["SendUserFile"], estimatedTokens: 1000, stackDependent: false, defaultEnabled: true },
   { id: "navigateur", label: "Navigateur intégré", description: "Ouvrir et tester un site web dans un navigateur piloté.", tools: ["mcp__Claude_Browser"], estimatedTokens: 6800, stackDependent: false, defaultEnabled: false },
-  { id: "navigateur de l'utilisateur", label: "Navigateur utilisateur", description: "Piloter ton navigateur Chrome connecté.", tools: ["mcp__claude-in-chrome"], estimatedTokens: 4800, stackDependent: false, defaultEnabled: false },
-  { id: "pages publiées", label: "Pages & artefacts", description: "Créer et publier des artefacts hébergés (très lourd en contexte).", tools: ["Artifact", "ArtifactData", "ArtifactComments"], estimatedTokens: 15000, stackDependent: false, defaultEnabled: false },
-  { id: "sessions:ouvrir", label: "Ouvrir d'autres agents", description: "Démarrer de nouvelles sessions d'agents (rarement utile).", tools: ["mcp__ccd_session"], estimatedTokens: 2900, stackDependent: false, defaultEnabled: false },
+  { id: "navigateur de l'utilisateur", label: "Ton navigateur Chrome", description: "Piloter le navigateur où tu es connecté.", tools: ["mcp__claude-in-chrome"], estimatedTokens: 4800, stackDependent: false, defaultEnabled: false },
+  { id: "pages publiées", label: "Pages & artefacts", description: "Créer et publier des pages.", tools: ["Artifact", "ArtifactData", "ArtifactComments"], estimatedTokens: 15000, stackDependent: false, defaultEnabled: false },
+  { id: "sessions:ouvrir", label: "Ouvrir d'autres agents", description: "Démarrer d'autres sessions.", tools: ["mcp__ccd_session"], estimatedTokens: 2900, stackDependent: false, defaultEnabled: false },
   { id: "sessions:gérer", label: "Piloter d'autres agents", description: "Écrire à d'autres sessions ouvertes dans HUD.", tools: ["mcp__ccd_session_mgmt"], estimatedTokens: 2400, stackDependent: false, defaultEnabled: false },
-  { id: "terminal", label: "Terminal MCP", description: "Outil terminal supplémentaire (redondant si shell natif actif).", tools: ["mcp__terminal"], estimatedTokens: 1100, stackDependent: false, defaultEnabled: false },
-  { id: "schémas", label: "Schémas visuels", description: "Générer des diagrammes interactifs via MCP.", tools: ["mcp__visualize"], estimatedTokens: 1200, stackDependent: false, defaultEnabled: false },
-  { id: "shell du système", label: "PowerShell dédié", description: "Outil PowerShell dédié en plus du shell classique.", tools: ["PowerShell"], estimatedTokens: 2700, stackDependent: false, defaultEnabled: false },
+  { id: "terminal", label: "Terminal supplémentaire", description: "Utile seulement si le terminal habituel manque.", tools: ["mcp__terminal"], estimatedTokens: 1100, stackDependent: false, defaultEnabled: false },
+  { id: "schémas", label: "Schémas visuels", description: "Dessiner des schémas interactifs.", tools: ["mcp__visualize"], estimatedTokens: 1200, stackDependent: false, defaultEnabled: false },
+  { id: "shell du système", label: "PowerShell", description: "En plus du terminal habituel.", tools: ["PowerShell"], estimatedTokens: 2700, stackDependent: false, defaultEnabled: false },
   { id: "flux multi-agents", label: "Flux multi-agents", description: "Orchestrateur de scripts Workflow multi-agents.", tools: ["Workflow"], estimatedTokens: 1700, stackDependent: false, defaultEnabled: false },
   { id: "réveil programmé", label: "Réveil programmé", description: "Programmer des rappels ou vérifications périodiques.", tools: ["ScheduleWakeup"], estimatedTokens: 1400, stackDependent: false, defaultEnabled: false },
   { id: "suggestions", label: "Suggestions de plugins", description: "Rechercher et suggérer des extensions du marché.", tools: ["SuggestPluginInstall", "SearchPlugins", "SuggestSkills"], estimatedTokens: 1800, stackDependent: false, defaultEnabled: false },
@@ -283,21 +278,32 @@ const BUILTIN_PROFILES: HarnaisProfileSheet[] = [
   },
 ];
 
+/** Compare deux versions « 1.0.10 » partie par partie, en nombres (pas en texte : « 1.0.10 » > « 1.0.9 »). */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  const pb = b.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
 function isHarnaisDir(dir: string): boolean {
   return existsSync(join(dir, "py", "main.py")) && existsSync(join(dir, ".claude-plugin", "plugin.json"));
 }
 
-/** Cherche le dossier du paquet `harnais@atelier` sur la machine. */
-export function findHarnaisRoot(roots: string[]): string | null {
+/**
+ * Cherche le dossier du paquet `harnais@atelier` sur la machine : sa version sert de référence au parc.
+ * Ordre : `HUD_HARNAIS_ROOT` (désigné exprès), le clone du marché (ce que Claude Code sert), la plus haute
+ * version du cache, le paquet d'Antigravity, puis seulement une copie de travail `claude-harnais` près des
+ * racines. Une copie de travail passait avant le marché : restée en 0.20.16, elle montrait le parc entier
+ * en retard alors qu'il était en 1.0.0 (22/12).
+ */
+export function findHarnaisRoot(roots: string[], home: string = homedir()): string | null {
   const candidates: string[] = [];
   if (process.env.HUD_HARNAIS_ROOT) candidates.push(process.env.HUD_HARNAIS_ROOT);
-  for (const r of roots) {
-    const abs = resolve(r);
-    candidates.push(join(abs, "claude-harnais"));
-    candidates.push(join(dirname(abs), "claude-harnais"));
-  }
-  const home = homedir();
-  candidates.push(join(home, ".gemini", "config", "plugins", "harnais"));
+  candidates.push(join(home, ".claude", "plugins", "marketplaces", "atelier"));
   const cacheBase = join(home, ".claude", "plugins", "cache", "atelier", "harnais");
   if (existsSync(cacheBase)) {
     try {
@@ -308,6 +314,12 @@ export function findHarnaisRoot(roots: string[]): string | null {
     } catch {
       /* cache illisible */
     }
+  }
+  candidates.push(join(home, ".gemini", "config", "plugins", "harnais"));
+  for (const r of roots) {
+    const abs = resolve(r);
+    candidates.push(join(abs, "claude-harnais"));
+    candidates.push(join(dirname(abs), "claude-harnais"));
   }
   for (const c of candidates) {
     if (c && isHarnaisDir(c)) return resolve(c);
@@ -377,7 +389,7 @@ export function findProfilsDir(roots: string[]): string | null {
 export function runHarnais(
   harnaisRoot: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs?: number } = {},
+  opts: { cwd?: string; timeoutMs?: number; env?: Record<string, string> } = {},
 ): Promise<{ ok: boolean; code: number | null; stdout: string; stderr: string }> {
   const python = findPython();
   if (!python) {
@@ -394,6 +406,7 @@ export function runHarnais(
         ...(opts.cwd ? { CLAUDE_PROJECT_DIR: opts.cwd } : {}),
         PYTHONIOENCODING: "utf-8",
         PYTHONUTF8: "1",
+        ...opts.env,
       },
     });
     let stdout = "";
@@ -467,7 +480,7 @@ function parseFrontmatter(text: string): Record<string, string> {
   return out;
 }
 
-function readHarnaisVersion(harnaisRoot: string): string | null {
+export function readHarnaisVersion(harnaisRoot: string): string | null {
   try {
     const raw = JSON.parse(readFileSync(join(harnaisRoot, ".claude-plugin", "plugin.json"), "utf8")) as { version?: string };
     return typeof raw.version === "string" ? raw.version : null;
@@ -553,7 +566,7 @@ function cleanSummary(raw: string): string {
   return (lastSpace > 120 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\-–—]+$/, "") + "…";
 }
 
-function readProfileSheets(profilsDir: string | null): HarnaisProfileSheet[] {
+export function readProfileSheets(profilsDir: string | null): HarnaisProfileSheet[] {
   if (!profilsDir) return BUILTIN_PROFILES;
   const out: HarnaisProfileSheet[] = [];
   try {
@@ -618,11 +631,16 @@ function readProfileSheets(profilsDir: string | null): HarnaisProfileSheet[] {
   return out.length ? out : BUILTIN_PROFILES;
 }
 
-/** Lit la section `## Parcours — ...` dans la todo d'un agent. */
+/** Une étape telle qu'on la montre : sans son numéro ni les deux-points qui ouvrent ses détails. */
+const nomEtape = (t: string): string => t.replace(/^\d+[.)]\s+/, "").replace(/^\*\*(.+?)\*\*/, "$1").replace(/\s*:\s*$/, "").trim();
+
+/**
+ * Lit la section `## Parcours — ...` dans la todo d'un agent. L'étape en cours est celle marquée `[>]`, sinon la
+ * première `[~]` : le harnais écrit les deux, et ne lire que la première laissait le bandeau sur le titre du chantier.
+ */
 export function readParcours(cwd: string): HarnaisParcours | null {
   const candidates = [
     join(cwd, "brain", "mind", "todo.md"),
-    join(cwd, ".mind", "todo.md"),
     join(cwd, "todo.md"),
   ];
   // En équipe (`agents/<nom>`), la todo peut vivre dans `../../brain/mind/<nom>/todo.md`.
@@ -638,6 +656,7 @@ export function readParcours(cwd: string): HarnaisParcours | null {
       let title: string | null = null;
       let level = 0;
       let current: string | null = null;
+      let entamee: string | null = null;
       let done = 0;
       let total = 0;
       for (const line of lines) {
@@ -657,10 +676,11 @@ export function readParcours(cwd: string): HarnaisParcours | null {
         const mark = item[1]!;
         const text = item[2]!.split(/\s+—\s+sortie\s*:/i)[0]!.trim();
         if (mark === "x" || mark === "X") done++;
-        else if (mark === ">" && !current) current = text;
+        else if (mark === ">") current ??= nomEtape(text);
+        else if (mark === "~") entamee ??= nomEtape(text);
       }
       if (title !== null && total > 0) {
-        return { title, current, done, total };
+        return { title, current: current ?? entamee, done, total };
       }
     } catch {
       /* ignore */
@@ -698,7 +718,6 @@ export function inspectAgentHarnais(
   const abs = resolve(cwd);
   const hasMemory =
     existsSync(join(abs, "brain", "fact")) ||
-    existsSync(join(abs, ".fact")) ||
     existsSync(join(abs, "fact")) ||
     (basename(dirname(abs)).toLowerCase() === "agents" &&
       (existsSync(join(dirname(dirname(abs)), "brain", "fact")) || existsSync(join(dirname(dirname(abs)), "fact"))));
@@ -724,6 +743,16 @@ export function inspectAgentHarnais(
       /* ignore */
     }
   }
+  // Le réglage local d'un dossier l'emporte sur le partagé, comme pour Claude Code et pour la mise à jour du paquet.
+  const localPath = join(abs, ".claude", "settings.local.json");
+  if (existsSync(localPath)) {
+    try {
+      const local = (JSON.parse(readFileSync(localPath, "utf8")) as { enabledPlugins?: Record<string, boolean> }).enabledPlugins?.["harnais@atelier"];
+      if (typeof local === "boolean") harnaisDeclared = local;
+    } catch {
+      /* illisible : seul le réglage partagé compte */
+    }
+  }
   let profileName: string | null = null;
   if (hasClaudeMd) {
     try {
@@ -734,10 +763,12 @@ export function inspectAgentHarnais(
       /* ignore */
     }
   }
+  profileName = lireFichePosee(abs)?.profil ?? profileName;
   const key = abs.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const map = installedMap ?? readInstalledPlugins();
   const harnaisVersion = map.get(key) ?? null;
-  const upToDate = harnaisVersion && latestVersion ? harnaisVersion === latestVersion : null;
+  // En avance sur la référence (une version d'essai posée) n'est pas « en retard ».
+  const upToDate = harnaisVersion && latestVersion ? compareVersions(harnaisVersion, latestVersion) >= 0 : null;
   const savedTokensEstimate = deniedTools.reduce((sum, t) => sum + (TOOL_WEIGHTS[t] ?? 0), 0);
   return {
     name,
@@ -1332,16 +1363,14 @@ export function readAgentMemory(roots: string[], targetCwd: string): AgentMemory
     }
   }
 
-  // 2. Mémoire durable (brain/fact, .fact, ou fact/ en forme équipe déménagée)
+  // 2. Mémoire durable (brain/fact, ou fact/ en forme équipe déménagée)
   const localFact = existsSync(join(abs, "brain", "fact"))
     ? join(abs, "brain", "fact")
-    : existsSync(join(abs, ".fact"))
-      ? join(abs, ".fact")
-      : existsSync(join(abs, "fact"))
-        ? join(abs, "fact")
-        : null;
+    : existsSync(join(abs, "fact"))
+      ? join(abs, "fact")
+      : null;
   if (localFact) {
-    const label = localFact.endsWith(".fact") ? ".fact" : localFact.includes("brain") ? "brain/fact" : "fact";
+    const label = localFact === join(abs, "fact") ? "fact" : "brain/fact";
     scanMdDir(localFact, label, "fact", false, 3);
   }
   if (teamRoot) {
@@ -1351,16 +1380,13 @@ export function readAgentMemory(roots: string[], targetCwd: string): AgentMemory
     else if (existsSync(sharedRootFact)) scanMdDir(sharedRootFact, "équipe · fact", "fact", true, 3);
   }
 
-  // 3. Mémoire de travail (brain/mind, .mind, ou fichiers de travail directs d'un agent d'équipe)
+  // 3. Mémoire de travail (brain/mind, ou fichiers de travail directs d'un agent d'équipe)
   if (teamRoot) {
     const agentMind = join(teamRoot, "brain", "mind", agentName);
     if (existsSync(agentMind)) scanMdDir(agentMind, `brain/mind/${agentName}`, "mind", false, 3);
   }
-  const localMind = existsSync(join(abs, "brain", "mind")) ? join(abs, "brain", "mind") : existsSync(join(abs, ".mind")) ? join(abs, ".mind") : null;
-  if (localMind) {
-    const label = localMind.endsWith(".mind") ? ".mind" : "brain/mind";
-    scanMdDir(localMind, label, "mind", false, 3);
-  }
+  const localMind = join(abs, "brain", "mind");
+  if (existsSync(localMind)) scanMdDir(localMind, "brain/mind", "mind", false, 3);
   for (const name of ["todo.md", "etat.md", "operations.md", "notes.md", "memoire.md"]) {
     const p = join(abs, name);
     if (existsSync(p)) addFile(p, name, "mind", false);
@@ -1416,7 +1442,7 @@ export function getHarnaisOverview(roots: string[], projects: Project[]): Harnai
     agents,
     hooks,
     instructions,
-    guardsCount: hooks.filter((h) => h.source === "harnais").length || 17,
+    guardsCount: hooks.filter((h) => h.source === "harnais").length,
   };
 }
 
@@ -1467,6 +1493,106 @@ export async function runRepetitionsReport(
   } catch {
     return { available: true, days, scope, items: [], rawSummary: null, error: "Sortie JSON du veilleur illisible." };
   }
+}
+
+/** Délai de la mesure : elle lit tout l'atelier (une trentaine de secondes sur un parc de 36 agents). */
+export const HEALTH_TIMEOUT_MS = 120_000;
+
+const ANCIEN_PAQUET = "Le paquet installé ne sait pas encore mesurer (publier la 0.21).";
+
+// Une seule mesure à la fois par racine : un second « relever » attend la première au lieu d'en lancer une autre.
+const healthInFlight = new Map<string, Promise<HarnaisHealthReport>>();
+
+/**
+ * Relève la santé du parc (`harnais mesure --json --racine <atelier>`), en lecture seule.
+ * Ne rend jamais une liste vide sans dire pourquoi : paquet absent, paquet trop ancien
+ * pour mesurer, ou commande en échec ont chacun leur `etat`.
+ */
+export function runHealthReport(roots: string[], opts: { timeoutMs?: number } = {}): Promise<HarnaisHealthReport> {
+  // La racine de l'atelier est celle que HUD montre déjà pour ses agents (voir `getHarnaisOverview`).
+  const racine = roots.length ? resolve(roots[0]!) : null;
+  const key = racine ?? "";
+  const pending = healthInFlight.get(key);
+  if (pending) return pending;
+  const run = measureHealth(roots, racine, opts.timeoutMs ?? HEALTH_TIMEOUT_MS).finally(() => healthInFlight.delete(key));
+  healthInFlight.set(key, run);
+  return run;
+}
+
+async function measureHealth(roots: string[], racine: string | null, timeoutMs: number): Promise<HarnaisHealthReport> {
+  const harnaisRoot = findHarnaisRoot(roots);
+  if (!harnaisRoot) {
+    return { etat: "absent", version: null, racine, mesure: null, error: "Paquet harnais introuvable sur cette machine." };
+  }
+  const version = readHarnaisVersion(harnaisRoot);
+  if (!racine) {
+    return { etat: "erreur", version, racine, mesure: null, error: "Aucune racine d'atelier configurée." };
+  }
+  const res = await runHarnais(harnaisRoot, ["mesure", "--json", "--racine", racine], { cwd: racine, timeoutMs });
+  const stderr = stripAnsi(res.stderr);
+  // Le paquet ne bloque pas sur une sous-commande inconnue : il le dit sur stderr et sort en 0.
+  if (/sous-commande inconnue/i.test(stderr)) {
+    return { etat: "ancien", version, racine, mesure: null, error: ANCIEN_PAQUET };
+  }
+  if (res.code === null) {
+    return { etat: "erreur", version, racine, mesure: null, error: `Mesure interrompue : délai de ${Math.round(timeoutMs / 1000)} s dépassé.` };
+  }
+  if (!res.ok) {
+    return { etat: "erreur", version, racine, mesure: null, error: stderr || `La mesure a échoué (code ${res.code}).` };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(res.stdout);
+  } catch {
+    // Sortie vide ou en texte : ce paquet ne connaît pas `mesure --json`.
+    return { etat: "ancien", version, racine, mesure: null, error: ANCIEN_PAQUET };
+  }
+  const parsed = HarnaisMesure.safeParse(raw);
+  if (!parsed.success) {
+    const format = raw && typeof raw === "object" && "format" in raw ? String((raw as { format: unknown }).format) : "absent";
+    const first = parsed.error.issues[0];
+    const where = first ? ` (${first.path.join(".") || "racine"} : ${first.message})` : "";
+    return { etat: "erreur", version, racine, mesure: null, error: `Sortie de mesure illisible, format ${format}${where}.` };
+  }
+  return { etat: "ok", version, racine, mesure: parsed.data, error: null };
+}
+
+const ANCIEN_SAUVEGARDE = "Le paquet installé ne sait pas encore faire l'inventaire de la sauvegarde (publier la 1.1).";
+
+/**
+ * L'inventaire à blanc de la sauvegarde de l'atelier (`harnais sauvegarde inventaire --json --racine <atelier>`) :
+ * ce qui partirait, agent par agent, et ce qui reste sur le poste avec sa raison. Rien n'est écrit ni envoyé.
+ * Comme la santé, jamais une liste vide sans dire pourquoi.
+ */
+export async function runBackupInventory(roots: string[], opts: { timeoutMs?: number } = {}): Promise<SauvegardeReport> {
+  const racine = roots.length ? resolve(roots[0]!) : null;
+  const harnaisRoot = findHarnaisRoot(roots);
+  if (!harnaisRoot) {
+    return { etat: "absent", version: null, racine, inventaire: null, error: "Paquet harnais introuvable sur cette machine." };
+  }
+  const version = readHarnaisVersion(harnaisRoot);
+  if (!racine) return { etat: "erreur", version, racine, inventaire: null, error: "Aucune racine d'atelier configurée." };
+  const timeoutMs = opts.timeoutMs ?? HEALTH_TIMEOUT_MS;
+  const res = await runHarnais(harnaisRoot, ["sauvegarde", "inventaire", "--json", "--racine", racine], { cwd: racine, timeoutMs });
+  const stderr = stripAnsi(res.stderr);
+  if (/sous-commande inconnue/i.test(stderr)) return { etat: "ancien", version, racine, inventaire: null, error: ANCIEN_SAUVEGARDE };
+  if (res.code === null) {
+    return { etat: "erreur", version, racine, inventaire: null, error: `Inventaire interrompu : délai de ${Math.round(timeoutMs / 1000)} s dépassé.` };
+  }
+  if (!res.ok) return { etat: "erreur", version, racine, inventaire: null, error: stderr || `L'inventaire a échoué (code ${res.code}).` };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(res.stdout);
+  } catch {
+    return { etat: "ancien", version, racine, inventaire: null, error: ANCIEN_SAUVEGARDE };
+  }
+  const parsed = SauvegardeInventaire.safeParse(raw);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    const where = first ? ` (${first.path.join(".") || "racine"} : ${first.message})` : "";
+    return { etat: "erreur", version, racine, inventaire: null, error: `Sortie d'inventaire illisible${where}.` };
+  }
+  return { etat: "ok", version, racine, inventaire: parsed.data, error: null };
 }
 
 /**
@@ -1521,19 +1647,23 @@ function workflowsMarkdownSection(enabledWorkflows: string[]): string {
   return `\n## Outils métier imposés\n\n${lines.join("\n")}\n`;
 }
 
+/** Ce qui empêcherait de compléter des réglages existants, dit avant d'avoir rien créé ; `null` si tout se lit. */
+function reglagesIllisibles(files: string[]): string | null {
+  for (const f of files) {
+    try {
+      lireReglages(f);
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+  return null;
+}
+
 function mergeSettingsFile(
   settingsPath: string,
   opts: { expert?: boolean; deniedTools: string[] },
 ): void {
-  mkdirSync(dirname(settingsPath), { recursive: true });
-  let settings: Record<string, unknown> = {};
-  if (existsSync(settingsPath)) {
-    try {
-      settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
-    } catch {
-      settings = {};
-    }
-  }
+  const settings = lireReglages(settingsPath);
   settings.enabledPlugins = { ...((settings.enabledPlugins as Record<string, boolean>) ?? {}), "harnais@atelier": true };
   if (opts.expert) {
     settings.env = { ...((settings.env as Record<string, string>) ?? {}), HARNAIS_PROFIL: "expert" };
@@ -1544,7 +1674,7 @@ function mergeSettingsFile(
     const merged = Array.from(new Set([...existingDeny, ...opts.deniedTools]));
     settings.permissions = { ...perms, deny: merged };
   }
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
+  ecrireReglages(settingsPath, JSON.stringify(settings, null, 2) + "\n");
 }
 
 /** Prévisualise (à blanc) ou crée un nouvel agent ou une équipe triptyque au harnais. */
@@ -1597,6 +1727,8 @@ export async function createAgentWithHarnais(
       cwd: join(targetDir, "agents", m.name),
       role: m.role,
     }));
+    const illisible = reglagesIllisibles(members.map((m) => join(targetDir, "agents", m.name, ".claude", "settings.json")));
+    if (illisible) return { ok: false, dryRun: req.dryRun, cwd: targetDir, alreadyExists, files: [], deniedTools: [], savedTokensEstimate: 0, harnaisApplied: false, createdAgents: [], error: illisible };
 
     if (req.dryRun) {
       return {
@@ -1707,6 +1839,8 @@ export async function createAgentWithHarnais(
     return { path: p, action };
   });
   const createdAgents = [{ name: cleanName, cwd: targetDir, role: req.harnaisProfil }];
+  const illisible = reglagesIllisibles([join(targetDir, ".claude", "settings.json")]);
+  if (illisible) return { ok: false, dryRun: req.dryRun, cwd: targetDir, alreadyExists, files: [], deniedTools: [], savedTokensEstimate: 0, harnaisApplied: false, createdAgents: [], error: illisible };
 
   if (req.dryRun) {
     return {
@@ -1811,14 +1945,13 @@ export async function createAgentWithHarnais(
 }
 
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
-function stripAnsi(text: string): string {
+export function stripAnsi(text: string): string {
   return text.replace(ANSI_RE, "").trim();
 }
 
-function findTodoPath(cwd: string): string | null {
+export function findTodoPath(cwd: string): string | null {
   const candidates = [
     join(cwd, "brain", "mind", "todo.md"),
-    join(cwd, ".mind", "todo.md"),
     join(cwd, "todo.md"),
   ];
   const agentDirName = basename(cwd);
@@ -1909,14 +2042,11 @@ export function updateAgentTools(roots: string[], req: UpdateAgentToolsRequest):
   const { deniedTools, savedTokensEstimate } = computeDeniedTools(req.enabledToolTypes);
   const catalogTools = new Set(HARNAIS_TOOL_TYPES.flatMap((t) => t.tools));
   const settingsPath = join(abs, ".claude", "settings.json");
-  mkdirSync(dirname(settingsPath), { recursive: true });
-  let settings: Record<string, unknown> = {};
-  if (existsSync(settingsPath)) {
-    try {
-      settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
-    } catch {
-      settings = {};
-    }
+  let settings: Record<string, unknown>;
+  try {
+    settings = lireReglages(settingsPath);
+  } catch (e) {
+    return { ok: false, cwd: abs, deniedTools: [], savedTokensEstimate: 0, error: (e as Error).message };
   }
   const perms = (settings.permissions as { allow?: string[]; deny?: string[]; ask?: string[] }) ?? {};
   const existingDeny = Array.isArray(perms.deny) ? perms.deny : [];
@@ -1924,6 +2054,6 @@ export function updateAgentTools(roots: string[], req: UpdateAgentToolsRequest):
   const preserved = existingDeny.filter((d) => typeof d === "string" && !catalogTools.has(d));
   const merged = Array.from(new Set([...preserved, ...deniedTools]));
   settings.permissions = { ...perms, deny: merged };
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
+  ecrireReglages(settingsPath, JSON.stringify(settings, null, 2) + "\n");
   return { ok: true, cwd: abs, deniedTools, savedTokensEstimate };
 }

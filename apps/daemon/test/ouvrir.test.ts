@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { cibleOuvrable } from "../src/files.ts";
+import { montrerSurDisque } from "../src/ouvrir.ts";
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "cockpit-ouvrir-")));
 after(() => rmSync(base, { recursive: true, force: true }));
@@ -35,4 +36,12 @@ test("un voisin au nom proche n'est pas sous le dossier de la session", () => {
   assert.equal(cibleOuvrable(proj, voisin), null);
   assert.equal(cibleOuvrable(proj, join(voisin, "b.txt")), null);
   assert.equal(cibleOuvrable(proj, join(cerveau + "-x")), null);
+});
+
+test("l'Explorateur s'ouvre sur le fichier, même dans un dossier à espace", () => {
+  const l = montrerSurDisque("win32", "C:\\Mes docs\\a b.txt", false);
+  assert.deepEqual([l.cmd, l.args, l.options], ["explorer.exe", ['/select,"C:\\Mes docs\\a b.txt"'], { windowsVerbatimArguments: true }]);
+  assert.deepEqual(montrerSurDisque("win32", "C:\\Mes docs", true).args, ['"C:\\Mes docs"']);
+  assert.deepEqual(montrerSurDisque("darwin", "/a b/c", false).args, ["-R", "/a b/c"]);
+  assert.deepEqual(montrerSurDisque("linux", "/a b/c", false).args, ["/a b"]);
 });

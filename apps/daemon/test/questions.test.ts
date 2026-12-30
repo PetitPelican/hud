@@ -273,6 +273,7 @@ test("sans réponse dans le délai, l'agent reçoit la consigne de continuer, et
   const q = (await until(of("question_request"))) as any;
   const d = (await until(of("question_deferred"))) as any;
   assert.deepEqual(d.payload, { requestId: q.payload.requestId, afterMs: 60 });
+  assert.equal(q.payload.deferAfterMs, 60, "l'écran en tire son décompte");
   await until(of("turn_complete"));
   const m = /réponse : (\{.*\})/.exec(texts())!;
   const rendu = JSON.parse(m[1]!);
@@ -335,6 +336,7 @@ test("TÉMOIN : délai à 0, la question attend l'humain sans limite", async () 
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(events.filter(of("question_deferred")).length, 0);
   assert.equal(mgr.get(s.id)!.status, "waiting_question");
+  assert.equal(q.payload.deferAfterMs, undefined, "délai à 0 : pas de décompte à l'écran");
   mgr.resolveQuestion(s.id, q.payload.requestId, [{ selected: ["Bleu"] }]);
   await until(of("turn_complete"));
 });
@@ -355,6 +357,59 @@ test("une réponse tardive donnée pendant que l'agent travaille attend la fin d
   const file = (await until(of("message_queued"))) as any;
   assert.match(file.payload.text, /Quelle couleur \?\n {3}→ Rouge/);
   assert.equal((events.find(of("question_resolved")) as any).payload.late, true);
+});
+
+// Demandé le 22/12 : « quand j'y réponds, ça ne bypass pas … ça passe derrière la file, ça ne va pas ».
+const reponseA = (e: NormalizedEvent) => e.type === "user_message" && /Quelle couleur \?\n {3}→ Rouge/.test((e as any).payload.text);
+
+test("une réponse tardive passe devant les messages de l'humain qui attendaient déjà", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "question abandonne");
+  const q = (await until(of("question_request"))) as any;
+  await until(of("turn_complete"));
+  await mgr.prompt(s.id, "lent");
+  await until((e) => e.type === "user_message" && (e as any).payload.text === "lent");
+  await mgr.prompt(s.id, "autre chose");
+  await until(of("message_queued"));
+  mgr.resolveQuestion(s.id, q.payload.requestId, [{ selected: ["Rouge"] }]);
+  const avant = events.length;
+  mgr.cancel(s.id);
+  const parti = await until((e) => e.type === "user_message" && events.indexOf(e) >= avant);
+  assert.ok(reponseA(parti), `la réponse part la première, pas « ${(parti as any).payload.text} »`);
+});
+
+test("file en pause, agent au repos : la réponse tardive part tout de suite, et la pause reste pour le reste", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "question abandonne");
+  const q = (await until(of("question_request"))) as any;
+  await until(of("turn_complete"));
+  mgr.pauseQueue(s.id, true);
+  const avant = events.length;
+  mgr.resolveQuestion(s.id, q.payload.requestId, [{ selected: ["Rouge"] }]);
+  await until((e) => reponseA(e) && events.indexOf(e) >= avant, 3000);
+  await until((e) => e.type === "turn_complete" && events.indexOf(e) >= avant);
+  // TÉMOIN : un message ordinaire, lui, reste en file tant que dure la pause.
+  await mgr.prompt(s.id, "autre chose");
+  await until((e) => e.type === "message_queued" && events.indexOf(e) >= avant);
+  assert.equal(events.slice(avant).filter((e) => e.type === "user_message" && (e as any).payload.text === "autre chose").length, 0);
+});
+
+test("file en pause pendant un tour : la réponse tardive part à la fin du tour, les autres messages attendent la reprise", async () => {
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, "question abandonne");
+  const q = (await until(of("question_request"))) as any;
+  await until(of("turn_complete"));
+  await mgr.prompt(s.id, "lent");
+  await until((e) => e.type === "user_message" && (e as any).payload.text === "lent");
+  await mgr.prompt(s.id, "autre chose");
+  mgr.pauseQueue(s.id, true);
+  mgr.resolveQuestion(s.id, q.payload.requestId, [{ selected: ["Rouge"] }]);
+  const avant = events.length;
+  mgr.cancel(s.id);
+  await until((e) => reponseA(e) && events.indexOf(e) >= avant, 3000);
+  await until((e) => e.type === "turn_complete" && events.indexOf(e) >= avant);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(events.slice(avant).filter((e) => e.type === "user_message" && (e as any).payload.text === "autre chose").length, 0, "la pause tient pour le reste");
 });
 
 test("une question restée ouverte survit au redémarrage du service et se répond encore", async () => {
