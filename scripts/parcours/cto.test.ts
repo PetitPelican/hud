@@ -228,8 +228,8 @@ test("« Avant de commencer » ne se montre qu'une fois, et passer la connexion 
         await p.cliquer("Passer");
         await attendre("la page partie", async () => !(await present(p, "[data-premier]")));
         assert.ok(!existsSync(join(neuf.projets, "CTO")));
-        await p.cliquer(/^Service|^Claude, se connecter/, "button");
-        await p.cliquer("Claude, se connecter", "[role=option]");
+        // Aucun service prêt : l'accueil reste celui de la connexion, sans saisie.
+        await p.cliquer("Se connecter à Claude", "button");
         await p.voir("Voici le CTO, ton premier agent.", 30_000);
       }, true, false);
     } finally {

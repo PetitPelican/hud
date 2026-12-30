@@ -222,7 +222,9 @@ export function providerCommand(id: ProviderId, extraEnv?: Record<string, string
     return { ok: true, cmd: { command: oc, args: ["acp"], env: { ...agentEnv(), ...profileEnv } } };
   }
   const exe = process.platform === "win32" ? "agy.exe" : "agy";
-  const agy = process.env.COCKPIT_AGY || onPath("agy") || [join(homedir(), ".gemini", "bin", exe)].find((p) => existsSync(p));
+  // Désigné exprès, comme OpenCode : introuvable là, il est absent, on ne va pas en chercher un autre.
+  const voulu = process.env.COCKPIT_AGY;
+  const agy = voulu ? (existsSync(voulu) ? voulu : null) : onPath("agy") || [join(homedir(), ".gemini", "bin", exe)].find((p) => existsSync(p));
   if (!agy) return { ok: false, reason: "la commande d'Antigravity (agy) est introuvable" };
   return { ok: true, cmd: { command: agy, args: ["acp"], env: { ...agentEnv(), ...profileEnv } } };
 }

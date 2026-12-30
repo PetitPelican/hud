@@ -79,6 +79,8 @@ try {
   exiger(await attendre(() => !existsSync(cible), 60_000), "il ne reste rien du programme");
   exiger(existsSync(join(donnees, "state.db")), "les données sont restées");
 } catch (e) {
+  // Lisible depuis la page de la vérification, sans ouvrir le journal du CI.
+  console.log(`::error title=Installeur Windows::${(e as Error).message.replace(/\r?\n/g, " ")}`);
   const journal = join(bureau, "cockpit.log");
   if (existsSync(journal)) console.error(readFileSync(journal, "utf8").split("\n").slice(-60).join("\n"));
   throw e;

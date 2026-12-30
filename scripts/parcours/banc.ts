@@ -107,6 +107,9 @@ export async function demarrerHud(options: { env?: Record<string, string> } = {}
       COCKPIT_CLAUDE_APP_DIR: join(dossier, "sans-app-claude"),
       HUD_HARNAIS_ROOT: join(dossier, "sans-paquet"),
       COCKPIT_AGENT_CLAUDE: JSON.stringify([process.execPath, join(racine, "apps", "daemon", "test", "fake-agent.mjs")]),
+      // Claude seul, comme sur un poste neuf : un OpenCode ou un Antigravity installé ici changerait les écrans.
+      COCKPIT_OPENCODE: join(dossier, "sans-opencode"),
+      COCKPIT_AGY: join(dossier, "sans-antigravity"),
       FAKE_AUTH_FILE: connecte,
       // Comme le vrai Claude : relancé, il reprend une conversation sans la redire.
       FAKE_RESUME: "1",

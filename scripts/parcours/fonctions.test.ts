@@ -11,7 +11,8 @@ import { attendre, demarrerHud, ETROIT, JETON, jouer, ORDINATEUR, session, TELEP
 let hud: Hud;
 let projet: string;
 before(async () => {
-  hud = await demarrerHud();
+  // Deux services : le choix du service prend sa place sous la saisie, la rangée se resserre.
+  hud = await demarrerHud({ env: { COCKPIT_AGENT_OPENCODE: JSON.stringify([process.execPath, join(import.meta.dirname, "..", "..", "apps", "daemon", "test", "fake-agent.mjs")]) } });
   projet = join(hud.projets, "Projet-essai");
 });
 after(() => hud?.fermer());
