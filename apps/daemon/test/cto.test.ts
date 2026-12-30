@@ -159,7 +159,7 @@ test("« carte » : la demande arrive avant toute exécution, et un refus n'exé
 test("sans le harnais, aucun « toujours », proposé ou demandé, et aucun autre mode", async () => {
   env = { FAKE_ALWAYS: "1" };
   const s = await mgr.creerCto("claude");
-  await assert.rejects(() => mgr.setMode(s.id, "plan"), /reste en Manuel/);
+  await assert.rejects(() => mgr.setMode(s.id, "plan"), /reste en mode Manual/);
   await mgr.prompt(s.id, "permission");
   const demande = (await attendre((e) => e.type === "permission_request")).payload as any;
   assert.deepEqual(demande.options.map((o: any) => o.optionId), ["allow", "deny"]);

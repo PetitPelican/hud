@@ -56,10 +56,10 @@ test("l'effort : reconnu chez les deux agents, ses niveaux en français", () => 
 });
 
 test("les modes : nommés et décrits en français, le dangereux signalé, l'inconnu tel que dit", () => {
-  assert.equal(modeLabel({ id: "default", name: "Manual" }).name, "Manuel");
-  assert.equal(modeLabel({ id: "acceptEdits", name: "Accept edits" }).name, "Accepter les modifications");
-  assert.equal(modeLabel({ id: "accept-edits", name: "Accept edits" }).name, "Accepter les modifications");
-  assert.equal(modeLabel({ id: "dont-ask", name: "Don't ask" }).name, "Sans demande");
+  assert.equal(modeLabel({ id: "default", name: "Manual" }).name, "Manual");
+  assert.equal(modeLabel({ id: "acceptEdits", name: "Accept edits" }).name, "Accept edits");
+  assert.equal(modeLabel({ id: "accept-edits", name: "Accept edits" }).name, "Accept edits");
+  assert.equal(modeLabel({ id: "dont-ask", name: "Don't ask" }).name, "Don't ask");
   assert.ok(modeLabel({ id: "bypassPermissions", name: "Bypass" }).danger);
   assert.ok(modeLabel({ id: "bypass-permissions", name: "Bypass" }).danger);
   assert.ok(!modeLabel({ id: "auto", name: "Auto" }).danger);

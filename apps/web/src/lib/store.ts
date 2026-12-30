@@ -825,6 +825,7 @@ function connect(): void {
   // Vers un poste distant, le fil s'ouvre d'abord avec le relais d'ici : on n'est relié que quand le poste répond.
   sock.onopen = () => (hostId ? sock.send(JSON.stringify({ type: "ping" })) : ouvert());
   sock.onmessage = (e) => {
+    if (ws !== sock) return; // le fil du poste qu'on vient de quitter
     if (!relie) ouvert();
     onMessage(JSON.parse(String(e.data)) as ServerMessage);
   };
@@ -1098,9 +1099,14 @@ let choixEnVol = 0;
 /** Un seul suivi de la fenêtre d'envoi à la fois. */
 let envoiSuivi = false;
 
-/** Les comptes relus ; les jauges suivent si l'actif a changé. */
-const poserComptes = ({ active, profiles, usages }: AccountProfilesView): void =>
+/**
+ * Les comptes relus ; les jauges suivent si l'actif a changé. `hote` : le poste qui répond. Le compte principal porte le
+ * même identifiant partout : un relevé du poste qu'on vient de quitter se rangeait sous celui du poste ouvert (30/12/2026).
+ */
+const poserComptes = ({ active, profiles, usages }: AccountProfilesView, hote: string | null): void => {
+  if (useStore.getState().activeHostId !== hote) return;
   useStore.setState({ accountProfiles: { active, profiles, usages }, ...suivreActif(useStore.getState().usages, { active, usages }) });
+};
 
 export const useStore = create<State>((set, get) => ({
   usage: null,
@@ -1220,20 +1226,22 @@ export const useStore = create<State>((set, get) => ({
   },
   accountProfiles: null,
   loadAccountProfiles: async () => {
+    const hote = get().activeHostId;
     try {
       const r = await api<AccountProfilesView>("/api/account-profiles");
-      poserComptes(r);
+      poserComptes(r, hote);
     } catch {
       /* ignore */
     }
   },
   addAccountProfile: async (input) => {
+    const hote = get().activeHostId;
     try {
       const r = await api<AccountProfilesView & { profile: AccountProfileItem }>("/api/account-profiles", {
         method: "POST",
         body: JSON.stringify(input),
       });
-      poserComptes(r);
+      poserComptes(r, hote);
       return { ok: true as const, id: r.profile.id };
     } catch (e) {
       return { ok: false as const, error: (e as Error).message };
@@ -1250,12 +1258,13 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   activateAccountProfile: async (id, agents) => {
+    const hote = get().activeHostId;
     try {
       const r = await api<AccountProfilesView & { agents?: { terminal: string[] } }>(`/api/account-profiles/${encodeURIComponent(id)}/activate`, {
         method: "POST",
         body: JSON.stringify({ agents }),
       });
-      poserComptes(r);
+      poserComptes(r, hote);
       const restent = r.agents?.terminal ?? [];
       if (restent.length) set({ notice: resteAuTerminal(restent) });
       void get().loadUsage(true);
@@ -1265,30 +1274,33 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   renommerCompte: async (id, nom) => {
+    const hote = get().activeHostId;
     try {
-      poserComptes(await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}/nom`, { method: "POST", body: JSON.stringify({ nom }) }));
+      poserComptes(await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}/nom`, { method: "POST", body: JSON.stringify({ nom }) }), hote);
       return null;
     } catch (e) {
       return (e as Error).message;
     }
   },
   probeAccountProfileUsage: async (id) => {
+    const hote = get().activeHostId;
     try {
       const r = await api<{ profileId: string; usage: Usage; usages: Record<string, Usage> }>(
         `/api/account-profiles/${encodeURIComponent(id)}/usage`,
         { method: "POST", body: "{}" },
       );
       const cur = get().accountProfiles;
-      if (cur) set({ accountProfiles: { ...cur, usages: r.usages } });
+      if (cur && get().activeHostId === hote) set({ accountProfiles: { ...cur, usages: r.usages } });
       return r.usage;
     } catch {
       return null;
     }
   },
   removeAccountProfile: async (id) => {
+    const hote = get().activeHostId;
     try {
       const r = await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
-      poserComptes(r);
+      poserComptes(r, hote);
       return null;
     } catch (e) {
       return (e as Error).message;
@@ -1459,8 +1471,10 @@ export const useStore = create<State>((set, get) => ({
     await get().boot();
   },
   loadUsage: async (fresh = false) => {
+    const hote = get().activeHostId;
     try {
       const data = await api<MultiUsage>("/api/usage" + (fresh ? "?fresh=1" : ""));
+      if (get().activeHostId !== hote) return;
       // Le compte actif a pu changer pendant le relevé : chacun se range sous le sien.
       for (const [p, u] of Object.entries(data.providers ?? { claude: data })) set(rangerReleve(p as ProviderId, u, get()));
     } catch {

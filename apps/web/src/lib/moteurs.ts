@@ -8,8 +8,8 @@ import { modeLabel } from "./reglages.ts";
 
 /** OpenCode n'a que deux autorisations, traduites en règles par HUD ; les autres gardent les noms de leurs modes. */
 export function nomAutorisation(s: ProviderId, mode: string): string {
-  if (s === "opencode" && mode === "default") return "Demander";
-  if (s === "opencode" && mode === "bypassPermissions") return "Tout autoriser";
+  if (s === "opencode" && mode === "default") return "Ask";
+  if (s === "opencode" && mode === "bypassPermissions") return "Allow all";
   return modeLabel({ id: mode, name: mode }).name;
 }
 

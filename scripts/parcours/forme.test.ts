@@ -36,7 +36,7 @@ const hors = (p: Page) =>
 test("téléphone : chaque menu de la session tient dans l'écran, à 8 px des bords", () =>
   jouer(hud, "menus téléphone", TELEPHONE, async (p) => {
     await ouvrirSession(p);
-    for (const menu of [/^Agent de cette conversation/, /^Modèle/, /^Mode d'autorisation/, /^Contexte :/, /^Ajouter du contexte/, /^Actions sur la session/]) {
+    for (const menu of [/^Agent de cette conversation/, /^Modèle/, /^Permission mode/, /^Contexte :/, /^Ajouter du contexte/, /^Actions sur la session/]) {
       await p.cliquer(menu, "button");
       const { vus, sortis } = await attendre(`le menu ${menu}`, async () => {
         const m = await hors(p);
@@ -165,7 +165,7 @@ test("à 320 px, le nom de l'agent reste lisible et la ligne sous la saisie tien
     assert.equal(bascule, false, "le raccourci de moteur quitte l'en-tête");
     assert.ok(nom >= 70, `nom de l'agent : ${nom} px`);
     // Des noms longs, comme ceux d'un vrai service : la ligne se resserre et les coupe.
-    await p.lire(`(() => { for (const [debut, mot] of [['Modèle', 'Opus 5.6 en contexte long'], ["Mode d'autorisation", 'Accepte les modifications']]) document.querySelector('[data-reglages] button[aria-label^="' + debut + '"] span').firstChild.data = mot; return 1; })()`);
+    await p.lire(`(() => { for (const [debut, mot] of [['Modèle', 'Opus 5.6 en contexte long'], ["Permission mode", 'Accept edits, long name']]) document.querySelector('[data-reglages] button[aria-label^="' + debut + '"] span').firstChild.data = mot; return 1; })()`);
     const rangs = () => p.lire<number>(`new Set([...document.querySelector('[data-reglages]').querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height).map((b) => Math.round((b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2) / 16))).size`);
     await attendre("les réglages sur un seul rang", async () => (await rangs()) === 1);
   });

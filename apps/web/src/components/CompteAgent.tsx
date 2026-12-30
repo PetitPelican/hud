@@ -1,8 +1,10 @@
 // Le compte Claude où un agent tourne vraiment, à côté de son nom, sans clic ni survol (l'humain, 30/12/2026 : cinq
 // agents avaient gardé l'ancien compte sans que rien ne le montre).
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
-import { bloqueDit, compteVu, jaugesCompte, teinteCompte } from "../lib/comptes.ts";
+import { bloqueDit, comptesReunis, compteVu, jaugesCompte, teinteCompte, teinteRang } from "../lib/comptes.ts";
+import { ICI } from "../lib/postes.ts";
+import { usePostes, useVueTous } from "../lib/postes-magasin.ts";
 import { ceQuiSArrete, raisonSansRedemarrage } from "../lib/redemarrer.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import { ageReleve, usageDe } from "../lib/usage.ts";
@@ -10,21 +12,33 @@ import { AutresComptes } from "./ChoixCompte.tsx";
 import { redemarrer } from "./Redemarrer.tsx";
 import { Pop } from "./Reglages.tsx";
 
-/** Le rond d'un compte : sa couleur est la même partout. */
-export function RondCompte({ id, className = "" }: { id: string; className?: string }) {
+/** Les comptes de tous les postes, sous « Tous » ; `null` ailleurs : ceux du poste affiché suffisent. */
+function useReunis() {
+  const tous = useVueTous();
+  const comptes = usePostes((s) => s.comptes);
+  const hotes = useStore((s) => s.remoteHosts);
+  return useMemo(() => (tous ? comptesReunis([ICI, ...hotes.map((h) => h.id)].map((cle) => ({ cle, profils: comptes[cle] ?? [] }))) : null), [tous, comptes, hotes]);
+}
+
+/** Le rond d'un compte : sa couleur est la même partout. `poste` : celui de l'agent, sinon celui qu'on affiche. */
+export function RondCompte({ id, poste, className = "" }: { id: string; poste?: string; className?: string }) {
   const profils = useStore((s) => s.accountProfiles?.profiles);
-  return <span aria-hidden className={`inline-block h-2 w-2 shrink-0 rounded-full ${className}`} style={{ background: teinteCompte(profils ?? [], id) }} />;
+  const affiche = useStore((s) => s.activeHostId ?? ICI);
+  const reunis = useReunis();
+  const teinte = reunis ? teinteRang(reunis.rang.get(`${poste ?? affiche}|${id}`) ?? -1) : teinteCompte(profils ?? [], id);
+  return <span aria-hidden className={`inline-block h-2 w-2 shrink-0 rounded-full ${className}`} style={{ background: teinte }} />;
 }
 
 const useVu = (s: SessionSummary) => compteVu(s, useStore((x) => x.accountProfiles?.profiles) ?? []);
 
-/** Dans une liste : le rond et le nom court ; rien tant qu'un seul compte existe. */
-export function MarqueCompte({ s, className = "" }: { s: SessionSummary; className?: string }) {
+/** Dans une liste : le rond et le nom court ; rien tant qu'un seul compte existe, tous postes confondus sous « Tous ». */
+export function MarqueCompte({ s, poste, className = "" }: { s: SessionSummary; poste?: string; className?: string }) {
   const v = useVu(s);
-  if (!v?.plusieurs) return null;
+  const reunis = useReunis();
+  if (!v || !(reunis ? reunis.plusieurs : v.plusieurs)) return null;
   return (
     <span title={v.phrase} className={`inline-flex min-w-0 items-center gap-1 text-[11px] max-md:text-sm ${v.vers ? "text-accent-text" : "text-muted"} ${className}`}>
-      <RondCompte id={v.id} className="!h-1.5 !w-1.5" />
+      <RondCompte id={v.id} poste={poste} className="!h-1.5 !w-1.5" />
       <span className="truncate">{v.vers ? `${v.nom} → ${v.vers}` : v.nom}</span>
       <span className="sr-only">, compte Claude</span>
     </span>

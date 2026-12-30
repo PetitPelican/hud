@@ -3,12 +3,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePick, useStore } from "../lib/store.ts";
-import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, splitModels } from "../lib/reglages.ts";
+import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, splitModels, toggle } from "../lib/reglages.ts";
 import { couper, groupes, serviceCourt, type Groupe, type Ligne } from "../lib/modeles.ts";
 import { changerFavori, useModeles } from "../lib/modeles-service.ts";
 import { NOM } from "./Marque.tsx";
 import { D, M, Trait } from "./Pictos.tsx";
-import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import type { SessionOption, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
 const ETROIT = "(max-width: 767px)";
 const useEtroit = () =>
@@ -32,6 +32,49 @@ const placer = (btn: HTMLElement): At => {
 
 /** L'effort que la session annonce, à choix : le menu le porte en bas, la barre n'a plus son bouton. */
 export const effortDuMenu = (session: SessionSummary) => session.options.find((o) => isEffort(o) && o.choices.length > 1);
+
+/** Ce que l'agent règle en plus de l'effort (Ultracode, mode rapide…) : dans le menu du modèle, jamais un bouton à part (l'humain, 30/12/2026). */
+export const autresReglages = (session: SessionSummary) => session.options.filter((o) => !isEffort(o) && o.choices.length > 1);
+
+/** Sur le bouton du modèle : un point quand l'un d'eux est allumé, sans quoi rien ne le dirait menu fermé. */
+export function PointReglages({ session }: { session: SessionSummary }) {
+  const on = autresReglages(session).filter((o) => o.value === toggle(o)?.on);
+  if (!on.length) return null;
+  const dit = on.map((o) => o.name).join(", ") + " activé";
+  return <span role="img" aria-label={dit} title={dit} className="h-1.5 w-1.5 shrink-0 rounded-full bg-live" />;
+}
+
+const LIGNE_REGLAGE = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-hover focus-visible:bg-hover focus-visible:outline-none pointer-coarse:min-h-11";
+/** Leurs lignes : un interrupteur pour un marche/arrêt, sinon ses choix. */
+export function LignesReglages({ session, dansMenu }: { session: SessionSummary; /** Dans un menu, et non dans le panneau, qui est un dialogue. */ dansMenu?: boolean }) {
+  const setOption = useStore((s) => s.setOption);
+  const ligne = (o: SessionOption) => {
+    const t = toggle(o);
+    if (t) {
+      const on = o.value === t.on;
+      return (
+        <button key={o.id} type="button" role={dansMenu ? "menuitemcheckbox" : "switch"} aria-checked={on} data-item onClick={() => setOption(o.id, on ? t.off : t.on)} className={LIGNE_REGLAGE}>
+          <span className="flex-1">{o.name}</span>
+          <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-live" : "bg-line"}`} aria-hidden>
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[left] ${on ? "left-[1.125rem]" : "left-0.5"}`} />
+          </span>
+        </button>
+      );
+    }
+    return (
+      <div key={o.id} role={dansMenu ? "group" : "radiogroup"} aria-label={o.name}>
+        <div className="px-3 pt-2 pb-1 text-meta text-muted">{o.name}</div>
+        {o.choices.map((c) => (
+          <button key={c.id} type="button" role={dansMenu ? "menuitemradio" : "radio"} aria-checked={c.id === o.value} data-item onClick={() => c.id !== o.value && setOption(o.id, c.id)} className={LIGNE_REGLAGE}>
+            <span className="flex-1">{c.name}</span>
+            {c.id === o.value && <Trait d={D.ok} trait={2.1} className="text-live" />}
+          </button>
+        ))}
+      </div>
+    );
+  };
+  return <>{autresReglages(session).map(ligne)}</>;
+}
 
 /**
  * Le bouton de la barre et son panneau. `pied` : une dernière ligne sous l'effort, posée par qui appelle
@@ -64,6 +107,7 @@ export function ChoixModeles({ session, disabled, pied }: { session: SessionSumm
       >
         <span className="truncate font-medium">{nom}</span>
         {dit && <span className="shrink-0 text-muted">{dit}</span>}
+        <PointReglages session={session} />
         <Trait d={D.droite} taille={12} className="rotate-90 text-muted" />
       </button>
       {ouvert && btn.current && createPortal(<Panneau session={session} bouton={btn.current} fermer={fermer} pied={pied?.(fermer)} />, document.body)}
@@ -301,6 +345,11 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
                 );
               })}
             </div>
+          </div>
+        )}
+        {autresReglages(session).length > 0 && (
+          <div className="max-h-[30%] shrink-0 overflow-y-auto border-t border-line p-1.5">
+            <LignesReglages session={session} />
           </div>
         )}
         {pied}

@@ -6,7 +6,7 @@ import type { Project, SearchHit, Section, ServerMessage, SessionSummary } from 
 import { appliquer, demasquer, ICI, lienPoste, lienRefus, masquer, posteVide, urlPoste, type LienPoste, type Masquee, type Poste } from "./postes.ts";
 import { lireCause, type CausePoste } from "./poste.ts";
 import { useReseau } from "./reseauPrive.ts";
-import { keep, noter, pref, usePick, useStore } from "./store.ts";
+import { keep, noter, pref, usePick, useStore, type AccountProfileItem, type AccountProfilesView } from "./store.ts";
 
 type Etat = {
   /** « Tous » est choisi ; gardé sur l'appareil, distinct du poste actif. */
@@ -14,6 +14,8 @@ type Etat = {
   /** Ce que la dernière sonde a dit des postes qui ne sont ni affichés ni lus par un bloc. */
   sondes: Record<string, LienPoste>;
   postes: Record<string, Poste>;
+  /** Les comptes de chaque poste ; à part des sessions, pour ne redessiner les lignes que s'ils changent. */
+  comptes: Record<string, AccountProfileItem[]>;
   choisirTous: (on: boolean) => void;
   /** Les sections masquées sous « Tous les postes », gardées sur l'appareil. */
   masquees: Masquee[];
@@ -25,6 +27,7 @@ export const usePostes = create<Etat>((set, get) => ({
   tous: pref<boolean>("tous", false),
   sondes: {},
   postes: {},
+  comptes: {},
   choisirTous: (on) => {
     keep("tous", on);
     set({ tous: on });
@@ -97,6 +100,7 @@ class Lien {
   private vu: number | null = null;
   /** Une lecture ou un fil remplacé ne dit plus rien. */
   private tour = 0;
+  private comptesEnLecture = false;
   readonly cle: string;
   constructor(cle: string) {
     this.cle = cle;
@@ -131,6 +135,7 @@ class Lien {
       changer(this.cle, () => ({ sessions: Object.fromEntries(b.sessions.map((s) => [s.id, s])), sections: b.sections ?? [], projects: b.projects, lues: true, panne: null }));
       noter(b.sessions);
       this.brancher(tour);
+      void this.lireComptes(tour);
     } catch (e) {
       if (tour !== this.tour) return;
       const cause = e instanceof Refus ? e.cause : "injoignable";
@@ -160,6 +165,8 @@ class Lien {
       changer(this.cle, (p) => appliquer(p, m));
       if (m.type === "session") noter([m.session]);
       else if (m.type === "sessions") noter(m.sessions);
+      // Un compte ajouté là-bas depuis la lecture.
+      if (m.type === "session" && m.session.accountId && !usePostes.getState().comptes[this.cle]?.some((c) => c.id === m.session.accountId)) void this.lireComptes(tour);
       // Un agent neuf peut vivre dans un dossier neuf : on relit les projets, sans quoi il n'aurait pas son nom.
       if (!connue) void this.relireProjets(tour);
     };
@@ -169,6 +176,19 @@ class Lien {
       // La relecture dira s'il répond encore : une coupure d'un instant ne montre pas de panne.
       this.plusTard();
     };
+  }
+
+  private async lireComptes(tour: number): Promise<void> {
+    if (this.comptesEnLecture) return;
+    this.comptesEnLecture = true;
+    try {
+      const { profiles } = await demander<AccountProfilesView>(this.cle, "/api/account-profiles", { signal: AbortSignal.timeout(LECTURE_MS) });
+      if (tour === this.tour) usePostes.setState((s) => ({ comptes: { ...s.comptes, [this.cle]: profiles } }));
+    } catch {
+      this.ws?.close(); // le fil se refait, et dira la panne s'il y en a une
+    } finally {
+      this.comptesEnLecture = false;
+    }
   }
 
   private async relireProjets(tour: number): Promise<void> {
@@ -208,6 +228,9 @@ function accorder(): void {
 
 useStore.subscribe((st, avant) => {
   if (st.authed !== avant.authed || st.remoteHosts !== avant.remoteHosts) accorder();
+  // Ajouté, renommé ou retiré ici : le poste affiché est le premier à le savoir.
+  const profils = st.accountProfiles?.profiles;
+  if (profils && profils !== avant.accountProfiles?.profiles) usePostes.setState((s) => ({ comptes: { ...s.comptes, [st.activeHostId ?? ICI]: profils } }));
 });
 usePostes.subscribe((st, avant) => st.tous !== avant.tous && accorder());
 accorder();

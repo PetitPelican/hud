@@ -384,3 +384,20 @@ test("la connexion finie se relit pour de bon, même si un relevé d'avant étai
   await until(async () => (a as any).view("claude").connected === true);
   a.close();
 });
+
+test("le compte principal reste celui de la machine, même si HUD a été relancé depuis un agent d'un autre compte", () => {
+  const avant = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(tmpdir(), "autre-compte");
+  try {
+    const env = (compte: Record<string, string>) => {
+      const c = providerCommand("claude", compte);
+      assert.ok(c.ok);
+      return c.cmd.env?.CLAUDE_CONFIG_DIR;
+    };
+    assert.equal(env({}), undefined);
+    assert.equal(env({ CLAUDE_CONFIG_DIR: "/comptes/deux" }), "/comptes/deux");
+  } finally {
+    if (avant === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = avant;
+  }
+});

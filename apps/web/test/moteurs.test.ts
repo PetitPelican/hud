@@ -78,7 +78,7 @@ test("le moteur d'un agent : sa conversation, son réglage, puis les nouveaux ag
 });
 
 test("les autorisations portent les noms d'OpenCode, et « Celles de Claude » quand rien n'est posé", () => {
-  assert.deepEqual([nomAutorisation("opencode", "default"), nomAutorisation("opencode", "bypassPermissions")], ["Demander", "Tout autoriser"]);
+  assert.deepEqual([nomAutorisation("opencode", "default"), nomAutorisation("opencode", "bypassPermissions")], ["Ask", "Allow all"]);
   assert.equal(ditAutorisation(etat, "claude"), "Celles de Claude");
 });
 

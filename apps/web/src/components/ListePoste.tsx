@@ -280,6 +280,7 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
         suivi={opts.suivi}
         section={opts.section}
         ailleurs={distant ?? undefined}
+        poste={bloc?.cle}
         sections={sections}
         muet={muet ? (vuIlYA ?? "") : undefined}
         partage={r.s.archived || partages.has(r.label)}

@@ -625,12 +625,12 @@ const COMMANDES = [
 /** Les réglages de la session, à la façon des deux agents : le modèle (groupé), l'effort, un mode à bascule, un réglage à une seule valeur, le mode. */
 // FAKE_GEMINI : les noms d'Antigravity, qui part de lui-même sur Néon, réflexion « high », mode qui demande.
 const GEMINI = Boolean(process.env.FAKE_GEMINI);
-const reglages = GEMINI ? { model: "gemini-4-carbon", effort: "high", fast: false } : { model: "petit", effort: "haut", fast: false };
+const reglages = GEMINI ? { model: "gemini-4-carbon", effort: "high", fast: false } : { model: NOMS_MODELES ? MODELS.currentModelId : "petit", effort: "haut", fast: false };
 const configOptions = () => [
   { id: "effort", name: "Thinking Level", category: "thought_level", type: "select", currentValue: reglages.effort, options: (GEMINI ? ["low", "medium", "high"] : ["bas", "haut"]).map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1) })) },
   { id: "fast", name: "Fast mode", type: "boolean", currentValue: reglages.fast },
   { id: "seul", name: "Seul", type: "select", currentValue: "x", options: [{ value: "x", name: "X" }] },
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: reglages.model, options: GEMINI ? [{ value: "gemini-4-neon", name: "Gemini Neon" }, { value: "gemini-4-carbon", name: "Gemini Carbon" }] : [{ value: "petit", name: "Petit", description: "rapide" }, { group: "g", name: "Autres", options: [{ value: "grand", name: "Grand" }] }] },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: reglages.model, options: GEMINI ? [{ value: "gemini-4-neon", name: "Gemini Neon" }, { value: "gemini-4-carbon", name: "Gemini Carbon" }] : NOMS_MODELES ? MODELS.availableModels.map((m) => ({ value: m.modelId, name: m.name })) : [{ value: "petit", name: "Petit", description: "rapide" }, { group: "g", name: "Autres", options: [{ value: "grand", name: "Grand" }] }] },
   { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] },
 ];
 

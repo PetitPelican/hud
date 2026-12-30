@@ -16,7 +16,7 @@ export type CtoGarde = { dossier: string; preuve?: true; pose?: { etat: "en_cour
 
 /** Le mode Manuel, sous le nom que lui donnent les agents. */
 export const MANUEL = "default";
-export const CTO_EN_MANUEL = "le CTO reste en Manuel tant que les gardes du harnais ne sont pas posées dans son dossier";
+export const CTO_EN_MANUEL = "le CTO reste en mode Manual tant que les gardes du harnais ne sont pas posées dans son dossier";
 
 /** Les gardes sont là quand son dossier déclare le paquet ET que le paquet y est inscrit. */
 export function gardesPosees(dossier: string, dossierClaude?: string): boolean {

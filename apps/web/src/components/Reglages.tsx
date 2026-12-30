@@ -8,16 +8,16 @@ import { ouvrirPage } from "./AtelierBase.tsx";
 import { basculer } from "./Bascule.tsx";
 import { clicDehors } from "../lib/clic-dehors.ts";
 import { usePick, useStore } from "../lib/store.ts";
-import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels, toggle } from "../lib/reglages.ts";
+import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels } from "../lib/reglages.ts";
 import { ContextPop } from "./ContextPop.tsx";
 import { suivreBouton } from "../lib/suit-bouton.ts";
 import { departAuDessus } from "../lib/place-menu.ts";
-import { ChoixModeles, effortDuMenu } from "./ChoixModeles.tsx";
+import { autresReglages, ChoixModeles, LignesReglages, PointReglages } from "./ChoixModeles.tsx";
 import { listeLongue } from "../lib/modeles.ts";
 import type { Jauge } from "../lib/contexte.ts";
 import { ageReleve, headline, headlineLimit, nomLimite, resetText, tonForfait, usageDe } from "../lib/usage.ts";
 import { Nom } from "./Menu.tsx";
-import type { Choice, ProviderId, SessionOption, SessionSummary, Usage } from "../../../../packages/protocol/src/index.ts";
+import type { Choice, ProviderId, SessionSummary, Usage } from "../../../../packages/protocol/src/index.ts";
 import { rangerLimites } from "../../../../packages/protocol/src/limites.ts";
 
 /** `bord` : le bord droit visé ; la place à gauche se calcule une fois le menu mesuré. */
@@ -167,9 +167,9 @@ type Side = { bottom: number; left: number; maxHeight: number };
 function ModelPicker({ session, disabled }: { session: SessionSummary; disabled: boolean }) {
   const { label } = splitModels(session.models, session.model);
   if (listeLongue(session.models)) return <ChoixModeles session={session} disabled={disabled} pied={(fermer) => <ReglagesParDefaut close={fermer} dansDialogue />} />;
-  if (session.models.length <= 1) return label ? <span className="px-2 py-1 text-meta whitespace-nowrap">{label}</span> : null;
+  if (session.models.length <= 1 && !autresReglages(session).length) return label ? <span className="px-2 py-1 text-meta whitespace-nowrap">{label}</span> : null;
   return (
-    <Pop aide="modele" label={<span className="truncate">{label ?? "Modèle"}</span>} title="Modèle" value={label ?? undefined} disabled={disabled} className="text-ink" width="w-60">
+    <Pop aide="modele" label={<span className="flex min-w-0 items-center gap-1.5"><span className="truncate">{label ?? "Modèle"}</span><PointReglages session={session} /></span>} title="Modèle" value={label ?? undefined} disabled={disabled} className="text-ink" width="w-60">
       {(close) => <ModelMenu session={session} close={close} />}
     </Pop>
   );
@@ -271,6 +271,8 @@ function ModelMenu({ session, close }: { session: SessionSummary; close: () => v
           )}
         </>
       )}
+      {autresReglages(session).length > 0 && <div className="my-1 h-px bg-line" />}
+      <LignesReglages session={session} dansMenu />
       <ReglagesParDefaut close={close} />
     </>
   );
@@ -298,35 +300,27 @@ function ReglagesParDefaut({ close, dansDialogue }: { close: () => void; /** Au 
   );
 }
 
-/** L'effort, et sous lui les autres réglages de l'agent (mode rapide, ultracode…) : un interrupteur pour un marche/arrêt. */
+/** L'effort. Les autres réglages de l'agent sont dans le menu du modèle. */
 function EffortPicker({ session, disabled }: { session: SessionSummary; disabled: boolean }) {
   const setOption = useStore((s) => s.setOption);
-  // Sous une longue liste de modèles, l'effort est en bas de son menu : ici ne restent que les autres réglages.
-  const dansLeMenu = listeLongue(session.models) ? effortDuMenu(session) : undefined;
-  const effort = dansLeMenu ? undefined : session.options.find(isEffort);
-  const others = session.options.filter((o) => o !== effort && o !== dansLeMenu && o.choices.length > 1);
-  if (!effort && !others.length) return null;
-  const current = effort?.choices.find((c) => c.id === effort.value);
-  const on = others.filter((o) => toggle(o) && o.value === toggle(o)!.on);
-  const label = effort ? (current && current.id !== "default" ? effortName(current) : "Effort") : "Réglages";
+  const effort = session.options.find(isEffort);
+  // Sous une longue liste de modèles, l'effort est en bas de son menu.
+  if (!effort || listeLongue(session.models)) return null;
+  const current = effort.choices.find((c) => c.id === effort.value);
+  const label = current && current.id !== "default" ? effortName(current) : "Effort";
   return (
     <Pop
-      aide={effort ? "effort" : undefined}
+      aide="effort"
       label={
-        <>
-          <span className="truncate">{label}</span>
-          {on.length > 0 && <span className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-live" aria-label={on.map((o) => o.name).join(", ") + " activé"} />}
-        </>
+        <span className="truncate">{label}</span>
       }
-      title={effort ? "Effort de réflexion" : "Réglages de l'agent"}
+      title="Effort de réflexion"
       value={label}
       disabled={disabled}
       className="text-muted hover:text-ink"
     >
       {(close) => (
         <>
-          {effort && (
-            <>
               <p className="px-3 pt-1.5 pb-2 text-meta leading-snug text-muted">Plus d'effort : des réponses plus approfondies, mais plus lentes, et le forfait s'use plus vite.</p>
               {effort.choices.map((c, i) => (
                 <Row key={c.id} checked={c.id === effort.value} n={i + 1} onPick={() => (close(), c.id !== effort.value && setOption(effort.id, c.id))}>
@@ -334,41 +328,10 @@ function EffortPicker({ session, disabled }: { session: SessionSummary; disabled
                   {costly(c) && <Badge warn>Consomme beaucoup plus</Badge>}
                 </Row>
               ))}
-            </>
-          )}
-          {others.map((o, k) => (
-            <Other key={o.id} o={o} first={k === 0 && Boolean(effort)} set={(v) => setOption(o.id, v)} close={close} />
-          ))}
           <ReglagesParDefaut close={close} />
         </>
       )}
     </Pop>
-  );
-}
-
-function Other({ o, first, set, close }: { o: SessionOption; first: boolean; set: (v: string) => void; close: () => void }) {
-  const t = toggle(o);
-  return (
-    <>
-      {first && <div className="my-1 h-px bg-line" />}
-      {t ? (
-        <button type="button" role="menuitemcheckbox" aria-checked={o.value === t.on} data-item onClick={() => set(o.value === t.on ? t.off : t.on)} className={ROW}>
-          <span className="flex-1">{o.name}</span>
-          <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${o.value === t.on ? "bg-live" : "bg-line"}`} aria-hidden>
-            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[left] ${o.value === t.on ? "left-[1.125rem]" : "left-0.5"}`} />
-          </span>
-        </button>
-      ) : (
-        <>
-          <div className="px-3 pt-2 pb-1 text-meta text-muted">{o.name}</div>
-          {o.choices.map((c) => (
-            <Row key={c.id} checked={c.id === o.value} onPick={() => (close(), c.id !== o.value && set(c.id))}>
-              {c.name}
-            </Row>
-          ))}
-        </>
-      )}
-    </>
   );
 }
 
@@ -377,11 +340,11 @@ function ModePicker({ session, disabled }: { session: SessionSummary; disabled: 
   const current = session.modes.find((m) => m.id === session.mode);
   const now = current ? modeLabel(current) : null;
   return (
-    <Pop aide="mode" label={<span className={`truncate ${now?.danger ? "text-bad" : ""}`}>{now?.name ?? "Mode"}</span>} title="Mode d'autorisation" value={now?.name} disabled={disabled} className="text-ink" width="w-80">
+    <Pop aide="mode" label={<span className={`truncate ${now?.danger ? "text-bad" : ""}`}>{now?.name ?? "Mode"}</span>} title="Permission mode" value={now?.name} disabled={disabled} className="text-ink" width="w-80">
       {(close) => (
         <>
           <div className="px-3 pt-1.5 pb-1 text-meta font-medium text-muted">
-            Mode d'autorisation · {NOM[session.provider]}
+            Permission mode · {NOM[session.provider]}
           </div>
           {session.modes
             .filter((m) => {

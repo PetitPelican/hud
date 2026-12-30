@@ -9,7 +9,7 @@
 | « Jamais parti » sous un message | l'agent s'est arrêté avant de le lire : renvoie-le |
 | Le forfait est épuisé | attends la remise à zéro, ou bascule sur un autre service connecté |
 | « Le service ne répond plus » | l'écran se rebranche seul ; si ça dure, ferme et rouvre HUD |
-| Un geste est refusé en mode Auto | si tu le veux, passe en Manuel et demande à l'agent de réessayer |
+| Un geste est refusé en mode Auto | si tu le veux, passe en Manual et demande à l'agent de réessayer |
 | La sauvegarde refuse de partir | voir « Ce qu'il faut pour envoyer » dans [Sauvegarder](13-sauvegarder.md) |
 | « Une garde demande ton accord » | lis la raison ; refuse si tu ne la comprends pas |
 | L'agent dit qu'il n'a ni rôle ni mémoire | la session n'est pas ouverte dans son dossier : rouvre-la depuis Atelier, Agents |

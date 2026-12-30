@@ -21,12 +21,12 @@ const combien = (p: Page, s: string) => p.lire<number>(`document.querySelectorAl
 const fauxPaquet = () => {
   const faux = mkdtempSync(join(tmpdir(), "hud-parcours-pose-"));
   const chemin = (n: string) => join(faux, n);
-  for (const d of ["compte", "marche/py", "marche/.claude-plugin"]) mkdirSync(chemin(d), { recursive: true });
+  for (const d of ["maison/.claude", "marche/py", "marche/.claude-plugin"]) mkdirSync(chemin(d), { recursive: true });
   writeFileSync(chemin("marche/.claude-plugin/plugin.json"), JSON.stringify({ name: "harnais", version: "1.4.2" }));
   writeFileSync(chemin("marche/py/main.py"), 'print(\'{"format": 1, "ok": true, "echecs": []}\')\n');
   writeFileSync(chemin("panne"), "add");
   return {
-    env: { HUD_HARNAIS_ROOT: "", CLAUDE_CONFIG_DIR: chemin("compte"), FAKE_POSE: chemin("journal"), FAKE_PANNE: chemin("panne"), FAKE_MARCHE: chemin("marche"), FAKE_PAQUET_CHARGE: "1.4.2" },
+    env: { HUD_HARNAIS_ROOT: "", HOME: chemin("maison"), USERPROFILE: chemin("maison"), FAKE_POSE: chemin("journal"), FAKE_PANNE: chemin("panne"), FAKE_MARCHE: chemin("marche"), FAKE_PAQUET_CHARGE: "1.4.2" },
     reparer: () => rmSync(chemin("panne")),
     retirer: () => rmSync(faux, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
   };
@@ -58,7 +58,7 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["étroit", ETROIT], ["t
         await p.voir("Il manque Python. D'ici là, lis chaque demande avant d'accepter.");
         assert.ok(await p.lire(`document.querySelector("[data-installer=manque] button").disabled`), "le bouton s'offre sans Python");
         assert.equal(await saisie(p), "Vérifie que mon ordinateur est prêt et installe ce qui manque.");
-        assert.equal(await p.lire(`document.querySelector("[data-mode-fixe]")?.innerText`), "Manuel");
+        assert.equal(await p.lire(`document.querySelector("[data-mode-fixe]")?.innerText`), "Manual");
         // Le premier toucher de la saisie met le curseur au bout de la demande posée ; le suivant, où l'on touche.
         await p.lire(`document.activeElement?.blur()`);
         const curseur = () => p.lire<number>(`document.querySelector("textarea[aria-label=\\"Message à l'agent\\"]").selectionStart`);
@@ -198,6 +198,7 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
           await p.cliquer(/^Revoir la page d'accueil/);
           await p.voir("Avant de commencer");
         };
+        await p.voir("Aucune session pour l'instant", 30_000); // le raccourci n'est écouté qu'une fois l'écran monté
         await p.lire(`window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true, bubbles: true }))`);
         await p.cliquer(/^Système/, "button");
         await ouvrir();

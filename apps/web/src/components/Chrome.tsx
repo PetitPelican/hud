@@ -721,7 +721,7 @@ function TreeBranches({ tree, lit }: { tree: TreeMeta; lit: boolean }) {
   );
 }
 
-export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHover, active, side, fresh = false, meta = true, suivi, section, drag, dropPos = null, held = false, picked = false, ailleurs, sections, muet, partage = false, onOpen, onAttach, onBeside, onRemove }: { s: SessionSummary; label: string; depth?: number; tree?: TreeMeta; familyLit?: boolean; onFamilyHover?: (id: string | null) => void; active: boolean; side: boolean; fresh?: boolean; meta?: boolean; suivi?: { etat: Etat; section: string }; section?: string; drag?: React.HTMLAttributes<HTMLDivElement> & { draggable?: boolean }; dropPos?: "before" | "inside" | "after" | null; held?: boolean; picked?: boolean;
+export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHover, active, side, fresh = false, meta = true, suivi, section, drag, dropPos = null, held = false, picked = false, ailleurs, sections, muet, partage = false, poste, onOpen, onAttach, onBeside, onRemove }: { s: SessionSummary; label: string; depth?: number; tree?: TreeMeta; familyLit?: boolean; onFamilyHover?: (id: string | null) => void; active: boolean; side: boolean; fresh?: boolean; meta?: boolean; suivi?: { etat: Etat; section: string }; section?: string; drag?: React.HTMLAttributes<HTMLDivElement> & { draggable?: boolean }; dropPos?: "before" | "inside" | "after" | null; held?: boolean; picked?: boolean;
   /** La ligne vit sur un poste qui n'est pas affiché : seuls les gestes qui savent le viser sont proposés. */
   ailleurs?: Gestes;
   /** Les sections de son poste, pour « Déplacer vers ». */
@@ -730,6 +730,8 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
   muet?: string;
   /** Une autre ligne porte le même nom : son titre les distingue. */
   partage?: boolean;
+  /** Sous « Tous » : le poste de cette ligne, pour lire son compte dans la bonne liste. */
+  poste?: string;
   onOpen: (e?: React.MouseEvent) => void; onAttach?: () => void; onBeside: (() => void) | null; onRemove: () => void }) {
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(s.title);
@@ -829,7 +831,7 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
                   </span>
                   <span className="flex items-baseline gap-2 text-[11px] leading-tight max-md:text-sm">
                     <span className={`shrink-0 ${MOTS[suivi.etat].ton}`}>{MOTS[suivi.etat].texte}</span>
-                    {!ailleurs && <MarqueCompte s={s} className="max-w-[60%] shrink-0" />}
+                    <MarqueCompte s={s} poste={poste} className="max-w-[60%] shrink-0" />
                     {/* La section d'origine se coupe la première, et laisse la place au « … » de la ligne survolée. */}
                     <span className={`ml-auto min-w-0 truncate text-muted md:group-focus-within:invisible md:group-hover:invisible ${active ? "md:invisible" : ""}`}>{suivi.section}</span>
                   </span>
@@ -851,7 +853,7 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
             {!suivi && (
               <span className={`flex min-w-0 items-center gap-2 text-[11px] leading-tight text-muted empty:hidden max-md:text-sm ${hasDot ? "pl-4" : ""}`}>
                 {dessous.etat && <span className={`min-w-0 truncate ${waiting ? "font-medium text-accent-text" : ""}`}>{dessous.etat}</span>}
-                {!ailleurs && <MarqueCompte s={s} className="max-w-[60%] shrink-0" />}
+                <MarqueCompte s={s} poste={poste} className="max-w-[60%] shrink-0" />
                 {dessous.titre && <span className="min-w-0 truncate">{dessous.titre}</span>}
               </span>
             )}

@@ -1,6 +1,6 @@
 // Les réglages d'une session tels que la saisie les montre, à la manière de l'app
 // Claude : le modèle, l'effort et le mode, chacun son bouton et son menu, en
-// français. Les noms viennent de l'agent ; ceux qu'on connaît sont traduits.
+// français, les modes en anglais. Les noms viennent de l'agent ; ceux qu'on connaît sont traduits.
 import type { Choice, SessionOption } from "../../../../packages/protocol/src/index.ts";
 import { dernieres } from "./modeles.ts";
 
@@ -29,18 +29,18 @@ export const costly = (c: Choice): boolean => {
 export const isOrchestrator = (c: Choice): boolean => /orchestrator/i.test(c.id) || /orchestrator/i.test(c.name);
 
 const MODE: Record<string, { name: string; description: string; danger?: boolean }> = {
-  default: { name: "Manuel", description: "Demande avant chaque modification et la plupart des commandes" },
-  acceptEdits: { name: "Accepter les modifications", description: "Modifie les fichiers du projet sans demander" },
-  "accept-edits": { name: "Accepter les modifications", description: "Modifie les fichiers du projet sans demander" },
-  plan: { name: "Plan", description: "Explore et propose un plan avant de rien modifier" },
-  auto: { name: "Auto", description: "Fait seul ce qui est peu risqué, bloque le reste, demande rarement" },
-  dontAsk: { name: "Sans demande", description: "Refuse d'office ce qui n'est pas permis d'avance" },
-  "dont-ask": { name: "Sans demande", description: "Refuse d'office ce qui n'est pas permis d'avance" },
-  bypassPermissions: { name: "Ignorer les autorisations", description: "Exécute tout sans demander, même le dangereux", danger: true },
-  "bypass-permissions": { name: "Ignorer les autorisations", description: "Exécute tout sans demander, même le dangereux", danger: true },
+  default: { name: "Manual", description: "Asks before every edit and most commands" },
+  acceptEdits: { name: "Accept edits", description: "Edits project files without asking" },
+  "accept-edits": { name: "Accept edits", description: "Edits project files without asking" },
+  plan: { name: "Plan", description: "Explores and proposes a plan before changing anything" },
+  auto: { name: "Auto", description: "Handles low-risk actions, blocks the rest, rarely asks" },
+  dontAsk: { name: "Don't ask", description: "Denies anything not allowed in advance" },
+  "dont-ask": { name: "Don't ask", description: "Denies anything not allowed in advance" },
+  bypassPermissions: { name: "Bypass permissions", description: "Runs everything without asking, even dangerous actions", danger: true },
+  "bypass-permissions": { name: "Bypass permissions", description: "Runs everything without asking, even dangerous actions", danger: true },
 };
 
-/** Un mode, nommé et décrit en français quand on le connaît. */
+/** Un mode, nommé et décrit en anglais comme dans l'app Claude (l'humain, 30/12/2026). */
 export function modeLabel(m: Choice): { name: string; description: string | null; danger: boolean } {
   const k = MODE[m.id];
   return k ? { name: k.name, description: k.description, danger: Boolean(k.danger) } : { name: m.name, description: m.description ?? null, danger: false };

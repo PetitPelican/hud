@@ -287,3 +287,29 @@ test("masquer une section : sous « Tous les postes » seulement, sur ce poste s
     await attendre("plus rien de masqué", () => p.lire<boolean>(`!document.querySelector("[data-section='Masquées']")`));
   });
 });
+
+// L'humain, 30/12 : « pour les agents à distance, pourquoi je ne vois pas les comptes claude qui sont utilisés ? »
+test("sous « Tous les postes », chaque agent montre son compte, quel que soit le poste de la conversation ouverte", async () => {
+  const [maison, portable] = await Promise.all([demarrerHud({ env: { FAKE_AUTH_PAR_DOSSIER: "1" } }), demarrerHud()]);
+  try {
+    const poster = (hud: Hud, chemin: string, corps: unknown) => fetch(hud.base + chemin, { method: "POST", headers: entetes, body: JSON.stringify(corps) }).then((r) => r.json());
+    const { profile } = (await poster(maison, "/api/account-profiles", { provider: "claude", label: "studio@exemple.fr" })) as { profile: { id: string } };
+    await poster(maison, `/api/account-profiles/${profile.id}/login`, {});
+    await poster(maison, `/api/account-profiles/${profile.id}/code`, { code: "bon-code" });
+    const ouvre = await session(maison, join(maison.projets, "Projet-essai"));
+    await session(portable, join(portable.projets, "Equipe", "agents", "QA"));
+    await poster(maison, "/api/hosts", { name: "Portable", url: portable.base, token: JETON });
+    await jouer(maison, "comptes des deux postes", ORDINATEUR, async (p) => {
+      const comptes = () => p.lire<Record<string, number>>(`Object.fromEntries([...document.querySelectorAll('[data-poste]:not(html, body)')].map((b) => [b.dataset.poste === "local" ? "ici" : "ailleurs", [...b.querySelectorAll("[data-sid]")].filter((l) => l.textContent.includes(", compte Claude")).length]))`);
+      const lesDeux = async () => JSON.stringify(await comptes()) === JSON.stringify({ ici: 1, ailleurs: 1 });
+      await p.aller(ouvre);
+      await versPoste(p, "Tous les postes");
+      await attendre("un compte sur chaque poste, conversation d'ici ouverte", lesDeux);
+      await p.cliquer(/^QA/, '[data-poste]:not(html, body, [data-poste="local"]) [data-sid] button');
+      await attendre("la conversation du portable", () => p.lire<boolean>(`Boolean(document.querySelector("main header [data-compte-agent]")) && document.querySelector("main header").innerText.includes("Portable")`));
+      await attendre("un compte sur chaque poste, conversation du portable ouverte", lesDeux);
+    });
+  } finally {
+    await Promise.all([maison.fermer(), portable.fermer()]);
+  }
+});

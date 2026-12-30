@@ -495,6 +495,29 @@ test("ordinateur : le modèle réglé pour tous dans l'Atelier vaut aussi pour u
     await p.voir("faire suivre");
   }));
 
+// L'humain, 30/12 : « supprime réglages en dessous et mets ultracode dans les options du modèle ».
+for (const [liste, FAKE_MODELES] of [["longue", "Opus 9.2,Opus 9.1,Opus 9,Opus 8.4,Opus 8.3,Opus 8.2,Opus 8.1,Opus 8,Opus 7"], ["courte", "Opus 9.2,Sonnet 9.2"]] as const)
+  test(`liste ${liste} : ce que l'agent règle à part s'allume dans le menu du modèle, sans bouton « Réglages »`, async () => {
+    const deux = await demarrerHud({ env: { FAKE_CONFIG: "1", FAKE_MODELES } });
+    try {
+      for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
+        await jouer(deux, `réglages dans le modèle ${liste} ${ou}`, taille, async (p) => {
+          await p.aller(await session(deux, join(deux.projets, "Projet-essai")));
+          await envoyer(p, "bonjour");
+          await libre(p);
+          assert.equal(await p.lire<boolean>(`[...document.querySelectorAll("[data-reglages] button")].some((b) => b.innerText.trim() === "Réglages")`), false);
+          await p.cliquer(/^Modèle : /);
+          await p.cliquer(/^Mode rapide/);
+          await attendre("allumé dans le menu", () => p.lire<boolean>(`[...document.querySelectorAll("[role=switch], [role=menuitemcheckbox]")].some((b) => b.innerText.startsWith("Mode rapide") && b.getAttribute("aria-checked") === "true")`));
+          await p.touche("Escape");
+          await attendre("le point du bouton", () => p.lire<boolean>(`Boolean(document.querySelector('[data-reglages] [aria-label="Mode rapide activé"]'))`));
+          assert.deepEqual(await p.debords(), []);
+        });
+    } finally {
+      await deux.fermer();
+    }
+  });
+
 // L'humain, 30/12 : « il y en a trop de proposés, on veut juste les dernières versions, et sinon on va dans plus de modèles ».
 test("beaucoup de versions : les dernières d'emblée, le reste sous « Plus de modèles », au menu comme dans l'Atelier", async () => {
   const noms = ["Opus 9.2", "Sonnet 9.2", "Haiku 9.1", "Opus 9.1", "Sonnet 9.1", "Haiku 9", "Opus 9", "Sonnet 9", "Opus 8.4", "Opus 8.3"];

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { AccountState, ProviderId, Usage } from "../../../packages/protocol/src/index.ts";
-import { aucunService, cibleConnexion, ciblesBascule, compteDe, epuise, estCePoste, etatService, libelleService, serviceDeRepli, jaugesCompte, nomNouveauCompte, plusieursComptes, profilsDe, quiChange, resteAuTerminal, compteVu, nomCompte, teinteCompte } from "../src/lib/comptes.ts";
+import { aucunService, comptesReunis, cibleConnexion, ciblesBascule, compteDe, epuise, estCePoste, etatService, libelleService, serviceDeRepli, jaugesCompte, nomNouveauCompte, plusieursComptes, profilsDe, quiChange, resteAuTerminal, compteVu, nomCompte, teinteCompte } from "../src/lib/comptes.ts";
 import { lireEntree, SOMMAIRE } from "../src/lib/atelier.ts";
 
 const lire = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
@@ -128,6 +128,15 @@ test("changer de compte : ne comptent que ceux qui changent ; un agent réglé �
   assert.deepEqual(quiChange(l as Parameters<typeof quiChange>[0], "deux"), { changent: 2, aPart: 1 });
   assert.match(resteAuTerminal(["CTO"]), /^CTO garde son compte : il est ouvert/);
   assert.match(resteAuTerminal(["CTO", "QA"]), /^CTO, QA gardent leur compte : ils sont ouverts/);
+});
+
+test("sous « Tous », un compte garde sa couleur d'un poste à l'autre, et un seul par poste se montre s'ils diffèrent", () => {
+  const p = (id: string, nom: string, provider: "claude" | "antigravity" = "claude") => ({ id, provider, label: nom });
+  const r = comptesReunis([{ cle: "", profils: [p("a", "Pro"), p("g", "Gemini", "antigravity"), p("b", "Perso")] }, { cle: "mac", profils: [p("a", "Perso"), p("c", "Client")] }]);
+  assert.deepEqual([...r.rang], [["|a", 0], ["|b", 1], ["mac|a", 1], ["mac|c", 2]]);
+  assert.equal(r.plusieurs, true);
+  assert.equal(comptesReunis([{ cle: "", profils: [p("a", "Pro")] }, { cle: "mac", profils: [p("a", "Client")] }]).plusieurs, true);
+  assert.equal(comptesReunis([{ cle: "", profils: [p("a", "Pro")] }, { cle: "mac", profils: [p("z", "Pro")] }]).plusieurs, false);
 });
 
 test("le compte montré est celui où l'agent tourne ; celui du réglage s'annonce à part", () => {

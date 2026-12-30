@@ -333,7 +333,7 @@ export function PlusMenu({
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-muted">
                   <path d="M8 2 13 4v4c0 3-2 5.2-5 6-3-.8-5-3-5-6V4z" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
                 </svg>
-                <span className="min-w-0 flex-1 truncate">Mode d'autorisation</span>
+                <span className="min-w-0 flex-1 truncate">Permission mode</span>
                 {curModeName && <span className="max-w-[5.5rem] shrink-0 truncate text-xs text-muted">{curModeName}</span>}
                 <Chevron />
               </button>

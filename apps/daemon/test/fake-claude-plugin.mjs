@@ -1,10 +1,11 @@
 // Les commandes « plugin » de Claude Code, simulées : le marché se « télécharge » depuis FAKE_MARCHE et l'inscription
 // s'écrit dans le dossier du compte d'essai. FAKE_POSE : le journal ; FAKE_PANNE : un fichier qui dit quoi faire rater.
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 export function plugin(a, done) {
-  const compte = process.env.CLAUDE_CONFIG_DIR;
+  const compte = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   appendFileSync(process.env.FAKE_POSE, JSON.stringify({ qui: "claude", args: a, cwd: process.cwd() }) + "\n");
   const panne = existsSync(process.env.FAKE_PANNE) ? readFileSync(process.env.FAKE_PANNE, "utf8") : "";
   const paquet = join(compte, "plugins", "marketplaces", "atelier");

@@ -117,6 +117,15 @@ export function agentEnv(): Record<string, string | undefined> {
 }
 
 /**
+ * L'environnement d'un Claude lancé sur un compte précis. Le dossier de compte hérité du lancement ne compte pas : relancé
+ * par un agent d'un autre compte, HUD relevait cet autre compte sous le nom du principal (30/12/2026).
+ */
+function claudeEnv(compte: Record<string, string>): Record<string, string | undefined> {
+  const { CLAUDE_CONFIG_DIR: _, ...reste } = agentEnv();
+  return { ...reste, ...compte };
+}
+
+/**
  * Sous l'application de bureau, « node » est le programme de l'application : il
  * ne se comporte en Node que si on le lui demande. Ce réglage n'accompagne que
  * les agents qu'on lance avec ce programme-là, jamais les autres.
@@ -196,7 +205,7 @@ export function providerCommand(id: ProviderId, extraEnv?: Record<string, string
     try {
       const a = JSON.parse(override);
       if (Array.isArray(a) && a.length && a.every((x) => typeof x === "string")) {
-        return { ok: true, cmd: { command: a[0] as string, args: a.slice(1) as string[], env: { ...agentEnv(), ...profileEnv, ...asNode(a[0] as string) } } };
+        return { ok: true, cmd: { command: a[0] as string, args: a.slice(1) as string[], env: { ...(id === "claude" ? claudeEnv(profileEnv) : { ...agentEnv(), ...profileEnv }), ...asNode(a[0] as string) } } };
       }
     } catch {
       /* dit plus bas */
@@ -211,7 +220,7 @@ export function providerCommand(id: ProviderId, extraEnv?: Record<string, string
       const rel = typeof bin === "string" ? bin : bin?.["claude-agent-acp"];
       const entry = typeof rel === "string" ? join(dirname(fiche), rel) : "";
       if (!entry || !existsSync(entry)) return { ok: false, reason: "l'adaptateur de Claude est installé mais son programme est introuvable" };
-      return { ok: true, cmd: { command: process.execPath, args: [entry], env: { ...agentEnv(), ...profileEnv, ...asNode(process.execPath) } } };
+      return { ok: true, cmd: { command: process.execPath, args: [entry], env: { ...claudeEnv(profileEnv), ...asNode(process.execPath) } } };
     } catch {
       return { ok: false, reason: "l'adaptateur de Claude n'est pas installé (npm install)" };
     }

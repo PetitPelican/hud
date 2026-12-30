@@ -82,7 +82,26 @@ const TEINTES = 6;
 /** La couleur d'un compte Claude, par sa place dans la liste des comptes : la même partout dans HUD. */
 export function teinteCompte(profils: readonly { id: string; provider: ProviderId }[], id: string): string {
   const i = profils.filter((p) => p.provider === "claude").findIndex((p) => p.id === id);
-  return i < 0 ? "var(--muted)" : `var(--compte-${(i % TEINTES) + 1})`;
+  return teinteRang(i);
+}
+export const teinteRang = (i: number): string => (i < 0 ? "var(--muted)" : `var(--compte-${(i % TEINTES) + 1})`);
+
+type ProfilNomme = Profil & { nom?: string; label: string };
+/**
+ * Les comptes Claude de plusieurs postes en une liste, un par nom : le même compte garde sa couleur d'un poste à l'autre,
+ * et deux postes qui n'en ont qu'un chacun montrent quand même lequel. `id` : sa place chez chacun, « poste|compte ».
+ */
+export function comptesReunis(postes: readonly { cle: string; profils: readonly ProfilNomme[] }[]): { rang: Map<string, number>; plusieurs: boolean } {
+  const noms: string[] = [];
+  const rang = new Map<string, number>();
+  for (const { cle, profils } of postes)
+    for (const p of profils) {
+      if (p.provider !== "claude") continue;
+      const nom = nomCompte(p);
+      if (!noms.includes(nom)) noms.push(nom);
+      rang.set(`${cle}|${p.id}`, noms.indexOf(nom));
+    }
+  return { rang, plusieurs: noms.length > 1 };
 }
 
 /** Le compte où un agent tourne vraiment, et celui qui l'attend s'il en change ; `null` : pas un agent Claude, ou compte inconnu. */

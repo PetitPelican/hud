@@ -5,26 +5,26 @@ peut faire sans te demander.
 
 | Mode | Ce qu'il fait |
 |---|---|
-| **Manuel** | demande avant chaque modification et la plupart des commandes |
-| **Accepter les modifications** | modifie les fichiers du projet sans demander |
+| **Manual** | demande avant chaque modification et la plupart des commandes |
+| **Accept edits** | modifie les fichiers du projet sans demander |
 | **Plan** | explore et propose un plan avant de rien modifier |
 | **Auto** | fait seul ce qui est peu risqué, bloque le reste, demande rarement |
-| **Sans demande** | refuse d'office ce qui n'est pas permis d'avance |
-| **Ignorer les autorisations** | exécute tout sans demander, même le dangereux ; il ne reste que les gardes du harnais, qui ne voient pas tout |
+| **Don't ask** | refuse d'office ce qui n'est pas permis d'avance |
+| **Bypass permissions** | exécute tout sans demander, même le dangereux ; il ne reste que les gardes du harnais, qui ne voient pas tout |
 
 Tous les services ne proposent pas tous les modes.
 
 ## Lequel choisir
 
-- **Tu découvres** : Manuel. Tu vois ce qu'il fait.
-- **Au quotidien** : Auto, ou « Accepter les modifications ».
+- **Tu découvres** : Manual. Tu vois ce qu'il fait.
+- **Au quotidien** : Auto, ou « Accept edits ».
 - **Avant un gros changement** : Plan. Tu lis, tu corriges, tu approuves.
-- **Ignorer les autorisations** : à éviter. Il n'apparaît pas dans le menu tant que tu ne l'as
+- **Bypass permissions** : à éviter. Il n'apparaît pas dans le menu tant que tu ne l'as
   pas permis : **Atelier**, **Agents**, **Réglages par défaut**, bouton **Autres réglages**, « Autoriser le mode de
   contournement des autorisations ».
 
 En mode Auto, un geste refusé n'est pas une panne. L'agent te le dit ; si tu veux qu'il le
-fasse, passe en Manuel et demande-lui de réessayer.
+fasse, passe en Manual et demande-lui de réessayer.
 
 ## Répondre à une demande
 
