@@ -377,7 +377,7 @@ struct SessionLine: View {
                 }
                 Spacer()
                 // À l'iPad, l'anneau est en tête de ligne.
-                if pad == nil || !flat || !s.working { State(session: s, unread: store.seen.unread(s)) }
+                if pad == nil || !flat || !s.working { StateMark(session: s, unread: store.seen.unread(s)) }
                 if pad != nil { AgentLogo(provider: s.provider) }
             }
             .padding(.leading, CGFloat(row.depth) * 20 + indent)
@@ -386,7 +386,7 @@ struct SessionLine: View {
         }
         // Le nom d'abord : l'anneau est en tête à l'écran, pas pour la lecture à voix haute.
         .accessibilityLabel([row.label, row.detail].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityValue([providerName(s.provider), s.waits ? State.word(s) : flat && s.working ? "Travaille" : State.stuck(s) ?? (s.inBackground ? "Tâche de fond" : s.serving ? "Page servie" : "")].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityValue([providerName(s.provider), s.waits ? StateMark.word(s) : flat && s.working ? "Travaille" : StateMark.stuck(s) ?? (s.inBackground ? "Tâche de fond" : s.serving ? "Page servie" : "")].filter { !$0.isEmpty }.joined(separator: ", "))
         .buttonStyle(.plain)
         .modifier(SessionActions(session: s) {
             title = s.title
@@ -402,7 +402,7 @@ struct SessionLine: View {
     }
 
     /// Ce qui se passe, au bout de la ligne : un mot ambre, l'anneau, ou le point « pas lu ».
-    struct State: View {
+    struct StateMark: View {
         let session: Session
         let unread: Bool
         @Environment(PadState.self) private var pad: PadState?

@@ -226,7 +226,7 @@ private struct Drawer: View {
                 AgentLogo(provider: s.provider).frame(width: 22)
                 Text(name).lineLimit(1)
                 Spacer(minLength: 6)
-                SessionLine.State(session: s, unread: store.seen.unread(s))
+                SessionLine.StateMark(session: s, unread: store.seen.unread(s))
             }
             .padding(.leading, CGFloat(depth) * 20)
             .frame(minHeight: 42)
