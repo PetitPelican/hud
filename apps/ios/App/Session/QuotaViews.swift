@@ -97,7 +97,7 @@ struct QuotaSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let book = model.book {
-                        let profiles = ["claude", "antigravity"].flatMap { provider in book.profiles.filter { $0.provider == provider } }
+                        let profiles = Engines.all.flatMap { provider in book.profiles.filter { $0.provider == provider } }
                         ForEach(profiles) { profile in
                             card(profile)
                         }

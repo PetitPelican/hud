@@ -710,6 +710,80 @@ final class HudUITests: XCTestCase {
         XCTAssertTrue(starting("Abonnements").label.contains("0 sur Antigravity"), starting("Abonnements").label)
     }
 
+    /// La todo de l'agent, la réponse à sa question et ses deux décisions, depuis le Suivi.
+    func testAFaire() {
+        launch(connect: true)
+        open("vitrine")
+        // Repliée : la réponse se donnera au Suivi.
+        tap("Replier la question")
+        tap("Plus d'actions")
+        tap("Suivi")
+        aFaire()
+        tap("Fermer")
+        // L'agent libre, il se vide et se redémarre.
+        back()
+        open("Les brouillons")
+        for (menu, titre, image) in [("Vider la conversation", "Vider la conversation ?", "af6-vider"), ("Redémarrer l'agent", "Redémarrer l'agent ?", "af7-redemarrer")] {
+            tap("Plus d'actions")
+            tap("Session")
+            tap(menu)
+            wait(text(titre), titre)
+            shot(image)
+            app.buttons["decision"].firstMatch.tap()
+            XCTAssertTrue(text(titre).waitForNonExistence(timeout: 20), "la décision reste ouverte : \(titre)")
+            if button("OK").waitForExistence(timeout: 3) { shot(image + "-dit"); button("OK").tap() }
+        }
+        shot("af8-apres")
+    }
+
+    func testAFaireIpad() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch(connect: true)
+        open("vitrine")
+        tap("Replier la question")
+        tap("Panneau")
+        aFaire()
+    }
+
+    private func aFaire() {
+        wait(text("L'agent attend · 1"), "la question au Suivi")
+        wait(text("À faire"), "la todo au Suivi")
+        wait(starting("Refaire la galerie"), "la tâche en cours")
+        shot("af1-suivi")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Quelle couleur'")).firstMatch.tap()
+        wait(starting("Vert"), "les choix de la question")
+        starting("Vert").tap()
+        shot("af2-question")
+        app.buttons.matching(NSPredicate(format: "label == 'Répondre'")).firstMatch.tap()
+        XCTAssertTrue(text("L'agent attend · 1").waitForNonExistence(timeout: 15), "la question est restée")
+        starting("Tout voir").tap()
+        wait(starting("Quatrième tâche"), "la page en entier")
+        shot("af3-page")
+        // Cocher, puis annuler.
+        tap("Marquer comme fait : Première tâche")
+        wait(button("Annuler"), "de quoi annuler")
+        shot("af4-coche")
+        button("Annuler").tap()
+        wait(button("Marquer comme fait : Première tâche"), "la tâche revenue", 15)
+        // Déplier, puis mettre en premier.
+        starting("Troisième tâche").tap()
+        shot("af5-depli")
+        tap("En premier")
+        let trois = starting("Troisième tâche"), une = starting("Première tâche")
+        let haut = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trois.exists && une.exists && trois.frame.minY < une.frame.minY }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [haut], timeout: 15), .completed, "la tâche n'est pas passée en tête")
+        // Tirée au doigt, elle redescend.
+        trois.press(forDuration: 0.9, thenDragTo: starting("Quatrième tâche"), withVelocity: .slow, thenHoldForDuration: 0.4)
+        let bas = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trois.exists && une.exists && trois.frame.minY > une.frame.minY }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [bas], timeout: 15), .completed, "la tâche tirée n'est pas descendue")
+        app.textFields["Ajouter une tâche"].firstMatch.tap()
+        app.typeText("Cinquième tâche\n")
+        wait(starting("Cinquième tâche"), "la tâche ajoutée", 15)
+        shot("af5b-ajout")
+        app.navigationBars.buttons.firstMatch.tap()
+        wait(starting("Tout voir"), "le Suivi revenu")
+    }
+
     func testDescendre() {
         launch(connect: true)
         open("tests")

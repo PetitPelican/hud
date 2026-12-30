@@ -311,7 +311,7 @@ struct ModelSheet: View {
 
     private func agentSegment(_ session: Session) -> some View {
         HStack(spacing: 4) {
-            ForEach(["claude", "antigravity"], id: \.self) { id in
+            ForEach(Engines.all.filter { $0 == session.provider || Engines.offered(store.engines).contains($0) }, id: \.self) { id in
                 let active = id == session.provider
                 Button {
                     guard !active, switchingTo == nil else { return }
@@ -325,6 +325,7 @@ struct ModelSheet: View {
                     HStack(spacing: 6) {
                         AgentLogo(provider: id, size: 13)
                         Text(providerName(id))
+                            .lineLimit(1).minimumScaleFactor(0.8)
                             .font(.system(size: 14, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? Color.ink : Color.muted)
                     }

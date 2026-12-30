@@ -58,6 +58,8 @@ public struct Session: Codable, Identifiable, Sendable, Hashable {
     public var doing: String?
     /** « running » pour un compactage lancé par HUD : au repos dans la liste. */
     public var compactage: Bool?
+    /** Ses sous-agents au travail. */
+    public var sousAgents: Int?
     /** Ce qu'il laisse tourner en fond, même son tour fini. */
     public var tasks: [Running]?
     public struct Running: Codable, Sendable, Hashable, Identifiable {

@@ -3,11 +3,11 @@ import HudKit
 import SwiftUI
 
 enum SessionPanel: String, Identifiable {
-    case follow, files, changes, terminal, context, settings, export, remote, close
+    case follow, files, changes, terminal, context, settings, export, remote, clear, restart, close
     var id: String { rawValue }
 
     /// Une simple décision n'a pas besoin de tout l'écran.
-    var small: Bool { self == .export || self == .remote || self == .close }
+    var small: Bool { self == .export || self == .remote || self == .close || self == .clear || self == .restart }
 }
 
 /// Les entrées ajoutées au menu « … » d'un fil.
@@ -35,6 +35,8 @@ struct SessionPanelMenu: View {
                 store.queuePause(sessionId, !paused)
             }
             Button("Exporter la conversation", systemImage: "square.and.arrow.up") { panel = .export }
+            Button("Vider la conversation", systemImage: "eraser") { panel = .clear }
+            if session?.kind != "chat" { Button("Redémarrer l'agent", systemImage: "arrow.clockwise") { panel = .restart } }
             Button("Fermer la session", systemImage: "xmark.circle", role: .destructive) { panel = .close }
         }
     }
@@ -51,6 +53,7 @@ struct SessionPanelView: View {
         } else {
             NavigationStack {
                 content
+                    .environment(\.closePanel, { dismiss() })
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer", systemImage: "xmark") { dismiss() }.fontWeight(.light).foregroundStyle(Color.ink) } }
             }
@@ -72,6 +75,8 @@ struct SessionPanelView: View {
         case .settings: SessionSettingsView(sessionId: sessionId)
         case .export: SessionExportView(sessionId: sessionId)
         case .remote: SessionRemoteView(sessionId: sessionId)
+        case .clear: SessionClearView(sessionId: sessionId)
+        case .restart: SessionRestartView(sessionId: sessionId)
         case .close: SessionCloseView(sessionId: sessionId)
         }
     }
@@ -116,6 +121,8 @@ extension View {
 extension EnvironmentValues {
     /// Le fond sous un panneau de session : la colonne de l'iPad a celui de la barre.
     @Entry var sessionGround = Color.ground
+    /// Referme la feuille d'une session pour revenir à la saisie ; absent dans la colonne de l'iPad, où elle se voit déjà.
+    @Entry var closePanel: (@MainActor () -> Void)?
 }
 
 private struct SessionListGround: ViewModifier {

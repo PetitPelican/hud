@@ -3,6 +3,14 @@
 Un seul numéro pour tout HUD : iPhone, iPad, écran web, app Mac et service. Chaque livraison en prend un nouveau.
 Le numéro se lit dans les réglages ; celui du service ne change qu'à sa relance.
 
+## 0.4.35 — 30/12/2026
+
+- iPhone et iPad : « À faire » dans le Suivi. La liste de l'agent se lit, se coche, se réordonne au doigt et se complète ; « Faire maintenant » lui confie une tâche, et chaque geste s'annule. Sa page montre aussi les finies, à archiver, et celles en sommeil, à reprendre.
+- iPhone et iPad : les questions restées sans réponse s'ouvrent dans le Suivi, et on y répond sur place. Une question que l'agent n'attend plus ne prend plus la place de la saisie.
+- iPhone et iPad : « Vider la conversation » et « Redémarrer l'agent » dans le menu de la session.
+- iPhone et iPad : OpenCode partout où l'on choisit ou compare un moteur, quand il est installé sur l'ordinateur.
+- iPhone et iPad : après une coupure de réseau, le nombre de lignes modifiées et les pages publiées ne se perdent plus.
+
 ## 0.4.34 — 29/12/2026
 
 - Un bouton éclair, à gauche d'Envoyer, fait partir le message tout de suite, en interrompant le tour en cours (iPhone, iPad, écran web, app Mac).

@@ -266,10 +266,25 @@ struct AgentLogo: View {
     var body: some View {
         Group {
             if provider == "claude" { Asterisk().stroke(Color.amber.opacity(0.75), style: .init(lineWidth: 1.2, lineCap: .round)) }
+            else if provider == "opencode" { ZStack { Block(inner: true).fill(Color.ink.opacity(0.42)); Block(inner: false).fill(Color.ink, style: .init(eoFill: true)) } }
             else { Star().fill(Color.live) }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+
+    /// Le carré d'OpenCode : un cadre et son bas plus pâle.
+    private struct Block: Shape {
+        let inner: Bool
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            if inner { p.addRect(.init(x: 96, y: 128, width: 128, height: 128)) }
+            else {
+                p.addRect(.init(x: 32, y: 0, width: 256, height: 320))
+                p.addRect(.init(x: 96, y: 64, width: 128, height: 192))
+            }
+            return p.applying(.init(scaleX: r.width / 320, y: r.height / 320))
+        }
     }
 
     private struct Asterisk: Shape {

@@ -48,6 +48,12 @@ seed Portfolio/blog "écris la page d'accueil du blog"
 seed Portfolio/blog "montre-moi les brouillons" "Les brouillons"
 BROUILLONS=$id
 seed Portfolio/photos "page compteur"
+# La todo d'un agent qui pose aussi une question, pour les seuls essais de « À faire ».
+case "$HUD_UN" in testAFaire*)
+  mkdir -p "$W/demo/projets/Portfolio/vitrine/brain/fact" "$W/demo/projets/Portfolio/vitrine/brain/mind"
+  printf '# Base\n\ncap: montrer les photos\n' > "$W/demo/projets/Portfolio/vitrine/brain/fact/base.md"
+  printf '# À faire\n\n- [ ] !haut @user Valider le texte du pied de page\n- [>] !haut Refaire la galerie — fini quand → les photos se chargent\n- [ ] !moyen Première tâche\n- [ ] !moyen Deuxième tâche\n- [ ] !moyen Troisième tâche\n- [ ] !bas Quatrième tâche\n- [x] Choisir la police\n' > "$W/demo/projets/Portfolio/vitrine/brain/mind/todo.md"
+esac
 # Une section faite à la main, pour ce seul essai : les autres comptent sur une liste rangée par dossier.
 if [ "$HUD_UN" = testDossier ]; then
   seed Boutique/boulot "bonjour"

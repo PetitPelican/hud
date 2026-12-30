@@ -677,3 +677,133 @@ private let deuxQuestions = Ask(requestId: "q", questions: [
     #expect(tools[1].showsImage == true)
     #expect(tools[1].path == imgPath)
 }
+
+// ── « À faire », les questions restées sans réponse, vider et redémarrer, OpenCode ──
+
+private let todoJSON = #"""
+{"presente":true,"lignes":[
+ {"cle":"a1","s":"attend","c":" ","t":"Choisir la couleur du bandeau","d":"","fin":""},
+ {"cle":"b1","s":"cours","c":">","t":"Stock","d":"","fin":"tout est vert","n":2,"etape":"p:b2","etapes":[{"titre":"Besoin","etat":"fait"},{"titre":"Colonne","etat":"ici"},{"titre":"Remise","etat":"a-faire"}]},
+ {"cle":"c1","s":"suite","c":" ","t":"Un","d":"détail","fin":""},{"cle":"c2","s":"suite","c":" ","t":"Deux","d":"","fin":""},{"cle":"c3","s":"suite","c":" ","t":"Trois","d":"","fin":""},
+ {"cle":"d1","s":"comm","c":"~","t":"Commencée","d":"","fin":""},{"cle":"e1","s":"fini","c":"x","t":"Finie","d":"","fin":""}
+],"sommeil":[{"cle":"f1","t":"Dort","le":"2026-12-30","etapes":3}]}
+"""#
+
+@Test func laTodoSeLitEtSeRangeParEtat() throws {
+    let todo = try JSONDecoder().decode(TodoList.self, from: Data(todoJSON.utf8))
+    #expect(todo.present)
+    #expect(todo.lines(.waiting).map(\.title) == ["Choisir la couleur du bandeau"])
+    #expect(todo.lines(.next).map(\.key) == ["c1", "c2", "c3"])
+    let now = try #require(todo.lines(.now).first)
+    #expect(now.tick == "p:b2") // la case d'un chantier vaut pour son étape
+    #expect(now.stepLine == "Étape 2 sur 3 : Colonne")
+    #expect(todo.asleep.first?.since == "Chantier de 3 étapes · en sommeil depuis le 30/12")
+    let none = try JSONDecoder().decode(TodoList.self, from: Data(#"{"presente":false}"#.utf8))
+    #expect(!none.present && none.lines.isEmpty)
+    // Un état qu'une version plus récente inventerait ne fait pas disparaître la liste.
+    let later = try JSONDecoder().decode(TodoList.self, from: Data(#"{"presente":true,"lignes":[{"cle":"z","s":"nouveau","c":" ","t":"Z","d":"","fin":""}]}"#.utf8))
+    #expect(later.lines(.next).map(\.key) == ["z"])
+}
+
+@Test func laListeDeLaSessionDonneLesEtapesDeMaintenant() throws {
+    let todo = try JSONDecoder().decode(TodoList.self, from: Data(todoJSON.utf8))
+    let plan = [AgentTask(title: "Lire", status: "completed"), AgentTask(title: "Coder", status: "in_progress")]
+    #expect(todo.with(plan).lines(.now).first?.stepLine == "Étape 2 sur 2 : Coder")
+    #expect(todo.with([AgentTask(title: "Lire", status: "completed")]) == todo)
+    let bare = TodoList().with(plan)
+    #expect(bare.lines(.now).first?.title == "Coder")
+    #expect(bare.lines(.now).first?.fixed == true)
+}
+
+@Test func uneTacheDeplaceeDitDevantLaquelleElleSePose() {
+    let keys = ["a", "b", "c", "d"]
+    // Les rangs d'une liste iOS : `to` se compte avant le retrait.
+    #expect(TodoGesture.move(keys, from: 0, to: 3) == .move(key: "a", before: "d"))
+    #expect(TodoGesture.move(keys, from: 3, to: 0) == .move(key: "d", before: "a"))
+    #expect(TodoGesture.move(keys, from: 1, to: 4) == .move(key: "b", before: nil))
+    #expect(TodoGesture.move(keys, from: 1, to: 1) == nil)
+    #expect(TodoGesture.move(keys, from: 1, to: 2) == nil)
+}
+
+@Test func unGesteSEcritCommeLeServiceLAttend() throws {
+    func json(_ g: TodoGesture) throws -> NSDictionary { try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(g)) as? NSDictionary) }
+    #expect(try json(.check(key: "a", done: true)) == ["type": "cocher", "cle": "a", "fait": true])
+    #expect(try json(.add("x")) == ["type": "ajouter", "texte": "x"])
+    #expect(try json(.move(key: "a", before: nil)) == ["type": "deplacer", "cle": "a", "avant": NSNull()])
+    #expect(try json(.first(key: "a")) == ["type": "premier", "cle": "a"])
+    #expect(try json(.now(key: "a")) == ["type": "maintenant", "cle": "a"])
+    #expect(try json(.remove(key: "a")) == ["type": "retirer", "cle": "a"])
+    #expect(try json(.wake(key: "a")) == ["type": "reprendre", "cle": "a"])
+}
+
+@Test func lesQuestionsSeRangentParUrgenceEtLesDelaisseesALaFin() {
+    var t = Timeline()
+    t.apply(events([
+        ("question_request", #"{"requestId":"vieille","questions":[{"question":"Vieille ?","options":[]}]}"#),
+        ("turn_complete", #"{"stopReason":"end_turn"}"#),
+        ("question_request", #"{"requestId":"cote","questions":[{"question":"De côté ?","options":[]}]}"#),
+        ("question_deferred", #"{"requestId":"cote","afterMs":300000}"#),
+        ("question_request", #"{"requestId":"libre","questions":[{"question":"Libre ?","options":[]}]}"#),
+        ("question_request", #"{"requestId":"presse","deferAfterMs":300000,"questions":[{"question":"Pressée ?","options":[]}]}"#),
+    ]))
+    #expect(t.asks.byUrgency.map(\.requestId) == ["presse", "libre", "vieille", "cote"])
+    #expect(t.asks.filter(\.awaited).map(\.requestId) == ["libre", "presse"])
+    #expect(t.asks.first { $0.requestId == "presse" }?.askedAt == 5000)
+    #expect(t.asks.first { $0.requestId == "cote" }?.deferredAt == 3000)
+}
+
+@Test func leSuiviGardeLaQuestionEntiereMemeAncienne() {
+    var log = SessionLog()
+    log.apply(events([("question_request", #"{"requestId":"q","questions":[{"question":"Quelle couleur ?","multiSelect":true,"options":[{"label":"Bleu"}]}]}"#)]))
+    #expect(log.asks.first?.questions.first?.options.map(\.label) == ["Bleu"])
+    log.apply(events([("x", "{}"), ("question_resolved", #"{"requestId":"q","outcome":"dismissed"}"#)]))
+    #expect(log.asks.isEmpty)
+}
+
+@Test func uneTacheQuiPoseLaMemeQuestionNeSeMontreQuUneFois() {
+    let ask = HudKit.Ask(requestId: "q", questions: [Question(question: "Choisir la couleur du bandeau ?", header: nil, multiSelect: false, options: [])])
+    #expect([ask].same(as: "Choisir la couleur du bandeau")?.requestId == "q")
+    #expect([ask].same(as: "Décider : choisir la couleur du bandeau")?.requestId == "q")
+    #expect([ask].same(as: "couleur") == nil) // trop court pour en être sûr
+    #expect([ask].same(as: "") == nil)
+}
+
+@Test func redemarrerDitPourquoiIlNePeutPasEtCeQuIlArrete() {
+    #expect(Restart.blocked(session("a", "running", 1)) == "Il travaille : attends la fin de son tour.")
+    #expect(Restart.blocked(session("a", "waiting_question", 1)) == "Il attend ta réponse : réponds d'abord.")
+    #expect(Restart.blocked(session("a", "idle", 1, extra: #","sousAgents":2"#)) == "Ses sous-agents travaillent encore.")
+    #expect(Restart.blocked(session("a", "idle", 1, extra: #","outside":true"#)) == "Il est ouvert dans un terminal : redémarre-le là-bas.")
+    #expect(Restart.blocked(session("a", "idle", 1)) == nil)
+    let tasks = #","tasks":[{"id":"1","kind":"shell","title":"un","since":0},{"id":"2","kind":"shell","title":"deux","since":0},{"id":"3","kind":"serve","title":"trois","since":0}]"#
+    #expect(Restart.stops(session("a", "idle", 1, extra: tasks)) == "Arrête ce qui tourne en arrière-plan : un, deux et 1 autre.")
+    #expect(Restart.said("web", .init(reprise: true, eteint: nil)) == "web a redémarré, sa conversation reprend.")
+    #expect(Restart.said("web", .init(reprise: true, eteint: true)) == "web est éteint : il prendra tout à son prochain message.")
+    #expect(Restart.said("web", .init(reprise: false, eteint: nil)) == "web a redémarré, mais sa conversation n'a pas pu être rouverte : il repart d'une neuve.")
+}
+
+@Test func openCodeSeProposeQuandLeServiceLeSert() {
+    #expect(Engines.name("opencode") == "OpenCode")
+    #expect(Engines.others(than: "claude", ready: ["claude", "antigravity", "opencode"]) == ["antigravity", "opencode"])
+    #expect(Engines.others(than: "opencode", ready: ["claude", "antigravity"]) == ["claude", "antigravity"])
+    // Un service d'avant ne dit rien : les deux d'origine.
+    #expect(Engines.others(than: "claude", ready: []) == ["antigravity"])
+    #expect(SessionLog().markdown({ var s = session("a", "idle", 1); s.provider = "opencode"; return s }()).contains("OpenCode"))
+}
+
+@Test func unDetailCoupeAuRetourDeLiaisonGardeSesComptesEtSaPage() {
+    var t = Timeline()
+    t.apply(events([
+        ("tool_use_start", #"{"toolCallId":"e","title":"Edit","kind":"edit","status":"pending"}"#),
+        ("tool_use_update", #"{"toolCallId":"e","status":"completed","diff":{"path":"/x/a.js","oldText":null,"newText":"","compte":{"plus":12,"moins":3}},"coupe":{"diff":2}}"#),
+        ("tool_use_start", #"{"toolCallId":"p","title":"Artifact","kind":"other","status":"pending","input":{"title":"Maquette"}}"#),
+        ("tool_use_update", #"{"toolCallId":"p","status":"completed","coupe":{"output":4}}"#),
+    ]))
+    guard case .tools(let tools) = t.items.first?.content else { Issue.record("outils absents"); return }
+    #expect(tools[0].added == 12 && tools[0].removed == 3)
+    #expect(tools[1].artifact == nil)
+    #expect(t.trimmed == ["p": 4])
+    t.fill("p", output: "En ligne : https://claude.ai/artifact/abc")
+    guard case .tools(let after) = t.items.first?.content else { return }
+    #expect(after[1].artifact?.title == "Maquette")
+    #expect(t.trimmed.isEmpty)
+}

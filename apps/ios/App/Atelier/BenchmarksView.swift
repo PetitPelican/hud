@@ -17,7 +17,7 @@ enum AtelierBenchFormat {
 
     static func speed(_ v: Double?) -> String { v.map { "\(Int($0.rounded())) tok/s" } ?? "—" }
 
-    static func color(_ provider: String) -> Color { provider == "antigravity" ? Color.live : .amber }
+    static func color(_ provider: String) -> Color { provider == "antigravity" ? Color.live : provider == "opencode" ? .ink : .amber }
 
     static let series: [Color] = [.amber, Color.codeC, Color.live, Color.ok, Color.codeA, Color.bad, Color.codeB, Color.muted]
 
@@ -344,7 +344,7 @@ struct AtelierBenchmarksView: View {
 
         podium(shown)
         AtelierChips(
-            items: [AtelierChip(id: "all", label: "Tous"), AtelierChip(id: "claude", label: "Claude", dot: .amber), AtelierChip(id: "antigravity", label: "Gemini", dot: Color.live)],
+            items: [AtelierChip(id: "all", label: "Tous"), AtelierChip(id: "claude", label: "Claude", dot: .amber), AtelierChip(id: "antigravity", label: "Gemini", dot: Color.live), AtelierChip(id: "opencode", label: "OpenCode", dot: Color.ink)],
             selected: { $0 == provider },
             pick: { provider = $0; models = [] }
         )
@@ -390,7 +390,7 @@ struct AtelierBenchmarksView: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("\(rank)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted).frame(minWidth: 14, alignment: .leading)
                 Text(entry.model).font(.body.weight(.semibold)).lineLimit(2)
-                    .accessibilityLabel("\(entry.model), \(entry.provider == "antigravity" ? "Gemini" : "Claude")")
+                    .accessibilityLabel("\(entry.model), \(entry.provider == "antigravity" ? "Gemini" : providerName(entry.provider))")
                 if Atelier.effortLabel(entry.effort) != "—" { AtelierTag(text: Atelier.effortLabel(entry.effort).lowercased(), color: Color.muted) }
                 Spacer(minLength: 4)
                 Text(AtelierBenchFormat.index(entry.aaIndex)).font(.title2.weight(.bold).monospacedDigit())

@@ -343,6 +343,10 @@ struct ThreadView: View {
         sessionItems += [
             PopItem(title: paused ? "Reprendre la file" : "Mettre la file en pause") { store.queuePause(id, !paused) },
             PopItem(title: "Exporter la conversation") { panel = .export },
+            PopItem(title: "Vider la conversation") { panel = .clear },
+        ]
+        if session?.kind != "chat" { sessionItems.append(PopItem(title: "Redémarrer l'agent") { panel = .restart }) }
+        sessionItems += [
             PopItem(title: "Fermer la session", role: .destructive) { panel = .close },
         ]
         let pinned = session?.pinned == true

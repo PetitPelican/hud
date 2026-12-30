@@ -299,6 +299,8 @@ public struct AgentAccount: Decodable, Sendable, Identifiable {
         public var url: String?
         public var message: String?
         public var acceptsCode: Bool?
+        /// Le code que la page de connexion doit montrer (OpenCode).
+        public var code: String?
     }
 
     public var provider: String

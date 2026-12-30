@@ -23,6 +23,7 @@ struct AtelierTokenStatsView: View {
         ("all", "Tous"),
         ("claude", "Claude"),
         ("antigravity", "Antigravity"),
+        ("opencode", "OpenCode"),
     ]
 
     private var allAgents: [AtelierAgentTokenStat] { report?.agents ?? [] }
@@ -153,10 +154,12 @@ struct AtelierTokenStatsView: View {
     }
 
     private var providerSplit: some View {
-        let sum = max(1, claudeFresh + agyFresh)
+        let codeFresh = shownAgents.filter { $0.provider == "opencode" }.reduce(0) { $0 + $1.freshTokens }
+        let sum = max(1, claudeFresh + agyFresh + codeFresh)
         let parts: [(Double, Color)] = [
             (Double(claudeFresh) / Double(sum), Color.claudeTone),
             (Double(agyFresh) / Double(sum), Color.live),
+            (Double(codeFresh) / Double(sum), Color.ink),
         ].filter { $0.0 > 0 }
         return VStack(alignment: .leading, spacing: 8) {
             AtelierTrack(parts: parts, height: 7)
@@ -169,6 +172,13 @@ struct AtelierTokenStatsView: View {
                 HStack(spacing: 5) {
                     AgentLogo(provider: "antigravity", size: 11)
                     Text("Antigravity · \(Self.formatTokens(agyFresh))").font(.caption).foregroundStyle(Color.muted).monospacedDigit()
+                }
+                if codeFresh > 0 {
+                    Spacer()
+                    HStack(spacing: 5) {
+                        AgentLogo(provider: "opencode", size: 11)
+                        Text("OpenCode · \(Self.formatTokens(codeFresh))").font(.caption).foregroundStyle(Color.muted).monospacedDigit()
+                    }
                 }
             }
         }

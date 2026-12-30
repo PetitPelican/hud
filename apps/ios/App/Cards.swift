@@ -76,8 +76,11 @@ struct AskPanel: View {
     let ask: Ask
     /** Le clavier est ouvert : la liste se fait plus courte. */
     var typing = false
+    /** Ouverte dans le Suivi : la flèche la replie là. Les raccourcis restent à celle du fil. */
+    var fold: (() -> Void)?
     @Environment(Store.self) private var store
     @Environment(PadState.self) private var pad: PadState?
+    private var keys: Bool { pad != nil && fold == nil }
     @State private var dictation = Dictation()
     @State private var height: CGFloat = 0
 
@@ -103,7 +106,7 @@ struct AskPanel: View {
                     Text(q.header ?? "Question").font(.subheadline).foregroundStyle(Color.muted).padding(.leading, 6)
                 }
                 Spacer()
-                arrow("chevron.down", "Replier la question") { store.askFolded.insert(ask.requestId) }
+                arrow("chevron.down", "Replier la question") { if let fold { fold() } else { store.askFolded.insert(ask.requestId) } }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -150,7 +153,7 @@ struct AskPanel: View {
                 }
                 .buttonStyle(PrimaryButton())
                 .disabled(!d.answered(i))
-                .keyboardShortcut(pad != nil ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                .keyboardShortcut(keys ? KeyboardShortcut(.return, modifiers: .command) : nil)
             }
         }
         .padding(12)
@@ -166,7 +169,7 @@ struct AskPanel: View {
     private func row(_ n: Int, _ option: Question.Option, on: Bool, multi: Bool) -> some View {
         Button { change { $0.toggle(option.label) } } label: {
             HStack(spacing: 12) {
-                if pad != nil, n < 9 { Text("⌘\(n + 1)").font(.caption).foregroundStyle(Color.muted).accessibilityHidden(true) }
+                if keys, n < 9 { Text("⌘\(n + 1)").font(.caption).foregroundStyle(Color.muted).accessibilityHidden(true) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(option.label)
                     if let d = option.description { Text(d).font(.footnote).foregroundStyle(Color.muted) }
@@ -181,7 +184,7 @@ struct AskPanel: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(pad != nil && n < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(n + 1)"))) : nil)
+        .keyboardShortcut(keys && n < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(n + 1)"))) : nil)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

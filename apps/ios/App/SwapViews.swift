@@ -1,9 +1,7 @@
-// Passer un agent de Claude à Antigravity et retour : d'un bouton en haut de sa conversation, ou à
+// Passer un agent d'un moteur à l'autre (Claude, Antigravity, OpenCode) : d'un bouton en haut de sa conversation, ou à
 // plusieurs depuis l'Atelier, qui dit aussi qui est sur quel abonnement.
 import HudKit
 import SwiftUI
-
-func otherProvider(_ id: String) -> String { id == "claude" ? "antigravity" : "claude" }
 
 /// Ce que la bascule va faire, dit avant de le faire.
 func swapEffect(_ sessions: [Session]) -> String {
@@ -30,13 +28,13 @@ struct SwapButton: View {
 
     var body: some View {
         if let session = store.session(sessionId), session.kind != "chat" {
-            let target = otherProvider(session.provider)
-            Button("Passer sur \(providerName(target))", systemImage: "arrow.left.arrow.right") { asking = true }
+            let targets = Engines.others(than: session.provider, ready: store.engines)
+            Button(targets.count == 1 ? "Passer sur \(providerName(targets[0]))" : "Changer de moteur", systemImage: "arrow.left.arrow.right") { asking = true }
                 .fontWeight(.light)
                 .foregroundStyle(Color.ink)
                 .disabled(moving)
                 .sheet(isPresented: $asking) {
-                    SwapSheet(session: session, target: target, moving: moving) { force in
+                    SwapSheet(session: session, targets: targets, moving: moving) { target, force in
                         Task {
                             moving = true
                             await store.switchAgent(sessionId, to: target, force: force)
@@ -52,9 +50,11 @@ struct SwapButton: View {
 /// Famille 4 : Bascule Claude ↔ Antigravity en feuille compacte (~245 pt).
 struct SwapSheet: View {
     let session: Session
-    let target: String
+    let targets: [String]
     let moving: Bool
-    let confirm: (Bool) -> Void
+    let confirm: (String, Bool) -> Void
+    @State private var picked: String?
+    private var target: String { picked ?? targets[0] }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
 
@@ -69,6 +69,13 @@ struct SwapSheet: View {
             leading: { AgentLogo(provider: target, size: 16) }
         ) {
             VStack(alignment: .leading, spacing: 14) {
+                if targets.count > 1 {
+                    Picker("Moteur", selection: Binding(get: { target }, set: { picked = $0 })) {
+                        ForEach(targets, id: \.self) { Text(providerName($0)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(moving)
+                }
                 Text(summaryText)
                     .font(.subheadline)
                     .foregroundStyle(Color.muted)
@@ -98,7 +105,7 @@ struct SwapSheet: View {
                         .buttonStyle(CompactActionButton(kind: .secondary, height: 40))
                         .disabled(moving)
                     Button(activeTasks > 0 ? "Couper et basculer" : "Passer sur \(providerName(target))") {
-                        confirm(activeTasks > 0)
+                        confirm(target, activeTasks > 0)
                     }
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
@@ -343,7 +350,7 @@ struct SubscriptionsView: View {
             .disabled(progress != nil || picked.isEmpty)
             .padding(.horizontal, 16)
             HStack(spacing: 10) {
-                ForEach(["antigravity", "claude"], id: \.self) { to in
+                ForEach(Engines.offered(store.engines), id: \.self) { to in
                     let count = agents.count { picked.contains($0.id) && $0.provider != to }
                     let enabled = progress == nil && count > 0
                     Button {
@@ -353,7 +360,7 @@ struct SubscriptionsView: View {
                             AgentLogo(provider: to, size: 12).opacity(enabled ? 1 : 0.35)
                             Text("Sur \(providerName(to))")
                                 .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
+                                .lineLimit(1).minimumScaleFactor(0.7)
                             if count > 0 {
                                 Text("(\(count))")
                                     .font(.caption.weight(.semibold)).monospacedDigit()

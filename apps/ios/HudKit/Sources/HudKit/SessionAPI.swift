@@ -399,6 +399,8 @@ public struct SessionLog: Sendable {
 
     public private(set) var entries: [Entry] = []
     public private(set) var plan: Plan?
+    /// Les questions encore ouvertes, avec leurs choix : même celles d'avant ce que le fil a chargé.
+    public private(set) var asks: [HudKit.Ask] = []
     public private(set) var lastSeq = 0
     private var rejecting: [String: Set<String>] = [:]
     private var queued: [String: (text: String, images: Int, from: String?)] = [:]
@@ -519,16 +521,20 @@ public struct SessionLog: Sendable {
                     if tools.isEmpty { entries.remove(at: i) } else { entries[i] = .tools(tools) }
                 }
             }
+            asks.append(HudKit.Ask(asked: e))
             entries.append(.question(Ask(requestId: requestId, questions: (p["questions"]?.array ?? []).map { $0["question"]?.string ?? "" })))
         case "question_deferred":
             editAsk(requestId) { $0.setAside = true }
+            if let i = asks.firstIndex(where: { $0.requestId == requestId }) { asks[i].setAside(e) }
         case "question_resolved":
+            asks.removeAll { $0.requestId == requestId }
             editAsk(requestId) {
                 $0.outcome = p["outcome"]?.string ?? "dismissed"
                 $0.answers = (p["answers"]?.array ?? []).map { Ask.Answer(selected: ($0["selected"]?.array ?? []).compactMap(\.string), other: $0["other"]?.string) }
             }
         case "turn_complete":
             entries.append(.end(p["stopReason"]?.string ?? ""))
+            for i in asks.indices where asks[i].awaited { asks[i].abandoned = true }
         case "error":
             entries.append(.error(p["message"]?.string ?? "erreur"))
         case "message_queued":
@@ -590,7 +596,7 @@ public struct SessionLog: Sendable {
 
     /// La conversation en un fichier lisible : qui a dit quoi, et ce que l'agent a fait entre deux.
     public func markdown(_ session: Session) -> String {
-        let agent = session.provider == "antigravity" ? "Antigravity" : "Claude"
+        let agent = Engines.name(session.provider)
         let ends = ["cancelled": "interrompu", "max_tokens": "limite de longueur atteinte", "refusal": "refus du modèle", "max_turn_requests": "limite d'étapes atteinte"]
         let verbs = ["read": "Lire", "edit": "Modifier", "delete": "Supprimer", "move": "Déplacer"]
         func quote(_ t: String) -> String { t.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n") }

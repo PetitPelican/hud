@@ -149,10 +149,11 @@ private struct LoginSteps: View {
         if login.status == "waiting" {
             HStack(alignment: .top, spacing: 10) {
                 ProgressView()
-                Text((login.message ?? fallback) + (link == nil ? "" : " Pas devant elle ? Ouvre la page ici, connecte-toi, puis colle le code qu'elle donne."))
+                Text((login.message ?? fallback) + (link == nil || login.acceptsCode != true ? "" : " Pas devant elle ? Ouvre la page ici, connecte-toi, puis colle le code qu'elle donne."))
                     .font(.subheadline)
             }
             if let link { Link("Ouvrir la page de connexion", destination: link) }
+            if let shown = login.code { LabeledContent("Code à retrouver sur la page") { Text(shown).monospaced().textSelection(.enabled) } }
             if login.acceptsCode == true {
                 HStack {
                     TextField("Code donné par la page", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -215,7 +216,7 @@ struct AccountsSettings: View {
 
     @ViewBuilder private var profiles: some View {
         if let book = model.book {
-            ForEach(["claude", "antigravity"], id: \.self) { provider in
+            ForEach(Engines.all, id: \.self) { provider in
                 let list = book.profiles.filter { $0.provider == provider }
                 if !list.isEmpty {
                     Section(caption: providerName(provider)) {

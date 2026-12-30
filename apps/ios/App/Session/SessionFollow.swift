@@ -22,6 +22,15 @@ struct SessionFollowView: View {
     @State private var tidied = false
     @State private var failure: String?
     @State private var attempt = 0
+    @State private var todo: TodoModel
+    @State private var openTask: String?
+    @State private var openAsk: String?
+    @Environment(\.closePanel) private var closePanel
+
+    init(sessionId: String) {
+        self.sessionId = sessionId
+        _todo = State(initialValue: TodoModel(sessionId))
+    }
 
     private var session: Session? { store.session(sessionId) }
     private var chat: Bool { session?.kind == "chat" }
@@ -33,12 +42,13 @@ struct SessionFollowView: View {
             }
             if let session {
                 environment(session)
+                questions
+                if !chat { todoSection }
                 if !chat { changes }
                 if !chat { filing(session) }
                 if !chat, let harness, harness.shown { harnessSection(harness, session) }
-                questions
                 plan
-                tasks
+                if chat || todo.list == nil { tasks }
                 subagents
                 results
                 pageList
@@ -48,6 +58,13 @@ struct SessionFollowView: View {
         .sessionList()
         .ground()
         .navigationTitle("Suivi")
+        .safeAreaInset(edge: .bottom, spacing: 0) { TodoSaid(model: todo) }
+        // Relue quand l'agent marque une pause : pas à chaque mot qu'il écrit.
+        .task(id: store.timelines[sessionId]?.lastSeq) {
+            guard !chat else { return }
+            if todo.list != nil { try? await Task.sleep(for: .seconds(2)) }
+            if !Task.isCancelled { await todo.load(store.client) }
+        }
         .sessionAlert($failure)
         .refreshable { await load() }
         .task(id: attempt) { await follow() }
@@ -79,6 +96,7 @@ struct SessionFollowView: View {
         world = (try? await client.sessionWorld()) ?? world
         pages = ((try? await client.pages()) ?? pages).filter { $0.sessionId == sessionId }.sorted { $0.updatedAt > $1.updatedAt }
         guard session.kind != "chat" else { return }
+        await todo.load(client)
         if session.worktree != nil { copy = (try? await client.sessionCopy(sessionId)) ?? copy }
         do {
             git = try await client.sessionGit(sessionId)
@@ -111,7 +129,7 @@ struct SessionFollowView: View {
 
     private func agentLine(_ session: Session) -> String {
         let model = Labels.model(session.models ?? [], current: session.model)
-        if session.provider == "antigravity" { return ["Antigravity", model].filter { !$0.isEmpty }.joined(separator: " · ") }
+        if session.provider != "claude" { return [providerName(session.provider), model].filter { !$0.isEmpty }.joined(separator: " · ") }
         return model.isEmpty ? "Claude" : model
     }
 
@@ -221,22 +239,66 @@ struct SessionFollowView: View {
 
     // ── ce que l'agent attend, et ce qu'il a fait ──
 
+    /// Le fil ne charge que sa fin : le journal retrouve aussi les questions plus anciennes.
+    private var asks: [Ask] { store.unanswered((replayed ? log.asks : nil) ?? store.timelines[sessionId]?.asks ?? []) }
+
     @ViewBuilder private var questions: some View {
-        if !log.waiting.isEmpty {
-            Section(caption: "Questions en attente · \(log.waiting.count)") {
-                ForEach(log.waiting, id: \.requestId) { ask in
-                    // La carte pour répondre est dans le fil.
-                    Button { dismiss() } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text((ask.questions.first ?? "Question") + (ask.questions.count > 1 ? " +\(ask.questions.count - 1)" : "")).lineLimit(2)
-                                if ask.setAside { Text("mise de côté").font(.footnote).foregroundStyle(Color.accentText) }
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Color.muted.opacity(0.7))
-                        }
+        let awaited = asks.filter(\.awaited), aside = asks.filter { !$0.awaited }
+        if !awaited.isEmpty { Section(caption: "L'agent attend · \(awaited.count)") { ForEach(awaited) { question($0) } } }
+        if !aside.isEmpty {
+            Section {
+                ForEach(aside) { question($0) }
+            } header: { Text("Mises de côté · \(aside.count)").captioned()
+            } footer: { Text("L'agent a continué sans elles. Ta réponse lui part en message.") }
+        }
+    }
+
+    @ViewBuilder private func question(_ ask: Ask) -> some View {
+        if openAsk == ask.requestId {
+            AskPanel(sessionId: sessionId, ask: ask, fold: { withAnimation(.snappy) { openAsk = nil } })
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+        } else {
+            Button { withAnimation(.snappy) { openAsk = ask.requestId } } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Circle().fill(ask.awaited ? Color.accentText : Color.muted.opacity(0.5)).frame(width: 8, height: 8).padding(.top, 7).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ask.questions.first?.question ?? "Question").lineLimit(2).multilineTextAlignment(.leading)
+                        let about = [(ask.deferredAt ?? ask.askedAt).map { Date.short($0) }, ask.questions.count > 1 ? "\(ask.questions.count) questions" : nil].compactMap(\.self)
+                        if !about.isEmpty { Text(about.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.muted) }
                     }
-                    .tint(Color.ink)
+                    Spacer(minLength: 8)
+                    Text("Répondre").font(.subheadline.weight(.medium)).foregroundStyle(Color.accentText)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // ── « À faire », en court ──
+
+    /// Répondre à une tâche : à sa question si elle est posée, sinon par un message commencé pour toi.
+    private func answer(_ line: TodoLine) {
+        if let ask = asks.same(as: line.title) { return withAnimation(.snappy) { openAsk = ask.requestId } }
+        let draft = store.drafts[sessionId] ?? ""
+        store.drafts[sessionId] = draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + "À propos de « \(line.title) » : "
+        closePanel?()
+    }
+
+    @ViewBuilder private var todoSection: some View {
+        let list = (todo.list ?? TodoList()).with(store.timelines[sessionId]?.tasks ?? [])
+        if list.present || !list.lines.isEmpty || todo.problem != nil {
+            let waiting = list.lines(.waiting).filter { asks.same(as: $0.title) == nil }
+            let next = list.lines(.next), now = list.lines(.now)
+            let left = max(0, next.count - 3) + list.lines(.started).count
+            Section(caption: "À faire") {
+                if let problem = todo.problem { Text("La todo ne se lit pas : \(problem)").font(.footnote).foregroundStyle(Color.bad) }
+                ForEach(Array((waiting + now + next.prefix(3)).enumerated()), id: \.offset) { _, line in
+                    TodoRow(model: todo, line: line, first: line.key == next.first?.key, open: $openTask, answer: answer)
+                }
+                if list.present, waiting.isEmpty, now.isEmpty, next.isEmpty { TodoAdd(model: todo) }
+                NavigationLink { TodoPage(model: todo, answer: answer) } label: {
+                    Text(left > 1 ? "Tout voir, et \(left) autres" : left == 1 ? "Tout voir, et une autre" : "Tout voir").foregroundStyle(Color.muted)
                 }
             }
         }

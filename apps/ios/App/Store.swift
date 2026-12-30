@@ -20,6 +20,10 @@ final class Store {
     var askFolded: Set<String> = []
     /// Les questions dont la réponse est partie : leur carte s'efface au toucher, sans attendre le Mac.
     private var askSent: Set<String> = []
+    /** Les moteurs d'agent prêts sur le Mac ; vide tant qu'il ne l'a pas dit. */
+    var engines: [String] = []
+    /** Les sorties coupées déjà redemandées. */
+    @ObservationIgnored private var filling: Set<String> = []
     /** Touché dans un fil : le fichier que « Fichiers » doit ouvrir, la commande que « Terminal » doit écrire. */
     var fileToOpen: [String: String] = [:]
     var commandToType: [String: String] = [:]
@@ -267,6 +271,7 @@ final class Store {
     private func loadProjects() async {
         guard let b = try? await client?.bootstrap() else { return }
         projects = b.projects
+        engines = (b.providers ?? []).filter(\.available).map(\.id)
         keep()
     }
 
@@ -293,6 +298,7 @@ final class Store {
                 replayBuffer[id, default: []].append(contentsOf: list)
             } else {
                 timelines[id, default: Timeline()].apply(list)
+                fillTrimmed(id)
             }
         case .replayDone(let id, _):
             replaying.remove(id)
@@ -551,7 +557,25 @@ final class Store {
     }
 
     /// La question qui attend encore une réponse de l'humain.
-    func openAsk(_ id: String) -> Ask? { timelines[id]?.asks.first { !askSent.contains($0.requestId) && !decided.contains($0.requestId) } }
+    /// Une question que plus personne n'attend (tour fini, relance) ne prend pas la saisie : elle reste au Suivi.
+    func openAsk(_ id: String) -> Ask? {
+        let asked = session(id)?.status == "waiting_question"
+        return unanswered(timelines[id]?.asks ?? []).first { !$0.abandoned || asked }
+    }
+    /// Sans celles dont la réponse est déjà partie, la plus pressée d'abord.
+    func unanswered(_ asks: [Ask]) -> [Ask] { asks.filter { !askSent.contains($0.requestId) && !decided.contains($0.requestId) }.byUrgency }
+
+    /// L'adresse d'une page publiée pendant une coupure : sa sortie arrive coupée, on la relit.
+    private func fillTrimmed(_ id: String) {
+        guard let client, let trimmed = timelines[id]?.trimmed else { return }
+        for (tool, seq) in trimmed where filling.insert("\(id)/\(tool)").inserted {
+            Task {
+                let output = try? await client.toolOutput(id, seq: seq)
+                timelines[id]?.fill(tool, output: output)
+                filling.remove("\(id)/\(tool)")
+            }
+        }
+    }
 
     /// Le Mac n'a pas pu la passer : la carte revient.
     private func askAgain(_ id: String) {

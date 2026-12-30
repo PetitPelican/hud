@@ -151,11 +151,37 @@ public struct Ask: Identifiable, Sendable, Equatable {
     public var questions: [Question]
     /// Mise de côté après ce délai (ms) sans réponse : l'agent a continué, la réponse partira en message.
     public var deferredMs: Double?
+    public var deferredAt: Double?
+    public var askedAt: Double?
+    /// Le délai réglé avant la mise de côté ; absent : jamais, ou pas connu.
+    public var deferAfterMs: Double?
+    /// Le tour s'est fini sans réponse : plus aucun agent ne l'attend.
+    public var abandoned = false
     public var id: String { requestId }
+    /// L'agent attend encore la réponse.
+    public var awaited: Bool { deferredMs == nil && !abandoned }
+    /// L'heure (ms) où elle sera mise de côté.
+    public var deadline: Double? { awaited ? askedAt.flatMap { at in deferAfterMs.map { at + $0 } } : nil }
     public init(requestId: String, questions: [Question], deferredMs: Double? = nil) {
         self.requestId = requestId
         self.questions = questions
         self.deferredMs = deferredMs
+    }
+
+    /// Une question posée, telle que le service l'écrit au journal.
+    init(asked e: HudEvent) {
+        let p = e.payload
+        self.init(requestId: p["requestId"]?.string ?? "", questions: (p["questions"]?.array ?? []).map { q in
+            Question(question: q["question"]?.string ?? "", header: q["header"]?.string, multiSelect: q["multiSelect"]?.bool ?? false,
+                     options: (q["options"]?.array ?? []).compactMap { o in o["label"]?.string.map { Question.Option(label: $0, description: o["description"]?.string) } })
+        })
+        askedAt = e.timestamp
+        deferAfterMs = p["deferAfterMs"]?.number
+    }
+
+    mutating func setAside(_ e: HudEvent) {
+        deferredMs = e.payload["afterMs"]?.number ?? 300_000
+        deferredAt = e.timestamp
     }
 }
 
@@ -217,6 +243,8 @@ public struct Timeline: Sendable {
     public var lastSeq = 0
     /** L'heure du dernier message envoyé, en millisecondes : depuis quand l'agent travaille. */
     public var turnStart: Double?
+    /** Les publications dont la sortie est arrivée coupée : le numéro où la lire entière. */
+    public private(set) var trimmed: [String: Int] = [:]
     private var hidden: Set<String> = []
     /** Les questions dont la réponse se lit déjà à leur ligne. */
     private var answered: Set<String> = []
@@ -229,6 +257,15 @@ public struct Timeline: Sendable {
         for e in events where e.seq > lastSeq {
             lastSeq = e.seq
             apply(e)
+        }
+    }
+
+    /// La sortie relue d'un geste arrivé coupé.
+    public mutating func fill(_ id: String, output: String?) {
+        trimmed[id] = nil
+        _ = editTool(id) {
+            $0.output = output
+            if let title = $0.publishing, let url = output.flatMap(Self.link) { $0.artifact = Artifact(title: title, url: url) }
         }
     }
 
@@ -367,17 +404,22 @@ public struct Timeline: Sendable {
             else { push(e, .tools([tool])) }
         case "tool_use_update":
             guard let id = p["toolCallId"]?.string else { break }
+            var missing: Int?
             _ = editTool(id) {
                 if let s = p["status"]?.string { $0.status = s }
                 if let t = p["title"]?.string { $0.title = t }
                 if let o = p["output"]?.string { $0.output = o }
                 if let f = Self.path(p) { $0.path = f }
-                if let d = p["diff"], let new = d["newText"]?.string { ($0.added, $0.removed) = Self.lines(d["oldText"]?.string ?? "", new) }
+                if let n = p["diff"]?["compte"], let plus = n["plus"]?.number, let minus = n["moins"]?.number { ($0.added, $0.removed) = (Int(plus), Int(minus)) }
+                else if let d = p["diff"], let new = d["newText"]?.string { ($0.added, $0.removed) = Self.lines(d["oldText"]?.string ?? "", new) }
+                // Au retour d'une liaison, une longue sortie arrive coupée : l'adresse de la page se relit à part.
+                if $0.publishing != nil, $0.output == nil, let seq = p["coupe"]?["output"]?.number { missing = Int(seq) }
                 if let title = $0.publishing, $0.status == "completed", let url = $0.output.flatMap(Self.link) { $0.artifact = Artifact(title: title, url: url) }
                 if $0.artifact == nil, $0.status == "completed", let art = $0.pendingArtifact ?? ($0.kind == "edit" ? Self.nativeArtifact(path: $0.path, input: nil) : nil) {
                     $0.artifact = art
                 }
             }
+            if let missing { trimmed[id] = missing }
         case "permission_request":
             if let why = p["refused"]?.string { push(e, .notice(why)); break }
             let options = (p["options"]?.array ?? []).compactMap { o -> Choice? in
@@ -401,14 +443,10 @@ public struct Timeline: Sendable {
                     if tools.isEmpty { items.remove(at: i) } else { items[i].content = .tools(tools) }
                 }
             }
-            let questions = (p["questions"]?.array ?? []).map { q in
-                Question(question: q["question"]?.string ?? "", header: q["header"]?.string, multiSelect: q["multiSelect"]?.bool ?? false,
-                         options: (q["options"]?.array ?? []).compactMap { o in o["label"]?.string.map { Question.Option(label: $0, description: o["description"]?.string) } })
-            }
-            asks.append(Ask(requestId: requestId, questions: questions))
+            asks.append(Ask(asked: e))
         case "question_deferred":
             if let i = asks.firstIndex(where: { $0.requestId == requestId }) {
-                asks[i].deferredMs = p["afterMs"]?.number ?? 300_000
+                asks[i].setAside(e)
             }
         case "question_resolved":
             if p["outcome"]?.string == "answered", let ask = asks.first(where: { $0.requestId == requestId }) {
@@ -424,6 +462,7 @@ public struct Timeline: Sendable {
             asks.removeAll { $0.requestId == requestId }
         case "turn_complete":
             pending = []
+            for i in asks.indices where asks[i].awaited { asks[i].abandoned = true }
         case "error":
             push(e, .error(p["message"]?.string ?? "erreur"))
             // Un avertissement en route ne finit rien : l'agent travaille toujours.

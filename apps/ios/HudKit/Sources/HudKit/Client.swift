@@ -146,6 +146,7 @@ public struct HudClient: Sendable {
     public struct Bootstrap: Decodable, Sendable {
         public var projects: [Project]
         public var machine: String?
+        public var providers: [SessionWorld.Provider]?
     }
 
     public func bootstrap() async throws -> Bootstrap { try await get("api/bootstrap") }

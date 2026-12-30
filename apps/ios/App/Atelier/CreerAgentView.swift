@@ -305,7 +305,7 @@ struct AtelierCreateView: View {
     private func engines(_ setup: AtelierSetup) -> [Engine] {
         if setup.providers.isEmpty { return [Engine(id: "claude", name: "Claude"), Engine(id: "antigravity", name: "Antigravity")] }
         return setup.providers.map { p in
-            Engine(id: p.id, name: p.id == "claude" ? "Claude" : p.id == "antigravity" ? "Antigravity" : p.name, available: p.available, reason: p.reason)
+            Engine(id: p.id, name: Engines.all.contains(p.id) ? providerName(p.id) : p.name, available: p.available, reason: p.reason)
         }
     }
 

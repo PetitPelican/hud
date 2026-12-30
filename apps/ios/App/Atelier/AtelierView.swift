@@ -106,12 +106,13 @@ struct AtelierHome: View {
         let live = store.sessions.filter { $0.archived != true && $0.kind != "chat" }
         let claudeCount = live.count { $0.provider == "claude" }
         let agyCount = live.count { $0.provider == "antigravity" }
+        let codeCount = live.count { $0.provider == "opencode" }
         let agentsCount = model.overview?.agents.filter(\.hasClaudeMd).count
         let saved = model.overview?.agents.reduce(0) { $0 + $1.savedTokensEstimate } ?? 0
 
         AtelierGroup {
             row(symbol: "arrow.left.arrow.right", title: "Moteurs, modèles et effort", subtitle: "Moteur, modèle et effort en masse",
-                accessibility: "Moteurs, modèles et effort, \(claudeCount) sur Claude, \(agyCount) sur Antigravity") {
+                accessibility: "Moteurs, modèles et effort, \(claudeCount) sur Claude, \(agyCount) sur Antigravity\(codeCount > 0 ? ", \(codeCount) sur OpenCode" : "")") {
                 HStack(spacing: 6) {
                     HStack(spacing: 3) {
                         AgentLogo(provider: "claude", size: 12)
@@ -120,6 +121,12 @@ struct AtelierHome: View {
                     HStack(spacing: 3) {
                         AgentLogo(provider: "antigravity", size: 12)
                         Text("\(agyCount)").font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(Color.ink)
+                    }
+                    if codeCount > 0 {
+                        HStack(spacing: 3) {
+                            AgentLogo(provider: "opencode", size: 12)
+                            Text("\(codeCount)").font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(Color.ink)
+                        }
                     }
                 }
             } destination: {

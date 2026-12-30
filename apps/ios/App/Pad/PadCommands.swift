@@ -74,9 +74,10 @@ struct PadCommands: Commands {
     private func nextAgent() {
         let key = "agentParDefaut"
         let now = UserDefaults.standard.string(forKey: key) ?? "claude"
-        let next = now == "claude" ? "antigravity" : "claude"
+        let ready = Engines.offered(store.engines)
+        let next = ready[((ready.firstIndex(of: now) ?? -1) + 1) % ready.count]
         UserDefaults.standard.set(next, forKey: key)
-        store.notice = "Agent par défaut : \(next == "claude" ? "Claude" : "Antigravity")."
+        store.notice = "Agent par défaut : \(providerName(next))."
     }
 }
 

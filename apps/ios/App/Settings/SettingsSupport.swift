@@ -178,4 +178,4 @@ extension View {
     }
 }
 
-func providerName(_ id: String) -> String { id == "claude" ? "Claude" : id == "antigravity" ? "Antigravity" : id }
+func providerName(_ id: String) -> String { Engines.name(id) }

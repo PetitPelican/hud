@@ -14,7 +14,7 @@ extension Color {
     static let live = hud(0x60A5FA, 0x2563EB)
     /// Couleur signature Claude (orange chaud) ; Gemini / Antigravity reprend `live` (bleu).
     static let claudeTone = Color(red: 0.945, green: 0.561, blue: 0.255)
-    static func providerTone(_ provider: String) -> Color { provider == "claude" ? .claudeTone : .live }
+    static func providerTone(_ provider: String) -> Color { provider == "claude" ? .claudeTone : provider == "opencode" ? .ink : .live }
     /** Ce qui tourne en fond, derrière l'agent. */
     static let task = hud(0xA78BFA, 0x7C3AED)
     static let add = hud(0x0F2419, 0xE6F4EA)

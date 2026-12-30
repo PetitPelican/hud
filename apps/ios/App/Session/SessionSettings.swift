@@ -257,3 +257,85 @@ struct SessionCloseView: View {
         } catch { failure = sessionSay(error) }
     }
 }
+
+/// Une décision sur l'agent, dite avant d'être prise : ce qu'elle fait, ou pourquoi elle ne se peut pas maintenant.
+private struct SessionDecision: View {
+    let title: String
+    let text: String
+    var blocked: String?
+    var danger: String?
+    let button: String
+    let going: String
+    let run: () async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @State private var failure: String?
+    @State private var busy = false
+
+    var body: some View {
+        CompactSheet(title: title, horizontalPadding: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(text).font(.subheadline).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+                if let warning = blocked ?? danger {
+                    Text(warning).font(.footnote.weight(.medium)).foregroundStyle(blocked == nil ? Color.bad : Color.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(blocked == nil ? compactDangerSurface(scheme) : Color.raised, in: .rect(cornerRadius: 12))
+                }
+                HStack(spacing: 8) {
+                    Button(blocked == nil ? "Annuler" : "Fermer") { dismiss() }
+                        .buttonStyle(CompactActionButton(kind: .secondary, height: 40)).disabled(busy)
+                    if blocked == nil {
+                        Button(busy ? going : button) {
+                            busy = true
+                            Task {
+                                do { try await run(); dismiss() } catch { failure = sessionSay(error) }
+                                busy = false
+                            }
+                        }
+                        .buttonStyle(CompactActionButton(kind: danger == nil ? .primary : .destructive, height: 40)).disabled(busy)
+                        .accessibilityIdentifier("decision")
+                    }
+                }
+            }
+        }
+        .sessionAlert($failure)
+    }
+}
+
+struct SessionClearView: View {
+    let sessionId: String
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let session = store.session(sessionId)
+        SessionDecision(
+            title: "Vider la conversation ?",
+            text: "L'agent repart de zéro. L'ancienne conversation reste dans ce fil.",
+            blocked: session?.waits == true ? "Il attend ta réponse : réponds d'abord." : session?.working == true ? "Il travaille : attends la fin de son tour, ou arrête-le." : nil,
+            button: "Vider", going: "Vidage…"
+        ) {
+            guard let client = store.client else { return }
+            if try await client.sessionClear(sessionId) { store.notice = "La conversation est déjà vide." }
+        }
+    }
+}
+
+struct SessionRestartView: View {
+    let sessionId: String
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let session = store.session(sessionId)
+        SessionDecision(
+            title: "Redémarrer l'agent ?",
+            text: "Il se relance avec sa dernière version et reprend sa conversation.",
+            blocked: session.flatMap(Restart.blocked),
+            danger: session.flatMap(Restart.stops),
+            button: "Redémarrer", going: "Redémarrage…"
+        ) {
+            guard let client = store.client, let session else { return }
+            store.notice = Restart.said(store.label(session), try await client.sessionRestart(sessionId))
+        }
+    }
+}
