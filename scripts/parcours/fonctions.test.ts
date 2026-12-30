@@ -271,10 +271,20 @@ test("ordinateur : cocher une tâche de l'agent change son fichier, « Annuler �
     await p.aller(await session(hud, agent));
     await p.voir("Corriger le menu");
     await p.cliquer("Marquer comme fait : Corriger le menu");
-    await attendre("la case cochée dans le fichier", () => readFileSync(fichier, "utf8").includes("- [x] Corriger le menu"));
+    await attendre("la case cochée dans le fichier", () => listeOuRien(fichier).includes("- [x] Corriger le menu"));
     await p.cliquer("Annuler");
-    await attendre("le fichier d'avant", () => readFileSync(fichier, "utf8") === avant);
+    await attendre("le fichier d'avant", () => listeOuRien(fichier) === avant);
   }));
+
+/** La liste telle qu'elle est, ou rien : le service écarte le fichier un instant pour ne jamais écraser un autre écrivain. */
+const listeOuRien = (fichier: string): string => {
+  try {
+    return readFileSync(fichier, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw e;
+  }
+};
 
 // Ce que le paquet a endormi : replié sous « À faire », repris au clavier, le bloc entier revient dans la todo.
 for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
@@ -298,7 +308,7 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       await p.cliquer(/^En sommeil/);
       await p.voir("en sommeil depuis le 01/12");
       await clavier('[aria-label="Reprendre : Ranger la cave"]');
-      await attendre("le bloc revenu", () => readFileSync(join(mind, "todo.md"), "utf8").endsWith("- [ ] **Ranger la cave**\n  d'abord les cartons\n"));
+      await attendre("le bloc revenu", () => listeOuRien(join(mind, "todo.md")).endsWith("- [ ] **Ranger la cave**\n  d'abord les cartons\n"));
       await attendre("la main sur le suivant", () => p.lire<boolean>(`document.activeElement?.getAttribute('aria-label') === 'Reprendre : Vider le grenier'`));
       await p.touche("Enter");
       await attendre("la section partie", () => p.lire<boolean>(`![...document.querySelectorAll('button')].some((e) => e.innerText.startsWith('En sommeil'))`));

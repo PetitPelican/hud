@@ -45,8 +45,14 @@ const sante = () => fetch(base + "/api/health", { signal: AbortSignal.timeout(30
 function installer(quoi: string): void {
   const trace = join(essai, "installeur.log");
   const r = spawnSync(installeur, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", `/LOG=${trace}`], { env, timeout: 300_000 });
-  if (r.status !== 0 && existsSync(trace)) console.error(readFileSync(trace, "utf8").split(/\r?\n/).slice(-60).join("\n"));
-  exiger(r.status === 0, quoi);
+  let raison = "";
+  if (r.status !== 0) {
+    const lignes = existsSync(trace) ? readFileSync(trace, "utf8").split(/\r?\n/).filter(Boolean) : [];
+    console.error(lignes.slice(-60).join("\n"));
+    // La fin du journal, sans ses dates : elle se lit sur la page de la vérification.
+    raison = ` (code ${r.status ?? r.signal ?? r.error?.message}) ${lignes.slice(-14).map((l) => l.replace(/^[\d-]+ [\d:.]+\s+/, "")).join(" | ")}`;
+  }
+  exiger(r.status === 0, quoi + raison);
   exiger(existsSync(programme), "le programme est à sa place");
 }
 
