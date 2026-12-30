@@ -2,14 +2,13 @@
 // inscription générale (portée « user ») restée en retard peut passer devant elle (vu le 29/12/2026).
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { cleDossier as cle } from "./dossier.ts";
 
 const PAQUET = "harnais@atelier";
 
 /** Demandé à l'adaptateur de Claude : qu'il redise le message d'initialisation, où Claude nomme ce qu'il a chargé. */
 export const ECOUTE_INIT = [{ type: "system", subtype: "init" }];
-
-const cle = (p: string) => resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
 /**
  * La version que Claude prendra en démarrant dans ce dossier : la PREMIÈRE inscription du registre qui vaut pour lui

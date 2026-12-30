@@ -66,7 +66,7 @@ beforeEach(() => {
   mgr = new SessionManager(store, {
     roots: [work],
     claudeProjectsDir: join(config, "projects"),
-    attachmentsDir: join(dir, "images"),
+    attachmentsDir: join(dir, "Jean Dupont", "images"), // un nom d'utilisateur Windows porte souvent une espace
     filesDir: join(dir, "files"),
     command: () => {
       if (bascule) return fauxAgent();

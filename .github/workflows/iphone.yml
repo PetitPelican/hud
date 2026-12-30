@@ -29,4 +29,10 @@ jobs:
         working-directory: apps/ios
         run: |
           xcodegen generate
-          xcodebuild build -project HUD.xcodeproj -scheme HUD -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
+          set -o pipefail
+          xcodebuild build -project HUD.xcodeproj -scheme HUD -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/compile.log"
+      # Les erreurs de compilation se lisent sur le contrôle, sans ouvrir le journal.
+      - if: failure()
+        run: |
+          [ -f "$RUNNER_TEMP/compile.log" ] || exit 0
+          grep "error:" "$RUNNER_TEMP/compile.log" | sort -u | head -9 | sed -e "s#$GITHUB_WORKSPACE/##g" -e 's/%/%25/g' -e 's/^/::error title=Compilation iPhone::/'

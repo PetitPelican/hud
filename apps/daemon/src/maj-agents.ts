@@ -2,6 +2,7 @@
 // l'écran pour UN dossier ; la session ouverte garde, elle, celle avec laquelle elle a démarré. Ensuite
 // l'humain la redémarre d'un clic. HUD ne redémarre jamais un agent de lui-même.
 import { resolve } from "node:path";
+import { cleDossier as cle } from "./dossier.ts";
 import { compareVersions, findHarnaisRoot, runHarnais, stripAnsi } from "./harnais.ts";
 import { versionPrise } from "./version-chargee.ts";
 import { SortieMaj, type HarnaisAgentStatus, type MajAgentResult } from "../../../packages/protocol/src/index.ts";
@@ -9,8 +10,6 @@ import { SortieMaj, type HarnaisAgentStatus, type MajAgentResult } from "../../.
 /** Le paquet s'arrête de lui-même : 120 s pour relire le marché, 120 s pour le dossier. HUD attend un peu plus. */
 const DELAI_MS = 300_000;
 const ANCIEN = "Le paquet installé ne sait pas encore mettre un agent à jour (1.3.0 ou plus).";
-
-const cle = (p: string) => resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
 /** Ce que le paquet a répondu pour ce dossier. `fait` et `rien` (déjà inscrit) sont les deux seuls succès. */
 export function lireSortie(stdout: string, cwd: string): MajAgentResult | null {

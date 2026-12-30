@@ -13,7 +13,7 @@ import { dirname, basename, join, resolve, sep } from "node:path";
 import { AcpConnection, AcpError, type IncomingRequest } from "./acp.ts";
 import { checkAnswers, deferContent, deferText, delaiLisible, fromElicitation, lateText, toContent, type Field } from "./ask.ts";
 import { addWorktree, branchName, commitAll, publish, removeWorktree, standing, type Standing } from "./worktree.ts";
-import { imagePath, loadImage, MAX_IMAGES, removeImage, removeImages, saveImage, type Attachment, type ImageInput } from "./attachments.ts";
+import { imagePath, loadImage, MAX_IMAGES, removeImage, removeImages, sansChemins, saveImage, type Attachment, type ImageInput } from "./attachments.ts";
 import { FileGarde } from "./file-garde.ts";
 import { asNode, providerCommand, type ProviderCommand } from "./config.ts";
 import { RELAY_SCRIPT, relayToken, wrapFor, type From } from "./relay.ts";
@@ -55,6 +55,7 @@ import type {
   CommandeFond,
 } from "../../../packages/protocol/src/index.ts";
 import { noticeTag, PageShelf } from "../../../packages/protocol/src/index.ts";
+import { cleDossier, memeDossier } from "./dossier.ts";
 
 /**
  * Une question que l'agent attend encore : sa demande de formulaire est ouverte,
@@ -333,17 +334,6 @@ export type ManagerOptions = {
   /** Le nom court de l'abonnement d'un agent ; `dir` : le compte Claude relevé sur lui, s'il y en a un. */
   accountName?: (provider: ProviderId, dir: string | undefined) => string | undefined;
 };
-
-function sameDir(a: string, b: string): boolean {
-  const real = (p: string) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return resolve(p);
-    }
-  };
-  return real(a) === real(b);
-}
 
 function inside(child: string, parent: string): boolean {
   const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
@@ -1462,11 +1452,11 @@ export class SessionManager extends EventEmitter {
   }
 
   private fige(cwd: string | undefined): Promise<void> | null {
-    return cwd === undefined ? null : ([...this.figes].find(([d]) => sameDir(d, cwd))?.[1] ?? null);
+    return cwd === undefined ? null : ([...this.figes].find(([d]) => memeDossier(d, cwd))?.[1] ?? null);
   }
 
   private sessionsDu(dossier: string): SessionRow[] {
-    return this.store.listSessions().filter((r) => r.kind !== "chat" && sameDir(r.cwd, dossier));
+    return this.store.listSessions().filter((r) => r.kind !== "chat" && memeDossier(r.cwd, dossier));
   }
 
   /**
@@ -2193,7 +2183,7 @@ export class SessionManager extends EventEmitter {
   reveiller(dossier: string, numero: string): Reveil {
     const row = this.store
       .listSessions()
-      .filter((s) => s.provider === "antigravity" && !s.archived && s.kind !== "chat" && sameDir(s.cwd, dossier))
+      .filter((s) => s.provider === "antigravity" && !s.archived && s.kind !== "chat" && memeDossier(s.cwd, dossier))
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!row) return "pas_antigravity";
     const queue = this.queues.get(row.id) ?? [];
@@ -2232,7 +2222,7 @@ export class SessionManager extends EventEmitter {
    * « [Image #n] » et le met en tête, et les retours à la ligne ne s'y gardent pas tous. */
   private echoKey(text: string): string {
     const images = this.opts.attachmentsDir;
-    const said = images ? text.split(/\s+/).filter((w) => !w.startsWith(images)).join(" ") : text;
+    const said = images ? sansChemins(images, text) : text;
     return said.replace(/\[Image #\d+\]/g, "").replace(/\s+/g, "");
   }
 
@@ -2264,10 +2254,10 @@ export class SessionManager extends EventEmitter {
       return null; // hors des dossiers que HUD a le droit de montrer
     }
     // Un agent déjà actif sur Antigravity dans ce dossier ne reçoit jamais de doublon Claude.
-    if (all.some((s) => !s.archived && s.kind === "code" && s.cwd === cwd && s.provider === "antigravity")) return null;
+    if (all.some((s) => !s.archived && s.kind === "code" && memeDossier(s.cwd, cwd) && s.provider === "antigravity")) return null;
     const rows = all.filter((s) => s.provider === "claude");
     const home = rows
-      .filter((s) => s.origin?.startsWith("cli:") && s.cwd === cwd && !this.live.has(s.id) && !(s.providerSessionId && open.has(s.providerSessionId)))
+      .filter((s) => s.origin?.startsWith("cli:") && memeDossier(s.cwd, cwd) && !this.live.has(s.id) && !(s.providerSessionId && open.has(s.providerSessionId)))
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (home) {
       this.store.updateSession(home.id, { providerSessionId: d.conversation });
@@ -2288,7 +2278,7 @@ export class SessionManager extends EventEmitter {
     if (!d.projects) return;
     const dir = dirname(d.projects);
     const kept = this.store.getSetting<Record<string, string>>("claudeDirs") ?? {};
-    const value = sameDir(dir, join(homedir(), ".claude")) ? "" : dir;
+    const value = memeDossier(dir, join(homedir(), ".claude")) ? "" : dir;
     if (kept[id] !== value) this.store.setSetting("claudeDirs", { ...kept, [id]: value });
   }
 
@@ -3553,7 +3543,7 @@ export class SessionManager extends EventEmitter {
     if (!row.archived) return;
     const autre = this.store
       .listSessions()
-      .find((s) => s.id !== row.id && !s.archived && s.provider !== row.provider && s.title.toLowerCase() === row.title.toLowerCase() && sameDir(s.cwd, row.cwd));
+      .find((s) => s.id !== row.id && !s.archived && s.provider !== row.provider && s.title.toLowerCase() === row.title.toLowerCase() && memeDossier(s.cwd, row.cwd));
     if (autre) throw new Error(`« ${autre.title} » travaille maintenant sur ${PROVIDER_LABEL[autre.provider]} : reprends cette conversation-là, le bouton en haut change son moteur`);
   }
 
@@ -3756,7 +3746,7 @@ export class SessionManager extends EventEmitter {
       matches: { id: string; title: string; provider: ProviderId; alreadyLinked: boolean }[];
     }
   > {
-    const norm = (p: string) => resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const norm = cleDossier;
     const sessions = this.store
       .listSessions()
       .filter((s) => !s.archived && s.kind !== "chat");

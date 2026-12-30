@@ -1,8 +1,9 @@
 // Gestion des profils d'agents (Conseillers / Exécutants / Autres), de leurs
 // plafonds de contexte et de l'auto-compactage — appliqués par HUD à Claude et Antigravity.
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { type ContextPolicy, type AgentContextOverride, type AgentProfileEntry, type ProfileClass, type Project } from "../../../packages/protocol/src/index.ts";
+import { cleDossier } from "./dossier.ts";
 import { lireFichePosee } from "./fiche-posee.ts";
 
 export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
@@ -46,11 +47,8 @@ const EXECUTANT_ROLES = new Set([
   "data",
 ]);
 
-/** Clé stable d'un dossier d'agent (insensible à la casse sous Windows, barres droites). */
-export function agentKey(cwd: string): string {
-  const abs = resolve(cwd).replace(/\\/g, "/").replace(/\/+$/, "");
-  return process.platform === "win32" ? abs.toLowerCase() : abs;
-}
+/** Clé stable d'un dossier d'agent, quelle que soit son écriture. */
+export const agentKey = cleDossier;
 
 function tokenOf(name: string, cwd: string): string {
   const parts = name.split("·").map((s) => s.trim()).filter(Boolean);

@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import type { AgentCommand } from "./acp.ts";
 import { AccountProfileStore } from "./accountProfiles.ts";
 import type { ProviderId } from "../../../packages/protocol/src/index.ts";
+import { cheminReel } from "./dossier.ts";
 
 export type Config = {
   dataDir: string;
@@ -93,7 +94,7 @@ export function loadConfig(): Config {
     host: process.env.COCKPIT_HOST || "127.0.0.1",
     port: Number(process.env.COCKPIT_PORT || 4400),
     token: loadToken(dir),
-    roots: projectRoots(),
+    roots: projectRoots().map(cheminReel), // comme le dossier de chaque conversation : l'écran les compare
     webDir: existsSync(web) ? web : null,
     allowedHosts: (process.env.COCKPIT_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
   };

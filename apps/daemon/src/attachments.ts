@@ -45,6 +45,12 @@ export function saveImage(root: string, sessionId: string, input: ImageInput): A
 /** Le nom d'une image jointe, tel qu'on l'a tiré : rien d'autre ne se lit dans ce dossier. */
 const VALID = /^[A-Za-z0-9_-]{12}\.(png|jpg|gif|webp)$/;
 
+/** Le texte sans les chemins d'images jointes qu'il porte ; le dossier peut contenir des espaces (« Jean Dupont »). */
+export function sansChemins(root: string, text: string): string {
+  const dossier = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return text.replace(new RegExp(`${dossier}[\\\\/][A-Za-z0-9_-]{1,80}[\\\\/][A-Za-z0-9_-]{12}\\.(?:png|jpg|gif|webp)`, "g"), "");
+}
+
 export function imagePath(root: string, sessionId: string, id: string): string | null {
   const dir = dirOf(root, sessionId);
   if (!dir || !VALID.test(id)) return null;

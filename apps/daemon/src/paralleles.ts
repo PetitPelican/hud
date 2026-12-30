@@ -316,8 +316,8 @@ const SORTIE_MAX = 64 * 1024;
 export function lireSortie(c: Pick<CommandeFond, "id" | "sortie">, temp = tmpdir()): { texte: string; coupee: boolean } | null {
   if (!c.sortie || !/^[\w-]+$/.test(c.id)) return null;
   try {
-    const reel = realpathSync(c.sortie);
-    const base = realpathSync(join(temp, "claude")) + sep;
+    const reel = realpathSync.native(c.sortie);
+    const base = realpathSync.native(join(temp, "claude")) + sep;
     if (!reel.toLowerCase().startsWith(base.toLowerCase()) || basename(reel) !== `${c.id}.output` || basename(dirname(reel)) !== "tasks") return null;
     const fd = openSync(reel, "r");
     try {
