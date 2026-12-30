@@ -50,7 +50,7 @@ tu y avais choisi autre chose.
 
 - Une **compétence** est un savoir-faire tout prêt. « Utiliser » demande à quel agent, puis
   écrit le début du message dans sa conversation : tu complètes et tu envoies.
-- Un **service branché** (ou connecteur) donne à l'agent l'accès à un autre logiciel : une
+- Un **service branché** donne à l'agent l'accès à un autre logiciel : une
   messagerie, un agenda, une base de données. N'en branche que ce dont il a besoin.
 
 ## Mettre à jour

@@ -26,7 +26,8 @@ export function Indisponible({ blocage, phrases, vers }: { blocage: Blocage; phr
   );
 }
 
-export function CarteProposition({ a, creer, autre }: { a: Proposition; creer: () => void; autre: () => void }) {
+/** `cree` : l'agent existe déjà, le bouton l'ouvre. */
+export function CarteProposition({ a, creer, autre, cree }: { a: Proposition; creer: () => void; autre: () => void; cree?: { nom: string; ouvrir: () => void } | null }) {
   const equipe = a.forme === "equipe";
   const metier = METIERS.find((m) => m.id === a.profil)?.nom ?? a.profil;
   return (
@@ -64,8 +65,8 @@ export function CarteProposition({ a, creer, autre }: { a: Proposition; creer: (
         </div>
       )}
       <div className="ad-ac">
-        <button type="button" className="ad-pl" data-creer onClick={creer}>
-          Vérifier et créer
+        <button type="button" className="ad-pl" data-creer={cree ? "fait" : ""} onClick={cree ? cree.ouvrir : creer}>
+          {cree ? `Ouvrir ${cree.nom}` : "Vérifier et créer"}
         </button>
         <button type="button" className="ad-tx" onClick={autre}>
           Demander autre chose
@@ -126,7 +127,7 @@ export function Fil({ fil, attente, autre, voirGuide, montrable = false }: { fil
         ),
       )}
       {attente && (
-        <div className="ad-pt" role="status" aria-label="L'aide écrit">
+        <div className="ad-pt" role="status" aria-label="Le guide écrit">
           <i />
           <i />
           <i />

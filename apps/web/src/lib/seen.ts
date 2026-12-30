@@ -4,6 +4,7 @@
 // un changement de réglage, un relevé d'usage ou un titre neuf font avancer le
 // fil sans rien de neuf à lire, et ne rallument pas le point (relu le 10/12/2026).
 import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import { etatListe } from "./etat.ts";
 
 /**
  * Pour chaque session, ce qu'on en sait : « busy » vue au travail, « idle » vue au
@@ -13,7 +14,7 @@ import type { SessionSummary } from "../../../../packages/protocol/src/index.ts"
  */
 export type Seen = Record<string, "busy" | "idle" | "new" | number>;
 
-const busy = (s: SessionSummary) => s.status === "running" || s.status === "waiting_permission" || s.status === "waiting_question";
+const busy = (s: SessionSummary) => etatListe(s) === "running" || s.status === "waiting_permission" || s.status === "waiting_question";
 
 /**
  * Met à jour ce qu'on sait : une session regardée est lue, une session jamais
@@ -39,5 +40,5 @@ export function see(seen: Seen, sessions: SessionSummary[], open: (string | null
 
 /** Le point bleu : finie sans qu'on la regarde, au repos (au travail, c'est l'anneau qui parle), et pas sous les yeux. */
 export function unread(s: SessionSummary, seen: Seen, open: boolean): boolean {
-  return !open && s.status === "idle" && seen[s.id] === "new";
+  return !open && etatListe(s) === "idle" && seen[s.id] === "new";
 }

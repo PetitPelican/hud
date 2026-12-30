@@ -1,9 +1,18 @@
 // Le contexte d'une session, un seul calcul pour l'anneau, le panneau et la barre de droite : le volume dit
 // en direct par l'agent, sur la fenêtre dans laquelle il résume vraiment. Sans React.
-import type { ContextBreakdown, ContextCategory } from "../../../../packages/protocol/src/index.ts";
+import { ContextBreakdown, type ContextCategory } from "../../../../packages/protocol/src/index.ts";
 
 /** `limit` : la fenêtre du réglage de la machine, quand elle est plus petite que celle du modèle. */
 export type Jauge = { used: number; size: number; limit?: number };
+
+/** Le relevé tel que le service l'a rendu, vérifié avant d'arriver à l'écran : mal formé, il se dit ; les champs en cause vont à la console. */
+export function lireReleve(brut: unknown): ContextBreakdown {
+  const lu = ContextBreakdown.safeParse(brut);
+  if (lu.success) return lu.data;
+  const champs = [...new Set(lu.error.issues.map((i) => i.path.join(".") || "réponse"))].slice(0, 4).join(", ");
+  console.warn("relevé du contexte mal formé :", champs);
+  throw new Error("Une partie du relevé n'a pas pu être lue.");
+}
 
 /** La fenêtre qui compte : celle où l'agent résume, ou le plafond choisi dans HUD s'il est plus bas. */
 export function fenetre(j: Jauge | null, plafond: number | null): number {

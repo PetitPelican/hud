@@ -173,6 +173,8 @@ public struct Item: Identifiable, Sendable, Equatable {
         case thinking(String)
         case tools([Tool])
         case notice(String)
+        /** Un repère de HUD au milieu du fil : conversation vidée, état du harnais du CTO. */
+        case mark(String)
         case error(String)
     }
     public var id: Int
@@ -216,6 +218,10 @@ public struct Timeline: Sendable {
     /** L'heure du dernier message envoyé, en millisecondes : depuis quand l'agent travaille. */
     public var turnStart: Double?
     private var hidden: Set<String> = []
+    /** Les questions dont la réponse se lit déjà à leur ligne. */
+    private var answered: Set<String> = []
+    /** La carte du harnais du CTO : une seule, à son dernier état. */
+    private var harness: Int?
 
     public init() {}
 
@@ -327,7 +333,11 @@ public struct Timeline: Sendable {
         let requestId = p["requestId"]?.string ?? ""
         switch e.type {
         case "user_message":
-            push(e, .user(text, attachments: (p["attachments"]?.array ?? []).compactMap { $0["id"]?.string }))
+            let images = (p["attachments"]?.array ?? []).compactMap { $0["id"]?.string }
+            // La réponse à une question se lit déjà à sa ligne : seules ses images s'y ajoutent.
+            if let ask = p["repond"]?.string, answered.contains(ask) {
+                if !images.isEmpty { push(e, .user("", attachments: images)) }
+            } else { push(e, .user(text, attachments: images)) }
             suggestion = nil
             turnStart = e.timestamp
         case "assistant_text_delta":
@@ -402,6 +412,7 @@ public struct Timeline: Sendable {
             }
         case "question_resolved":
             if p["outcome"]?.string == "answered", let ask = asks.first(where: { $0.requestId == requestId }) {
+                answered.insert(requestId)
                 let given = p["answers"]?.array ?? []
                 // Répondu dans le terminal ou l'app Claude : la réponse n'arrive pas jusqu'ici.
                 push(e, .answered(ask.questions.enumerated().map { i, q in
@@ -415,7 +426,8 @@ public struct Timeline: Sendable {
             pending = []
         case "error":
             push(e, .error(p["message"]?.string ?? "erreur"))
-            pending = []
+            // Un avertissement en route ne finit rien : l'agent travaille toujours.
+            if p["enCours"]?.bool != true { pending = [] }
         case "message_queued":
             if let id = p["queueId"]?.string { queued.append(Queued(id: id, text: text, images: (p["attachments"]?.array ?? []).compactMap { $0["id"]?.string }, from: p["from"]?["title"]?.string)) }
         case "message_unqueued":
@@ -427,6 +439,20 @@ public struct Timeline: Sendable {
             suggestion = text.isEmpty ? nil : text
         case "history":
             if text.isEmpty { break }
+            if let said = Self.inside("conversation-videe", text) {
+                push(e, .mark(said))
+                context = nil
+                tasks = []
+                break
+            }
+            if let said = Self.inside("harnais-cto", text) {
+                if let i = items.firstIndex(where: { $0.id == harness }) { items[i].content = .mark(said) }
+                else {
+                    push(e, .mark(said))
+                    harness = e.seq
+                }
+                break
+            }
             // Les avis glissés comme messages (« <system-reminder>… ») ne sont pas des paroles.
             switch p["role"]?.string {
             case "user" where !text.hasPrefix("<"): push(e, .user(text, attachments: []))
@@ -436,6 +462,13 @@ public struct Timeline: Sendable {
         default:
             break
         }
+    }
+
+    /// Ce que dit un repère de HUD, sans sa balise ; `nil` pour un autre texte.
+    static func inside(_ tag: String, _ text: String) -> String? {
+        let open = "<\(tag)>", close = "</\(tag)>"
+        guard text.hasPrefix(open), text.hasSuffix(close), text.count >= open.count + close.count else { return nil }
+        return String(text.dropFirst(open.count).dropLast(close.count))
     }
 
     /// Le travail d'un tour en une ligne : « Réflexion, 2 fichiers lus, 1 modifié ».

@@ -34,7 +34,6 @@ export const texteDemande = (p: Pick<Permission, "title" | "detail" | "descripti
 
 /** Comment la carte d'aide nomme l'écran à la personne. */
 export function nomEcran(e: Ecran, session: string | null): string {
-  if (e === "demande") return "Une autorisation est ouverte";
   if (e === "atelier") return "Dans l'Atelier";
   if (e === "reglages") return "Dans les Réglages";
   if (e === "vide") return "Aucune conversation ouverte";
@@ -46,8 +45,8 @@ export const PAGES_PAR_ECRAN: Record<Ecran, [string, string]> = {
   demande: ["05", "16"],
   "forfait-bas": ["06", "15"],
   "conversation-longue": ["07", "08"],
-  conversation: ["04", "17"],
-  atelier: ["11", "03"],
-  reglages: ["14", "06"],
-  vide: ["01", "02"],
+  conversation: ["09", "08"],
+  atelier: ["11", "09"],
+  reglages: ["01", "16"],
+  vide: ["00", "01"],
 };

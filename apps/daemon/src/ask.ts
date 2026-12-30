@@ -12,7 +12,7 @@
 // Ici on lit ce schéma en questions à boutons, et on rend les réponses de
 // l'humain dans la forme que l'agent attend. Ce qu'on ne sait pas lire est
 // ignoré ; un formulaire sans rien de lisible n'est pas montré.
-import type { ProviderId, Question, QuestionAnswer } from "../../../packages/protocol/src/index.ts";
+import type { AnswerInput, ProviderId, Question, QuestionAnswer } from "../../../packages/protocol/src/index.ts";
 
 /** Comment une question se rend à l'agent : la clé de son champ et la valeur de chaque libellé. */
 export type Field = {
@@ -140,7 +140,7 @@ export function toContent(fields: Field[], answers: QuestionAnswer[]): Record<st
 }
 
 /** Vérifie les réponses de l'humain face aux questions posées et les rend nettoyées. Lève si elles ne tiennent pas. */
-export function checkAnswers(questions: Question[], answers: QuestionAnswer[]): QuestionAnswer[] {
+export function checkAnswers(questions: Question[], answers: AnswerInput[]): QuestionAnswer[] {
   if (answers.length !== questions.length) throw new Error("il faut une réponse par question");
   return questions.map((q, i) => {
     const a = answers[i]!;
@@ -149,7 +149,8 @@ export function checkAnswers(questions: Question[], answers: QuestionAnswer[]): 
     for (const s of selected) if (!labels.has(s)) throw new Error(`« ${s} » n'est pas une option de la question ${i + 1}`);
     if (!q.multiSelect && selected.length > 1) throw new Error(`la question ${i + 1} n'accepte qu'un choix`);
     const other = (a.other ?? "").trim();
-    if (!selected.length && !other) throw new Error(`il manque une réponse à la question ${i + 1}`);
+    // Une image seule est une réponse : elle se garde à part, une fois toutes les réponses vérifiées.
+    if (!selected.length && !other && !a.images?.length) throw new Error(`il manque une réponse à la question ${i + 1}`);
     return { selected, ...(other ? { other } : {}) };
   });
 }
@@ -191,13 +192,22 @@ export function deferContent(fields: Field[], text: string): Record<string, unkn
 /**
  * Le message envoyé à l'agent quand l'humain répond APRÈS que l'agent a cessé
  * d'attendre (tour fini, liaison rompue, service relancé) : la question n'a plus
- * de formulaire ouvert, la réponse repart donc en clair.
+ * de formulaire ouvert, la réponse repart donc en clair. Une réponse qui porte des images part aussi ainsi : le
+ * formulaire ne prend que du texte, et le message les porte dans le même envoi, dans l'ordre des questions.
  */
 export function lateText(questions: Question[], answers: QuestionAnswer[]): string {
+  const total = answers.reduce((n, a) => n + (a.attachments?.length ?? 0), 0);
+  let rang = 0;
   const lines = questions.map((q, i) => {
     const a = answers[i]!;
     const parts = [...a.selected];
     if (a.other) parts.push(`réponse libre : « ${a.other} »`);
+    const n = a.attachments?.length ?? 0;
+    // Plusieurs images : chacune dit sa question par son rang dans le message.
+    if (n) {
+      const rangs = Array.from({ length: n }, () => ++rang);
+      parts.push(total === 1 ? "image jointe" : `${n > 1 ? "images jointes" : "image jointe"} n° ${rangs.join(", ")}`);
+    }
     return `${i + 1}. ${q.header ? `[${q.header}] ` : ""}${q.question}\n   → ${parts.join(" ; ")}`;
   });
   return `Ma réponse à la question que tu m'avais posée :\n${lines.join("\n")}\n\nReprends là où tu t'étais arrêté.`;

@@ -7,6 +7,10 @@ export function Trait({ d, size = 16, w = 1.4 }: { d: string; size?: number; w?:
   );
 }
 
+export const COCHE = "M3.2 8.4l3 3 6.6-6.8";
+export const BOUCLIER_POSE = "M8 1.9l5 1.8v3.9c0 3.1-2.1 5.2-5 6.5-2.9-1.3-5-3.4-5-6.5V3.7z";
+export const ALERTE = "M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 0 0 8 1.8M8 4.8v3.7M8 11h.01";
+
 export const D = {
   non: "M4.5 4.5l7 7M11.5 4.5l-7 7",
   gauche: "M10 3.5 5.5 8 10 12.5",

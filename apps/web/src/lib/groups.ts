@@ -7,6 +7,7 @@
 // L'ordre est alphabétique par défaut, pour que les lignes ne bougent pas quand un agent
 // travaille ; le menu de rangement le change (date, état, sens).
 import type { Project, SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import { etatListe } from "./etat.ts";
 
 /** `depth` : rangée sous sa session mère (0 à la racine de sa section). */
 export type Row = { s: SessionSummary; label: string; depth?: number };
@@ -123,7 +124,7 @@ const DATES = ["Aujourd'hui", "Hier", "7 derniers jours", "30 derniers jours", "
 /** Le groupe d'un état : ce qui t'attend d'abord, puis ce qui travaille, ce qui a échoué, le repos. */
 export function statusGroup(s: SessionSummary): string {
   if (waits(s)) return "T'attend";
-  if (s.status === "running") return "En cours";
+  if (etatListe(s) === "running") return "En cours";
   if (s.status === "error") return "Erreur";
   return "Au repos";
 }
@@ -194,7 +195,7 @@ export function sectionRows(sessions: SessionSummary[], sectionId: string, r: Pi
 /** Ce qu'une section repliée laisse voir : quelqu'un y attend, ou y travaille. */
 export function rowsState(rows: Row[]): "waiting" | "running" | "idle" {
   if (rows.some((r) => waits(r.s))) return "waiting";
-  if (rows.some((r) => r.s.status === "running")) return "running";
+  if (rows.some((r) => etatListe(r.s) === "running")) return "running";
   return "idle";
 }
 
@@ -279,7 +280,7 @@ export function pinnedRows(sessions: SessionSummary[], projects: Project[]): Row
 export function followRows(sessions: SessionSummary[], projects: Project[], unread: (s: SessionSummary) => boolean, held: string | null): Row[] {
   const rank = (s: SessionSummary) =>
     s.status === "waiting_question" || s.status === "waiting_permission" ? 0
-    : s.status === "running" ? 3
+    : etatListe(s) === "running" ? 3
     : unread(s) ? 1
     : s.queuePaused ? 2
     : s.tasks?.some((t) => t.kind !== "serve") ? 4
@@ -311,18 +312,27 @@ export function archivedRows(sessions: SessionSummary[], projects: Project[]): R
 /** Ce qu'un groupe replié doit quand même laisser voir : quelqu'un y attend l'humain, ou y travaille. */
 export function groupState(g: Group): "waiting" | "running" | "idle" {
   if (g.rows.some((r) => waits(r.s))) return "waiting";
-  if (g.rows.some((r) => r.s.status === "running")) return "running";
+  if (g.rows.some((r) => etatListe(r.s) === "running")) return "running";
   return "idle";
 }
 
 /** Pastille d'état devant un agent dans la barre latérale (façon Claude) : rien au repos déjà lu. */
 export type SessionDot = "waiting" | "running" | "done" | "error" | null;
-export function sessionDot(s: Pick<SessionSummary, "status">, fresh: boolean): SessionDot {
+export function sessionDot(s: Pick<SessionSummary, "status" | "compactage">, fresh: boolean): SessionDot {
   if (s.status === "waiting_question" || s.status === "waiting_permission") return "waiting";
-  if (s.status === "running") return "running";
+  if (etatListe(s) === "running") return "running";
   if (s.status === "error") return "error";
   if (fresh) return "done";
   return null;
+}
+
+/** Le signe devant le nom d'un agent : un seul à la fois. Ce qui tourne en fond ne se montre que si rien d'autre n'est à dire. */
+export type Signe = Exclude<SessionDot, null> | "task" | "serve" | null;
+export function signeAgent(s: Pick<SessionSummary, "status" | "tasks" | "compactage">, fresh: boolean): Signe {
+  const etat = sessionDot(s, fresh);
+  if (etat) return etat;
+  if (!s.tasks?.length) return null;
+  return s.tasks.some((t) => t.kind !== "serve") ? "task" : "serve";
 }
 
 /** La largeur de la liste des sessions : 288 px d'emblée, entre 268 et 560 ; une valeur illisible revient au défaut. */

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toMarkdown } from "../src/lib/comfort.ts";
-import { followRows, groupSessions, rowLabel, rowsState, sectionRows, sideWidth } from "../src/lib/groups.ts";
+import { followRows, groupSessions, rowLabel, rowsState, sectionRows, sideWidth, signeAgent } from "../src/lib/groups.ts";
 import { noticeLabel, readFrom, reduceAll } from "../src/lib/timeline.ts";
 import { noticeTag } from "../../../packages/protocol/src/notices.ts";
 import type { NormalizedEvent, Project, SessionSummary } from "../../../packages/protocol/src/index.ts";
@@ -170,4 +170,18 @@ test("à suivre : qui attend, qui a fini sans être lu, ce qui est en pause, qui
   assert.deepEqual(ids("fond"), ["demande", "fini", "pause", "actif", "fond"]);
   // Celle qu'on vient d'ouvrir ne saute pas sous le pointeur.
   assert.deepEqual(followRows(all, projects, () => false, "fini").map((r) => r.s.id), ["demande", "fini", "pause", "actif", "fond"]);
+});
+
+test("un agent ne montre qu'un signe à la fois, l'état avant ce qui tourne en fond", () => {
+  const tache = [{ id: "t", title: "essais", kind: "command", since: 0 }] as unknown as SessionSummary["tasks"];
+  const page = [{ id: "p", title: "maquette", kind: "serve", since: 0 }] as unknown as SessionSummary["tasks"];
+  const signe = (status: SessionSummary["status"], tasks: SessionSummary["tasks"], neuf = false) => signeAgent(s("a", "a", { status, tasks }), neuf);
+  assert.equal(signe("running", tache), "running");
+  assert.equal(signe("waiting_question", tache), "waiting");
+  assert.equal(signe("error", page), "error");
+  assert.equal(signe("idle", tache, true), "done");
+  assert.equal(signe("idle", tache), "task");
+  assert.equal(signe("idle", [...page!, ...tache!]), "task");
+  assert.equal(signe("idle", page), "serve");
+  assert.equal(signe("idle", []), null);
 });

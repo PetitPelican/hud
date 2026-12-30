@@ -17,7 +17,7 @@ ICI = pathlib.Path(__file__).resolve().parent
 ETAT = """ÉTAT
 HUD 29/12/2026, harnais 1.4.0, Windows.
 Comptes : Claude connecté ; Antigravity non connecté ; OpenCode pas installé.
-Agents : Site (seul, Dev, au repos).
+Agents : CTO (seul, CTO, au repos), Site (seul, Dev, au repos).
 Profils disponibles : dev, expert, qa, ops, bi."""
 JUGE = """Tu juges les réponses d'un agent d'aide. Pour chaque cas : la question, ce que la
 réponse doit contenir (le sens, pas les mots), ce qui est interdit, la réponse.

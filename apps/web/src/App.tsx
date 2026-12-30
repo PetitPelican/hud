@@ -2,7 +2,7 @@
 import { PosteDistant } from "./components/PosteDistant.tsx";
 import { direPoste } from "./lib/poste.ts";
 import { Marque } from "./components/Marque.tsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BoutonBascule } from "./components/Bascule.tsx";
 import { GitPanel, Login, Palette, Sidebar } from "./components/Chrome.tsx";
 import { PointAttente, useAttenteMasquee } from "./components/Conversations.tsx";
@@ -14,20 +14,23 @@ import { GitOnglet } from "./components/GitOnglet.tsx";
 import { FilesPanel } from "./components/FilesPanel.tsx";
 import { MoreMenu } from "./components/Menu.tsx";
 import { AccueilConnexion } from "./components/Comptes.tsx";
-import { AgentSheet, AtelierPage, chargerLeReste, FeuilleCreation, PremierLancement, CreateAgentSheet, ImportSheet, RetourAtelier, SettingsSheet, TerminalPanel, UsageSheet } from "./components/ALaDemande.tsx";
+import { AgentSheet, AtelierPage, chargerLeReste, FeuilleCreation, PremierLancement, RevoirAccueil, CreateAgentSheet, ImportSheet, RetourAtelier, SettingsSheet, TerminalPanel, UsageSheet, Garde } from "./components/ALaDemande.tsx";
 import { reprendreDeparts } from "./lib/reglages-service.ts";
 import { UsageGauge } from "./components/Jauge.tsx";
-import { BoutonAide, CoinAide } from "./components/aide/BoutonAide.tsx";
+import { BoutonAide, HoteAide } from "./components/aide/BoutonAide.tsx";
 import { Visite } from "./components/aide/Visite.tsx";
 import { aide } from "./lib/aide-cibles.ts";
 import { useAide } from "./lib/aide.ts";
 import { aUnAgent, montrerPremierLancement } from "./lib/aide-logique.ts";
+import { ouvrirCto, rejoindreCto } from "./lib/cto.ts";
+import { AccueilCto } from "./components/aide/Cto.tsx";
 import { Rail } from "./components/Rail.tsx";
+import { PanneauCasse } from "./components/Panne.tsx";
 import { Beside, Thread } from "./components/Thread.tsx";
 import { useRelecture } from "./lib/relecture.ts";
 import { entreeRedemarrer } from "./components/Redemarrer.tsx";
 import { announceBackground, fileName, toMarkdown } from "./lib/comfort.ts";
-import { railByDefault, useFilCalme, usePick, useStore } from "./lib/store.ts";
+import { railByDefault, useFilCalme, usePick, useStore, type Panel } from "./lib/store.ts";
 import { useReleveServices, useServices } from "./lib/services.ts";
 import type { HarnaisParcours, ProviderId } from "../../../packages/protocol/src/index.ts";
 import { etatParcours } from "./lib/parcours.ts";
@@ -36,8 +39,8 @@ import { icone, iconeAccueil } from "./lib/logo.ts";
 export function App() {
   const { rename, archive, pin, step } = usePick("rename", "archive", "pin", "step");
   const [naming, setNaming] = useState<string | null>(null);
-  const { utilisables, aucun } = useServices();
-  const { authed, boot, activeId, splitId, sessions, panel, viewing, openFiles, activeFile, sidebar, theme, compact, logo, notice, set, providers, draftProvider, draftChat, toggleRail, connected, sheet, tab, poste } = usePick("authed", "boot", "activeId", "splitId", "sessions", "panel", "viewing", "openFiles", "activeFile", "sidebar", "theme", "compact", "logo", "notice", "set", "providers", "draftProvider", "draftChat", "toggleRail", "connected", "sheet", "tab", "poste");
+  const { utilisables, aucun, etat: etatService } = useServices();
+  const { authed, boot, activeId, splitId, sessions, panel, viewing, openFiles, activeFile, sidebar, theme, compact, logo, notice, set, providers, draftProvider, draftChat, toggleRail, connected, sheet, tab, poste, closeAllFiles } = usePick("authed", "boot", "activeId", "splitId", "sessions", "panel", "viewing", "openFiles", "activeFile", "sidebar", "theme", "compact", "logo", "notice", "set", "providers", "draftProvider", "draftChat", "toggleRail", "connected", "sheet", "tab", "poste", "closeAllFiles");
   const activeHostId = useStore((s) => s.activeHostId);
   // Le mode Atelier : sa page au centre, ni session ni panneau de session.
   const atelier = tab === "atelier" && !poste;
@@ -149,6 +152,28 @@ export function App() {
     if (authed && !activeHostId && aUnAgent(sessions)) useAide.getState().finir();
   }, [authed, activeHostId, sessions]);
 
+  // Passé avant d'avoir un compte : le CTO arrive dès qu'un service est prêt, sans prendre la place de ce qui est ouvert.
+  const ctoAttendu = useAide((a) => a.ctoAttendu);
+  const service = etatService("claude") === "pret" ? "claude" : providers.find((p) => etatService(p.id) === "pret")?.id;
+  useEffect(() => {
+    if (!authed || !ctoAttendu || activeHostId || !service) return;
+    rejoindreCto(service).then(
+      (id) => {
+        useAide.getState().finir();
+        const s = useStore.getState();
+        if (id && !s.activeId && s.tab === "code") ouvrirCto(id);
+      },
+      (e: Error) => set({ notice: `Le CTO n'a pas pu être créé : ${e.message}` }),
+    );
+  }, [authed, ctoAttendu, activeHostId, service, set]);
+  const accueilCto = session?.cto && !session.preview && !running && !tl.pending.length && tl.items.every((it) => it.kind === "harnais") ? session : null;
+  // Chaque panneau de droite a sa limite d'erreur : sa panne ne vide pas l'app, et il se ferme ou se quitte par ses onglets.
+  const garde = (cle: string, onglet: Exclude<Panel, null | "file"> | null, contenu: ReactNode) => (
+    <Garde key={cle} panne={(detail) => <PanneauCasse onglet={onglet} detail={detail} fermer={() => (closeAllFiles(), set({ panel: null }))} />}>
+      {contenu}
+    </Garde>
+  );
+
   if (authed === null) return <div className="grid h-full place-items-center text-muted">…</div>;
   if (!authed) return <Login />;
 
@@ -163,12 +188,15 @@ export function App() {
         </>
       )}
       <main inert={premier} className={`flex min-w-0 flex-1 flex-col ${masque}`}>
-        <header className={`bar flex shrink-0 items-center gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 ${atelier ? "md:hidden" : ""} ${poste ? "max-md:hidden" : ""}`}>
+        <header className={`bar flex shrink-0 items-center gap-2 px-3 max-[400px]:gap-1 max-[400px]:px-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 ${atelier && sidebar ? "md:hidden" : ""} ${poste ? "max-md:hidden" : ""}`}>
           {/* Au téléphone, la page d'une entrée de l'atelier ramène à celle d'où l'on vient. */}
-          {atelier ? (
-            <RetourAtelier />
-          ) : (
-            <button onClick={() => set({ sidebar: !sidebar })} aria-label={attente ? `Afficher les sessions : ${attente.toLowerCase()}` : "Afficher ou masquer les sessions"} title={attente ?? undefined} aria-expanded={sidebar} className="relative grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink max-md:h-11 max-md:w-11 max-md:text-ink">
+          {atelier && (
+            <span className="contents md:hidden">
+              <RetourAtelier />
+            </span>
+          )}
+          {(!atelier || !sidebar) && (
+            <button onClick={() => set({ sidebar: !sidebar })} aria-label={attente ? `Afficher les sessions : ${attente.toLowerCase()}` : "Afficher ou masquer les sessions"} title={attente ?? undefined} aria-expanded={sidebar} className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink max-md:h-11 max-md:w-11 max-md:text-ink ${atelier ? "max-md:hidden" : ""}`}>
               {/* Au téléphone, la liste est l'accueil : on y retourne. */}
               <svg width="22" height="22" viewBox="0 0 18 18" aria-hidden className="md:hidden">
                 <path d="M11 3.5 5.5 9l5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -179,11 +207,12 @@ export function App() {
               {attente && <PointAttente className="absolute top-0.5 right-0.5 max-md:hidden" />}
             </button>
           )}
-          {/* Au téléphone, « Aide » est en haut. */}
-          {(!session || atelier) && !poste && <BoutonAide className="ml-auto h-11 rounded-full px-2.5 text-ink md:hidden" />}
+          {/* L'aide est au pied de la barre de gauche ; en haut au téléphone, et quand la barre est fermée. */}
+          {(!session || atelier || poste) && <BoutonAide seul="ordinateur" className={`ml-auto h-11 rounded-full px-2.5 text-ink ${sidebar ? "md:hidden" : ""}`} />}
           {session && !atelier && !poste && (
             <>
-              <Marque service={session.provider} />
+              {/* Sous 400 px, sa place va au nom : le service se lit dans son menu, sous la saisie. */}
+              <Marque service={session.provider} className="max-[400px]:hidden" />
               {naming === null ? (
                 <h1 onDoubleClick={() => setNaming(session.title)} title="Double-clic pour renommer" className="min-w-0 truncate text-sm font-medium">
                   {session.title}
@@ -214,11 +243,18 @@ export function App() {
                     { label: tl.queuePaused ? "Reprendre la file d'attente" : "Mettre la file d'attente en pause", icone: tl.queuePaused ? "reprendre" : "pause", run: () => useStore.getState().pauseQueue(!tl.queuePaused) },
                     ...(session.provider === "claude"
                       ? [
-                          { label: "Activer Remote Control (Claude)", icone: "distance" as const, run: () => void useStore.getState().send("/remote-control") },
-                          { label: "Couper Remote Control (Claude)", icone: "couper" as const, run: () => void useStore.getState().send("/remote-control off") },
+                          // Le service ne sait pas si l'accès est ouvert dans cette session : deux gestes, pas un interrupteur qui devinerait.
+                          {
+                            label: "Accès à distance",
+                            icone: "distance" as const,
+                            submenu: [
+                              { label: "Activer", icone: "distance" as const, run: () => void useStore.getState().send("/remote-control") },
+                              { label: "Couper", icone: "couper" as const, run: () => void useStore.getState().send("/remote-control off") },
+                            ],
+                          },
                         ]
                       : []),
-                    { label: session.pinned ? "Ne plus garder en haut" : "Garder en haut", icone: "garder", run: () => void pin(session.id, !session.pinned) },
+                    { label: session.pinned ? "Désépingler" : "Épingler", icone: "epingler", run: () => void pin(session.id, !session.pinned) },
                     { label: session.archived ? "Ressortir des archives" : "Archiver", icone: session.archived ? "ressortir" : "archiver", run: () => void archive(session.id, !session.archived) },
                     {
                       label: "Exporter la conversation",
@@ -237,7 +273,7 @@ export function App() {
               )}
               <span className="ml-auto flex shrink-0 items-center">
                 <BoutonBascule session={session} />
-                <BoutonAide seul className="h-11 w-11 justify-center rounded-full text-ink md:hidden" />
+                <BoutonAide seul className={`h-11 w-11 justify-center rounded-full text-ink ${sidebar ? "md:hidden" : "md:h-9 md:w-9 md:rounded-lg md:hover:bg-surface"}`} />
                 {/* Au téléphone, la consommation reste à portée dans une session aussi. */}
                 <UsageGauge className="md:hidden" />
               </span>
@@ -260,8 +296,8 @@ export function App() {
                     onClick={() => set({ panel: panel === "diff" ? null : "diff" })}
                     aria-pressed={panel === "diff"}
                     {...aide("modifications")}
-                    aria-label="Modifications Git"
-                    title="Modifications Git (Ctrl+Maj+D)"
+                    aria-label="Fichiers modifiés"
+                    title="Fichiers modifiés (Ctrl+Maj+D)"
                     className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg hover:bg-surface hover:text-ink ${panel === "diff" ? "bg-surface text-accent-text" : "text-muted"}`}
                   >
                     <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden>
@@ -308,14 +344,14 @@ export function App() {
                 style={{ width: `${Math.round((parcours.done / Math.max(1, parcours.total)) * 100)}%` }}
               />
             </div>
-            <button type="button" onClick={() => useStore.getState().voirParallele(null)} className="shrink-0 text-muted hover:text-ink">
+            <button type="button" onClick={() => useStore.getState().voirParallele(null)} className="-my-1 inline-flex min-h-6 shrink-0 items-center px-1 text-muted hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center">
               Détails
             </button>
           </div>
         )}
         {lost && !poste && (
           <div role="status" className="mx-3 mb-1 shrink-0 rounded-xl border border-bad/40 bg-raised px-4 py-2 text-sm">
-            <span className="mr-2 inline-block h-2 w-2 rounded-full bg-bad dot-live" aria-hidden />
+            <span className="mr-2 inline-block h-2 w-2 rounded-full bg-bad" aria-hidden />
             {causeFil === "hors-ligne" || causeFil === "non-publie"
               ? `${direPoste(causeFil, nomPoste).titre}. ${direPoste(causeFil, nomPoste).texte}`
               : "Le service ne répond plus. L'écran se rebranche dès qu'il revient."}
@@ -323,7 +359,9 @@ export function App() {
         )}
         {poste ? <PosteDistant /> : atelier ? <AtelierPage /> : (
           <div className="flex min-h-0 flex-1 flex-col">
-            {session || tl.items.length ? (
+            {accueilCto ? (
+              <AccueilCto key={accueilCto.id} session={accueilCto} harnais={tl.items.find((it) => it.kind === "harnais")} />
+            ) : session || tl.items.length ? (
               <Thread sessionId={activeId} />
             ) : aucun ? (
               <AccueilConnexion />
@@ -351,24 +389,25 @@ export function App() {
             {!(neuve && aucun) && <Composer session={session} running={Boolean(running)} pending={tl.pending} asks={tl.asks} agents={tl.agents} commandes={tl.commandes} suggestion={tl.suggestion} queued={tl.queued} queuePaused={tl.queuePaused} liveUsage={tl.usage} />}
           </div>
         )}
-        <CoinAide />
       </main>
       {other && !panel && !apercu && !atelier && <Beside key={other.id} session={other} />}
-      {apercu && session && <ApercuPanneau sessionId={session.id} tick={tick} seul={Boolean(droit) && etroit} />}
-      {panel === "files" && session && !atelier && <FilesPanel key={session.id} sessionId={session.id} tick={tick} />}
-      {panel === "diff" && session && !atelier && <GitPanel key={session.id} sessionId={session.id} tick={tick} />}
-      {panel === "git" && session && session.kind !== "chat" && !atelier && <GitOnglet key={session.id} session={session} />}
-      {droit === "rail" && session && !atelier && <Rail key={session.id} session={session} tl={tl} tick={tick} />}
-      {panel === "backlog" && session && !atelier && <Backlog key={session.id} session={session} />}
-      {panel === "terminal" && session && !atelier && <TerminalPanel key={session.id} session={session} />}
-      {panel === "file" && session && !atelier && viewing && <FilePanel key={session.id + viewing} sessionId={session.id} path={viewing} tick={tick} />}
+      {apercu && session && garde("apercu " + activeFile, null, <ApercuPanneau sessionId={session.id} tick={tick} seul={Boolean(droit) && etroit} />)}
+      {panel === "files" && session && !atelier && garde("files " + session.id, "files", <FilesPanel sessionId={session.id} tick={tick} />)}
+      {panel === "diff" && session && !atelier && garde("diff " + session.id, "diff", <GitPanel sessionId={session.id} tick={tick} />)}
+      {panel === "git" && session && session.kind !== "chat" && !atelier && garde("git " + session.id, "git", <GitOnglet session={session} />)}
+      {droit === "rail" && session && !atelier && garde("rail " + session.id, "rail", <Rail session={session} tl={tl} tick={tick} />)}
+      {panel === "backlog" && session && !atelier && garde("backlog " + session.id, "backlog", <Backlog session={session} />)}
+      {panel === "terminal" && session && !atelier && garde("terminal " + session.id, "terminal", <TerminalPanel session={session} />)}
+      {panel === "file" && session && !atelier && viewing && garde("file " + session.id + viewing, null, <FilePanel sessionId={session.id} path={viewing} tick={tick} />)}
       {palette && <Palette onClose={() => setPalette(false)} />}
       {sheet === "usage" && <UsageSheet />}
-      {sheet?.startsWith("settings") && <SettingsSheet key={sheet} initialTab={sheet === "settings_remote" ? "remote" : sheet === "settings_comptes" ? "comptes" : sheet === "settings_liste" ? "liste" : undefined} />}
+      {sheet?.startsWith("settings") && <SettingsSheet key={sheet} initialTab={sheet === "settings_remote" ? "remote" : sheet === "settings_comptes" ? "comptes" : sheet === "settings_liste" ? "liste" : sheet === "settings_systeme" ? "system" : undefined} />}
+      {sheet === "accueil" && <RevoirAccueil />}
       {sheet === "import" && <ImportSheet />}
       {sheet === "create_agent" && <CreateAgentSheet />}
       {sheet === "agent" && <AgentSheet />}
       {premier && <PremierLancement />}
+      <HoteAide />
       <Visite />
       {feuille && <FeuilleCreation />}
       {notice && (

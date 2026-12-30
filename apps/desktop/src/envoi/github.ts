@@ -1,26 +1,23 @@
-// Ce que l'envoi de la sauvegarde demande à GitHub, et rien d'autre. Un code d'appareil par envoi
-// (décision de l'humain, 28/12/2026 : « un code par envoi ») : aucun secret n'est gardé entre deux
-// envois. Le jeton naît ici, vit en mémoire dans ce seul processus, et meurt à la fin de l'envoi.
+// Ce que l'envoi de la sauvegarde demande à GitHub, et rien d'autre. HUD crée une app sur le compte de l'humain, qui
+// l'installe sur un seul dépôt privé ; sa clé reste sur le poste (`coffre.ts`). Chaque envoi en tire un jeton court,
+// limité à ce dépôt, qui vit en mémoire dans ce seul processus et meurt à la fin (décision de l'humain, 30/12/2026).
 //
 // Les adresses de GitHub sont en dur : rien de ce que GitHub ou un fichier rend ne change où l'on parle.
-// L'app GitHub est celle de l'humain, créée une fois par une page préremplie (manifeste). De ce que GitHub
-// rend à la création, on ne garde que l'identité de l'app ; clé privée et secrets ne sont jamais lus.
-import { randomBytes } from "node:crypto";
+import { createPrivateKey, randomBytes, sign } from "node:crypto";
 import { createServer } from "node:http";
 
-export const PAGE_CODE = "https://github.com/login/device";
-export const PAGE_AUTORISATIONS = "https://github.com/settings/apps/authorizations";
-const DEMANDE_CODE = "https://github.com/login/device/code";
-const DEMANDE_JETON = "https://github.com/login/oauth/access_token";
 const API = "https://api.github.com";
 
-/** L'app par laquelle passe un code : son identifiant public suffit. */
-export type Client = Pick<App, "client_id">;
 /** L'app GitHub de l'humain : son identité, aucun secret. */
 export type App = { id: number; slug: string; client_id: string; owner: string };
 export type Depot = { id: number; full_name: string };
-export type Jetons = { acces: string; renouvellement: string | null };
-export type Code = { appareil: string; code: string; intervalle: number; duree: number };
+/** L'app installée sur un seul dépôt privé, avec le seul droit prévu ; sinon pourquoi, et où l'humain le règle. */
+export type Lien = { ok: true; depot: Depot; installation: number } | { ok: false; raison: string; ouvrir: string | null; absente?: true; droits?: true };
+
+/** L'app n'existe plus sur GitHub, ou sa clé n'y vaut plus rien : il faut relier de nouveau. */
+export class AppMorte extends Error {}
+/** Le dépôt sert à autre chose que la sauvegarde. */
+class DepotPris extends Error {}
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$/i;
 const COMPTE = /^[a-z0-9](?:[a-z0-9-]{0,38})$/i;
@@ -43,17 +40,8 @@ export function lireDepot(o: unknown): Depot | null {
   return d && typeof d === "object" && entier(d.id) && typeof d.full_name === "string" && DEPOT.test(d.full_name) ? { id: d.id, full_name: d.full_name } : null;
 }
 
-/** Les apps de l'humain, et elles seules : il y trouve la sienne sans suivre l'adresse de personne. */
-export const PAGE_MES_APPS = "https://github.com/settings/apps";
-
-/**
- * L'identifiant public d'une GitHub App (« Client ID », en Iv…), tel que l'humain le colle. `null` pour tout le
- * reste : un secret collé par erreur, ou l'identifiant d'une « OAuth App », qui ouvrirait tous les dépôts.
- */
-export function lireClient(texte: string): string | null {
-  const t = texte.trim();
-  return /^Iv[\w.]{10,40}$/.test(t) ? t : null;
-}
+/** Un dépôt neuf, déjà nommé et privé : il reste à le créer. */
+export const PAGE_NOUVEAU_DEPOT = "https://github.com/new?name=hud-sauvegarde&visibility=private";
 
 export const pageReglagesApp = (a: App): string => `https://github.com/settings/apps/${a.slug}`;
 export const pageInstallation = (a: App): string => `https://github.com/apps/${a.slug}/installations/new`;
@@ -86,6 +74,16 @@ function page(titre: string, corps: string): string {
 <h1>${titre}</h1>${corps}</html>`;
 }
 
+/** La clé privée rendue par GitHub, si c'en est bien une. */
+export function lireCle(o: unknown): string | null {
+  if (typeof o !== "string") return null;
+  try {
+    return createPrivateKey(o).asymmetricKeyType === "rsa" ? o : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Un formulaire ne se poste que depuis une page : celle-ci porte le manifeste à GitHub. */
 export function pageCreation(state: string, suffixe: string, retour: string): string {
   return page(
@@ -103,40 +101,45 @@ export class Github {
     this.f = f;
   }
 
-  private async poster(url: string, corps: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    const r = await this.f(url, {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json", "user-agent": "HUD" },
-      body: JSON.stringify(corps),
-      redirect: "error",
-      signal: avecDelai(signal),
-    });
-    const o = (await r.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!o || typeof o !== "object") throw new Error(`GitHub a répondu ${r.status}, sans rien de lisible`);
-    return o;
-  }
+  /** L'écart entre l'horloge du poste et celle de GitHub, en secondes : une preuve mal datée serait refusée. */
+  private ecart = 0;
 
-  private lire(chemin: string, jeton: string): Promise<Response> {
+  private demander(chemin: string, jeton: string, method = "GET", corps?: object): Promise<Response> {
     return this.f(API + chemin, {
-      headers: { authorization: `Bearer ${jeton}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "HUD" },
+      method,
+      headers: { authorization: `Bearer ${jeton}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "HUD", ...(corps ? { "content-type": "application/json" } : {}) },
+      ...(corps ? { body: JSON.stringify(corps) } : {}),
       redirect: "error",
       signal: avecDelai(),
     });
   }
 
   private async json(chemin: string, jeton: string): Promise<Record<string, unknown>> {
-    const r = await this.lire(chemin, jeton);
-    if (!r.ok) throw new Error(`GitHub répond ${r.status} sur ${chemin.split("?")[0]}`);
-    return (await r.json()) as Record<string, unknown>;
+    return lu(await this.demander(chemin, jeton), chemin);
+  }
+
+  /** Parle au nom de l'app, par une preuve signée de sa clé et valable quelques minutes. */
+  private async app(app: App, cle: string, chemin: string, method = "GET", corps?: object): Promise<Record<string, unknown>> {
+    const essai = () => this.demander(chemin, preuve(app.client_id, cle, Date.now() / 1000 + this.ecart), method, corps);
+    let r = await essai();
+    if (r.status === 401) {
+      const ecart = Date.parse(r.headers.get("date") ?? "") / 1000 - Date.now() / 1000;
+      if (Math.abs(ecart - this.ecart) > 30) {
+        this.ecart = ecart;
+        r = await essai();
+      }
+    }
+    if (r.status === 401 || (r.status === 404 && chemin === "/app")) throw new AppMorte(`« ${app.slug} » n'existe plus sur GitHub, ou sa clé a été retirée.`);
+    return lu(r, chemin);
   }
 
   /**
    * Crée l'app : un écouteur local sur un port libre, le temps du geste, un `state` à usage unique. Le code que
-   * GitHub y rend ne sert qu'une fois, à lire l'identité de l'app.
+   * GitHub y rend ne sert qu'une fois, à lire l'identité de l'app et sa clé.
    */
-  creerApp(ouvrir: (url: string) => void, signal: AbortSignal): Promise<App> {
+  creerApp(ouvrir: (url: string) => void, signal: AbortSignal): Promise<{ app: App; cle: string }> {
     const state = randomBytes(16).toString("hex");
-    return new Promise<App>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       let hote = "";
       let pris = false;
       const s = createServer((req, res) => {
@@ -144,17 +147,20 @@ export class Github {
           res.writeHead(code, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", connection: "close" });
           res.end(html);
         };
-        const u = new URL(req.url ?? "/", `http://${hote}`);
-        if (req.headers.host !== hote || req.method !== "GET" || u.searchParams.get("state") !== state) return rendre(400, page("Lien périmé", "<p>Recommence depuis HUD.</p>"));
+        // Une adresse difforme (« // ») ne se lit pas : sans ce refus, elle arrêterait le processus.
+        const u = URL.parse(req.url ?? "/", `http://${hote}`);
+        if (!u || req.headers.host !== hote || req.method !== "GET" || u.searchParams.get("state") !== state) return rendre(400, page("Lien périmé", "<p>Recommence depuis HUD.</p>"));
         // Un nom neuf à chaque ouverture : une app née sans que HUD l'ait su garde le sien, et GitHub le refuserait.
         if (u.pathname === "/creer") return rendre(200, pageCreation(state, randomBytes(3).toString("hex"), `http://${hote}/creee`));
         const code = u.searchParams.get("code");
         if (u.pathname !== "/creee" || !code || pris) return rendre(400, page("Lien périmé", "<p>Recommence depuis HUD.</p>"));
         pris = true;
         this.convertir(code).then(
-          (app) => {
-            res.once("close", () => finir(() => resolve(app)));
-            rendre(200, page("C'est créé", "<p>Tu peux fermer cet onglet et revenir dans la fenêtre de HUD.</p>"));
+          (cree) => {
+            res.once("close", () => finir(() => resolve(cree)));
+            // L'étape d'après s'enchaîne dans le même onglet : choisir le dépôt.
+            res.writeHead(302, { location: pageInstallation(cree.app), "cache-control": "no-store", "referrer-policy": "no-referrer", connection: "close" });
+            res.end();
           },
           (e: Error) => {
             res.once("close", () => finir(() => reject(e)));
@@ -179,7 +185,7 @@ export class Github {
     });
   }
 
-  private async convertir(code: string): Promise<App> {
+  private async convertir(code: string): Promise<{ app: App; cle: string }> {
     const r = await this.f(`${API}/app-manifests/${encodeURIComponent(code)}/conversions`, {
       method: "POST",
       headers: { accept: "application/vnd.github+json", "user-agent": "HUD" },
@@ -187,91 +193,29 @@ export class Github {
       signal: avecDelai(),
     });
     if (!r.ok) throw new Error(`GitHub n'a pas créé l'app (${r.status})`);
-    // Seuls ces champs sont repris : clé privée, secret client et secret de webhook sont jetés avec la réponse.
-    const o = (await r.json()) as { id?: unknown; slug?: unknown; client_id?: unknown; owner?: { login?: unknown; type?: unknown } | null };
+    // Seuls ces champs sont repris : secret client et secret de webhook sont jetés avec la réponse.
+    const o = (await r.json()) as { pem?: unknown; id?: unknown; slug?: unknown; client_id?: unknown; owner?: { login?: unknown; type?: unknown } | null };
     if (o.owner?.type !== undefined && o.owner.type !== "User") throw new Error("l'app a été créée dans une organisation : il faut ton compte personnel");
     const app = lireApp({ id: o.id, slug: o.slug, client_id: o.client_id, owner: o.owner?.login });
-    if (!app) throw new Error("GitHub a rendu une app incomplète");
-    return app;
+    const cle = lireCle(o.pem);
+    if (!app || !cle) throw new Error("GitHub a rendu une app incomplète");
+    return { app, cle };
   }
 
-  // ── le code, puis le jeton ──
-
-  /** Demande un code. `inactif` : la case « Enable Device Flow » de l'app n'est pas cochée. */
-  async demanderCode(app: Client, signal?: AbortSignal): Promise<Code | "inactif"> {
-    const o = await this.poster(DEMANDE_CODE, { client_id: app.client_id }, signal);
-    if (o.error === "device_flow_disabled") return "inactif";
-    if (typeof o.error === "string") throw new Error(`GitHub refuse de donner un code (${o.error})`);
-    const { device_code, user_code, interval, expires_in } = o;
-    if (typeof device_code !== "string" || typeof user_code !== "string" || !/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/.test(user_code)) throw new Error("GitHub a rendu un code illisible");
-    return { appareil: device_code, code: user_code, intervalle: entier(interval) ? interval : 5, duree: entier(expires_in) ? Math.min(expires_in, 900) : 900 };
-  }
-
-  /** Attend que l'humain ait tapé le code ; `null` s'il a expiré ou été refusé. */
-  async attendreJetons(app: Client, c: Code, signal: AbortSignal, dormir: (ms: number, s: AbortSignal) => Promise<void> = pause, maintenant: () => number = Date.now): Promise<Jetons | "expire" | "refuse"> {
-    const fin = maintenant() + c.duree * 1000;
-    let pas = c.intervalle;
-    while (maintenant() < fin) {
-      await dormir(pas * 1000, signal);
-      let o: Record<string, unknown>;
-      try {
-        o = await this.poster(DEMANDE_JETON, { client_id: app.client_id, device_code: c.appareil, grant_type: "urn:ietf:params:oauth:grant-type:device_code" }, signal);
-      } catch (e) {
-        // Une coupure de réseau n'annule pas un code encore bon : on redemande au pas suivant.
-        if (signal.aborted) throw e;
-        continue;
-      }
-      if (typeof o.access_token === "string" && o.access_token) return { acces: o.access_token, renouvellement: typeof o.refresh_token === "string" && o.refresh_token ? o.refresh_token : null };
-      if (o.error === "authorization_pending") continue;
-      if (o.error === "slow_down") {
-        pas = entier(o.interval) && o.interval > pas ? o.interval : pas + 5;
-        continue;
-      }
-      if (o.error === "expired_token") return "expire";
-      if (o.error === "access_denied") return "refuse";
-      throw new Error(`GitHub refuse le code (${String(o.error ?? "sans raison dite")})`);
-    }
-    return "expire";
-  }
-
-  // ── reprendre une app déjà créée ──
+  // ── le lien : l'app, son installation, son dépôt ──
 
   /**
-   * L'identité d'une app dont l'humain n'a donné que l'identifiant public. Le jeton vient de cette app : GitHub ne
-   * liste que ses installations à elle. Elle n'est reprise que si GitHub la dit à lui : le propriétaire d'une app
-   * peut en ouvrir l'accès, celle d'un autre ne reçoit donc rien. Sans réponse claire, c'est non.
-   */
-  async identifier(client: string, jeton: string): Promise<{ ok: true; app: App } | { ok: false; raison: string; ouvrir: string | null; installer?: true }> {
-    const non = (raison: string, ouvrir: string | null = null) => ({ ok: false as const, raison, ouvrir });
-    const moi = String((await this.json("/user", jeton)).login ?? "");
-    const i = await this.json("/user/installations?per_page=100", jeton);
-    const inst = (Array.isArray(i.installations) ? i.installations : []) as { app_id?: unknown; app_slug?: unknown }[];
-    if (inst.length === 0) return { ...non("Ton app n'est installée nulle part.", PAGE_MES_APPS), installer: true };
-    if (inst.length > 1) return non(`L'app est installée à ${inst.length} endroits : un seul est admis.`, "https://github.com/settings/installations");
-    const { app_id, app_slug } = inst[0]!;
-    if (!entier(app_id) || typeof app_slug !== "string" || !SLUG.test(app_slug)) return non("GitHub a rendu une installation illisible.");
-    const r = await this.lire(`/apps/${app_slug}`, jeton);
-    if (!r.ok) return non(`GitHub ne dit pas à qui est « ${app_slug} » (${r.status}). Laisse HUD créer son app.`, PAGE_MES_APPS);
-    const a = (await r.json()) as { id?: unknown; client_id?: unknown; owner?: { login?: unknown; type?: unknown } | null };
-    if (a.id !== app_id || a.client_id !== client) return non("L'app rendue par GitHub n'est pas celle de cet identifiant.");
-    if (a.owner?.type !== "User" || String(a.owner.login ?? "").toLowerCase() !== moi.toLowerCase()) return non(`« ${app_slug} » n'est pas une app de ton compte ${moi}. Désinstalle-la.`, "https://github.com/settings/installations");
-    const app = lireApp({ id: app_id, slug: app_slug, client_id: client, owner: a.owner.login });
-    return app ? { ok: true, app } : non("GitHub a rendu une app incomplète.");
-  }
-
-  // ── la portée réelle du jeton ──
-
-  /**
-   * Où ce jeton ouvre-t-il vraiment ? Un seul dépôt, privé, pas une copie, sur le compte de l'app, avec le seul
+   * Où cette app ouvre-t-elle vraiment ? Un seul dépôt, privé, pas une copie, sur le compte de l'app, avec le seul
    * droit d'écrire le contenu. Tout autre cas est rendu avec sa raison ; `ouvrir` mène là où l'humain le corrige.
+   * `refuse` juge le dépôt d'après son dernier commit. Se lit par un jeton sans droit d'écrire, rendu aussitôt.
    */
-  async portee(app: App, jeton: string): Promise<{ ok: true; depot: Depot } | { ok: false; raison: string; ouvrir: string | null; droits?: true }> {
+  async lien(app: App, cle: string, refuse: (depot: Depot, tete: string | null) => string | null = () => null): Promise<Lien> {
     const non = (raison: string, ouvrir: string | null = null) => ({ ok: false as const, raison, ouvrir });
-    const moi = await this.json("/user", jeton);
-    if (String(moi.login ?? "").toLowerCase() !== app.owner.toLowerCase()) return non(`Le code a été validé par le compte ${String(moi.login ?? "?")}, pas par ${app.owner}.`);
-    const i = await this.json("/user/installations?per_page=100", jeton);
-    const inst = (Array.isArray(i.installations) ? i.installations : []) as { id?: unknown; app_id?: unknown; account?: { login?: unknown }; repository_selection?: unknown; permissions?: Record<string, unknown>; suspended_at?: unknown }[];
-    if (inst.length === 0) return non("Il reste à choisir le dépôt privé où partira la sauvegarde.", pageInstallation(app));
+    const a = await this.app(app, cle, "/app");
+    if (a.id !== app.id) return non("L'app rendue par GitHub n'est pas celle de HUD.");
+    const l = await this.app(app, cle, "/app/installations?per_page=100");
+    const inst = (Array.isArray(l) ? l : []) as { id?: unknown; app_id?: unknown; account?: { login?: unknown }; repository_selection?: unknown; permissions?: Record<string, unknown>; suspended_at?: unknown }[];
+    if (inst.length === 0) return { ...non("Il reste à choisir le dépôt privé où partira la sauvegarde.", pageInstallation(app)), absente: true };
     if (inst.length > 1) return non(`L'app est installée à ${inst.length} endroits : un seul est admis.`, "https://github.com/settings/installations");
     const un = inst[0]!;
     if (!entier(un.id) || un.app_id !== app.id) return non("L'installation rendue par GitHub n'est pas celle de l'app de HUD.");
@@ -282,7 +226,27 @@ export class Github {
     if (un.permissions?.contents !== "write" || droits.some(([k, v]) => !(k === "contents" && v === "write") && !(k === "metadata" && v === "read")))
       return { ...non("L'app n'a pas exactement le droit prévu : écrire le contenu du dépôt, rien d'autre.", pageReglagesApp(app) + "/permissions"), droits: true };
     if (un.repository_selection !== "selected") return non("L'app a accès à tous tes dépôts : choisis-en un seul.", regler);
-    const l = await this.json(`/user/installations/${un.id}/repositories?per_page=100`, jeton);
+    const jeton = await this.jeton(app, cle, un.id, { permissions: { contents: "read", metadata: "read" } });
+    try {
+      const r = await this.depotSeul(app, jeton, regler);
+      if (!r.ok) return r;
+      const pris = await this.teteDistante(r.depot, jeton).then((t) => refuse(r.depot, t), (e: Error) => (e instanceof DepotPris ? "Ce dépôt sert déjà à autre chose : choisis-en un vide." : Promise.reject(e)));
+      return pris ? non(pris, regler) : { ...r, installation: un.id };
+    } finally {
+      // Sans confirmation, il s'éteint seul dans l'heure et ne sait que lire : rien à demander à l'humain.
+      await this.demander("/installation/token", jeton, "DELETE").catch(() => null);
+    }
+  }
+
+  private async jeton(app: App, cle: string, installation: number, portee: object): Promise<string> {
+    const o = await this.app(app, cle, `/app/installations/${installation}/access_tokens`, "POST", portee);
+    if (typeof o.token !== "string" || !/^[\x21-\x7e]+$/.test(o.token)) throw new Error("GitHub n'a pas rendu d'accès lisible");
+    return o.token;
+  }
+
+  private async depotSeul(app: App, jeton: string, regler: string): Promise<{ ok: true; depot: Depot } | { ok: false; raison: string; ouvrir: string | null }> {
+    const non = (raison: string, ouvrir: string | null = null) => ({ ok: false as const, raison, ouvrir });
+    const l = await this.json("/installation/repositories?per_page=100", jeton);
     const depots = (Array.isArray(l.repositories) ? l.repositories : []) as unknown[];
     if (l.total_count !== 1 || depots.length !== 1) return non(`L'app a accès à ${String(l.total_count ?? depots.length)} dépôts : un seul est admis.`, regler);
     const vu = lireDepot(depots[0]);
@@ -298,10 +262,26 @@ export class Github {
     return { ok: true, depot };
   }
 
+  /**
+   * Juste avant la poussée, par l'accès déjà ouvert : c'est toujours ce dépôt, sous ce nom, privé, et lui seul.
+   * Rend ce qui a changé, ou `null`. Il a pu être rendu public pendant que l'humain lisait l'écran.
+   */
+  async changeDepuis(app: App, depot: Depot, installation: number, acces: string): Promise<{ raison: string; ouvrir: string | null } | null> {
+    const r = await this.depotSeul(app, acces, pageInstallee(installation));
+    if (!r.ok) return r;
+    if (r.depot.id === depot.id && r.depot.full_name === depot.full_name) return null;
+    return { raison: `Le dépôt a changé pendant l'envoi : c'est maintenant ${r.depot.full_name}. Recommence pour le voir.`, ouvrir: null };
+  }
+
+  /** L'accès d'un envoi : écrire dans ce dépôt, lui seul, une heure au plus. */
+  ouvrirAcces(app: App, cle: string, installation: number, depot: Depot): Promise<string> {
+    return this.jeton(app, cle, installation, { repository_ids: [depot.id], permissions: { contents: "write", metadata: "read" } });
+  }
+
   /** Le dernier commit de la branche de sauvegarde ; `null` si elle n'existe pas encore. */
   async teteDistante(depot: Depot, jeton: string): Promise<string | null> {
     const chemin = `/repositories/${depot.id}/branches?per_page=100`;
-    const r = await this.lire(chemin, jeton);
+    const r = await this.demander(chemin, jeton);
     if (r.status === 409) return null; // GitHub dit ainsi d'un dépôt qu'il est vide
     if (!r.ok) throw new Error(`GitHub répond ${r.status} en lisant les branches du dépôt`);
     const b = (await r.json()) as { name?: unknown; commit?: { sha?: unknown } }[];
@@ -309,55 +289,40 @@ export class Github {
     if (b.length === 0) return null;
     const main = b.find((x) => x.name === "main");
     // D'autres branches sans la nôtre : ce dépôt sert à autre chose.
-    if (!main) throw new Error("le dépôt contient déjà autre chose que la sauvegarde");
+    if (!main) throw new DepotPris("le dépôt contient déjà autre chose que la sauvegarde");
     if (typeof main.commit?.sha !== "string") throw new Error("GitHub a rendu une branche illisible");
     return main.commit.sha;
   }
 
-  // ── la fin des jetons ──
+  // ── la fin de l'accès ──
 
-  /**
-   * Révoque les deux jetons et le vérifie : celui d'accès doit être refusé (401), celui de renouvellement ne doit
-   * plus rien donner. `false` : pas confirmé, l'humain doit le savoir.
-   */
-  async revoquer(app: Client, j: Jetons, dormir: (ms: number) => Promise<void> = pause): Promise<boolean> {
-    const eteindre = async (x: Jetons): Promise<boolean> => {
-      const jetons = [x.acces, ...(x.renouvellement ? [x.renouvellement] : [])];
-      for (let essai = 0; essai < 6; essai++) {
-        if (essai) await dormir(essai * 1000);
-        try {
-          // Une seule demande acceptée suffit ; ensuite on ne fait que vérifier, GitHub l'applique avec un délai.
-          if (!demande) {
-            const r = await this.f(`${API}/credentials/revoke`, {
-              method: "POST",
-              headers: { accept: "application/vnd.github+json", "content-type": "application/json", "x-github-api-version": "2022-11-28", "user-agent": "HUD" },
-              body: JSON.stringify({ credentials: jetons }),
-              redirect: "error",
-              signal: avecDelai(),
-            });
-            demande = r.status === 202;
-          }
-          if ((await this.lire("/user", x.acces)).status === 401) return true;
-        } catch {
-          // Réseau coupé : on réessaie, et sans confirmation on rend « pas confirmé ».
-        }
+  /** Éteint l'accès et le vérifie : GitHub doit le refuser (401). `false` : pas confirmé, l'humain doit le savoir. */
+  async revoquer(acces: string, dormir: (ms: number) => Promise<void> = pause): Promise<boolean> {
+    for (let essai = 0; essai < 6; essai++) {
+      if (essai) await dormir(essai * 1000);
+      try {
+        // Déjà éteint, la demande est refusée elle aussi : c'est la lecture qui fait foi.
+        await this.demander("/installation/token", acces, "DELETE");
+        if ((await this.demander("/installation/repositories?per_page=1", acces)).status === 401) return true;
+      } catch {
+        // Réseau coupé : on réessaie, et sans confirmation on rend « pas confirmé ».
       }
-      return false;
-    };
-    let demande = false;
-    if (!(await eteindre(j))) return false;
-    if (!j.renouvellement) return true;
-    try {
-      const o = await this.poster(DEMANDE_JETON, { client_id: app.client_id, grant_type: "refresh_token", refresh_token: j.renouvellement });
-      if (typeof o.access_token !== "string") return o.error === "bad_refresh_token";
-      // Il vivait encore : ce qu'il vient de donner est éteint à son tour, mais on ne prétend pas que tout est net.
-      demande = false;
-      await eteindre({ acces: o.access_token, renouvellement: typeof o.refresh_token === "string" ? o.refresh_token : null });
-      return false;
-    } catch {
-      return false;
     }
+    return false;
   }
+}
+
+async function lu(r: Response, chemin: string): Promise<Record<string, unknown>> {
+  if (!r.ok) throw new Error(`GitHub répond ${r.status} sur ${chemin.split("?")[0]}`);
+  return (await r.json()) as Record<string, unknown>;
+}
+
+/** La preuve signée qu'on est l'app : une minute d'avance pour les horloges, neuf de validité (dix au plus chez GitHub). */
+function preuve(client: string, cle: string, maintenant: number): string {
+  const b = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const t = Math.floor(maintenant);
+  const corps = `${b({ alg: "RS256", typ: "JWT" })}.${b({ iat: t - 60, exp: t + 540, iss: client })}`;
+  return `${corps}.${sign("RSA-SHA256", Buffer.from(corps), cle).toString("base64url")}`;
 }
 
 function avecDelai(signal?: AbortSignal, ms = 30_000): AbortSignal {

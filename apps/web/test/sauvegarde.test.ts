@@ -149,6 +149,13 @@ test("l'en-tête avant tout envoi : lecture, poste sans fenêtre, à relier, fen
   assert.deepEqual(ouverte.bouton, { texte: "Montrer la fenêtre", geste: "ouvrir", plein: false }, "simple : le geste est ailleurs");
 });
 
+test("l'en-tête : une app sans dépôt n'est pas reliée, il reste à le choisir", () => {
+  const t = entete({ ...etat(null), relie: { app: { slug: "s", owner: "moi" }, depot: null } }, 1);
+  assert.equal(t.titre, "GitHub");
+  assert.match(t.detail, /choisir le dépôt privé/);
+  assert.deepEqual(t.bouton, { texte: "Choisir le dépôt", geste: "ouvrir", plein: true });
+});
+
 test("l'en-tête relié : le dépôt, le dernier envoi en gris ; un abandon n'est pas une alerte, un refus si", () => {
   assert.deepEqual(vu(etat(null)), { ton: "neutre", titre: "moi/memoires", detail: "Jamais envoyé.", bouton: { texte: "Envoyer la sauvegarde", geste: "envoyer", plein: true } });
   assert.equal(vu(etat(ecrite(), journal("ok"))).detail, "Dernier envoi hier à 11:00.");

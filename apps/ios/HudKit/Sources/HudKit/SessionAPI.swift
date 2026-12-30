@@ -570,6 +570,7 @@ public struct SessionLog: Sendable {
             "local-command-stdout": "Sortie d'une commande", "local-command-stderr": "Erreur d'une commande",
             "user-prompt-submit-hook": "Hook à l'envoi du message", "task-notification": "Avis d'une tâche de fond",
             "handoff-agent": "Changement d'agent", "auto-compact": "Auto-compactage HUD",
+            "conversation-videe": "Conversation vidée", "harnais-cto": "Harnais du CTO",
         ]
         return known[tag] ?? "Avis de l'app · \(tag)"
     }

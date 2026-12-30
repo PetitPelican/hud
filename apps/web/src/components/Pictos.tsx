@@ -50,21 +50,14 @@ export const M = {
   ouvrir: "M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5",
   arborescence: "M2.6 2.6h4v2.8h-4zM9.4 6.4h4v2.6h-4zM9.4 11h4v2.6h-4zM4.6 5.4v6.9h4.8M4.6 7.7h4.8",
   fermer: D.non,
-  /** Un agent gardé en haut de la liste. */
-  garder: "M4 7.6l4-4 4 4M4 12.4l4-4 4 4",
+  /** Une flèche vers une butée : l'agent monte en tête de la liste. */
+  epingler: "M3.2 2.8h9.6M8 13.4V6.2M4.8 9.2L8 6l3.2 3.2",
   /** Les modèles seulement. Au trait pour ajouter, pleine pour retirer. */
   favori: "M8 1.9l1.85 3.85 4.2.55-3.1 2.95.8 4.2L8 11.4l-3.75 2.05.8-4.2-3.1-2.95 4.2-.55z",
   favorite: "M8 1.9l1.85 3.85 4.2.55-3.1 2.95.8 4.2L8 11.4l-3.75 2.05.8-4.2-3.1-2.95 4.2-.55z",
   monter: "M8 12.8V3.4M4.2 7.2 8 3.4l3.8 3.8",
   descendre: "M8 3.2v9.4M4.2 8.8 8 12.6l3.8-3.8",
 } as const;
-
-/** Le double chevron d'un agent gardé en haut, après son nom. */
-export const Garde = () => (
-  <span role="img" aria-label="Gardé en haut" className="shrink-0 text-muted">
-    <Trait d={M.garder} taille={12} trait={1.6} />
-  </span>
-);
 
 /** L'arc qui tourne : quelqu'un travaille. */
 export const Arc = () => (

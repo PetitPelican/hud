@@ -26,14 +26,18 @@ Pour régler ce moment, **Atelier**, **Agents**, pour tous, pour un rôle ou pou
 - **Inactivité** (« Après inactivité » chez un agent) : résumer aussi quand l'agent n'a rien fait
   depuis un moment.
 
-## Continuer ou repartir de zéro
+## Continuer, compacter ou vider
 
 | Situation | Le mieux |
 |---|---|
 | Même sujet, l'agent suit bien | continuer |
 | Même sujet, conversation très lourde | compacter |
-| Nouveau travail | nouvelle session pour le même agent |
-| Il tourne en rond ou répète une erreur | nouvelle session, avec ce que tu as appris |
+| Nouveau travail | vider la conversation |
+| Il tourne en rond ou répète une erreur | vider la conversation, puis redire la demande avec ce que tu as appris |
 
-Repartir n'efface pas ce que l'agent **sait** : sa mémoire est dans son dossier et il la
-relit au démarrage. Avant de partir, demande-lui : « Note où tu en es et ce qui reste. »
+Un agent se garde : pour changer de sujet, on vide sa conversation, on n'en ouvre pas une autre.
+Jauge Contexte, « Vider la conversation », ou tape `/clear`.
+
+Vider n'efface pas ce que l'agent **sait** : sa mémoire est dans son dossier et il la relit
+aussitôt. Ce qui n'a été que dit est perdu pour lui. Avant de vider, demande-lui : « Note où tu
+en es et ce qui reste. »

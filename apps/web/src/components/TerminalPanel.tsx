@@ -90,21 +90,21 @@ export function TerminalPanel({ session }: { session: SessionSummary }) {
         <div role="tablist" aria-label="Terminaux" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {list.map((t) => (
             <div key={t.id} className={`flex shrink-0 items-center rounded-lg border text-sm ${t.id === active?.id ? "border-muted/40 bg-raised text-ink" : "border-transparent text-muted hover:bg-hover hover:text-ink"}`}>
-              <button role="tab" aria-selected={t.id === active?.id} onClick={() => pickTerminal(session.id, t.id)} className="flex items-center gap-2 py-1.5 pr-1 pl-3">
+              <button role="tab" aria-selected={t.id === active?.id} onClick={() => pickTerminal(session.id, t.id)} className="flex items-center gap-2 py-1.5 pr-1 pl-3 pointer-coarse:min-h-11">
                 <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden className="shrink-0">
                   <path d="M2.5 3.5 6 7l-3.5 3.5M7.5 11h4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 <span>{t.title}</span>
                 {!t.alive && <span className="text-xs text-muted">(fini{t.exitCode !== null ? ` · ${t.exitCode}` : ""})</span>}
               </button>
-              <button onClick={() => void closeTerminal(t.id)} aria-label={`Fermer ${t.title}`} title="Fermer ce terminal" className="mr-1 grid h-6 w-6 place-items-center rounded hover:bg-hover">
+              <button onClick={() => void closeTerminal(t.id)} aria-label={`Fermer ${t.title}`} title="Fermer ce terminal" className="mr-1 grid h-6 w-6 place-items-center rounded hover:bg-hover pointer-coarse:h-11 pointer-coarse:w-11">
                 <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
                   <path d="M2 2l6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               </button>
             </div>
           ))}
-          <button onClick={() => void openTerminal(session.id)} aria-label="Nouveau terminal" title="Nouveau terminal" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
+          <button onClick={() => void openTerminal(session.id)} aria-label="Nouveau terminal" title="Nouveau terminal" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11">
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
               <path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
@@ -113,11 +113,6 @@ export function TerminalPanel({ session }: { session: SessionSummary }) {
         <button onClick={() => setWide(!wide)} aria-pressed={wide} aria-label={wide ? "Réduire le terminal" : "Agrandir le terminal"} title={wide ? "Réduire" : "Agrandir"} className="hidden h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink lg:grid">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
             <path d={wide ? "M6 8H2.5M6 8v3.5M6 8l-4 4M8 6h3.5M8 6V2.5M8 6l4-4" : "M8.5 2h3.5v3.5M12 2 8 6M5.5 12H2V8.5M2 12l4-4"} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-        <button onClick={() => set({ panel: null })} aria-label="Fermer le panneau du terminal" title="Fermer le panneau (les terminaux continuent)" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-            <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
         </button>
       </div>

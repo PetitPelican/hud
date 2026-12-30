@@ -36,7 +36,7 @@ struct SystemSettings: View {
             }
             Section(caption: "État des sessions") {
                 HStack {
-                    Text(busy == 0 ? "\(live.count) session(s) actives, toutes au repos" : "\(busy) session(s) au travail ou en attente sur \(live.count)")
+                    Text(busy == 0 ? Labels.pluriel(live.count, "session active, au repos", "sessions actives, toutes au repos") : Labels.pluriel(busy, "session") + " au travail ou en attente sur \(live.count)")
                     Spacer()
                     Text(busy == 0 ? "Au repos" : "\(busy) en cours").font(.footnote.weight(.semibold)).foregroundStyle(busy == 0 ? Color.muted : Color.amber)
                 }

@@ -1,7 +1,7 @@
 // Les gestes de l'humain sur la todo : des blocs entiers déplacés, une case changée, une ligne ajoutée. Jamais un texte
 // réécrit. Et leur « Annuler », qui défait ce que le geste a fait sans toucher à ce que l'agent a écrit depuis.
 import type { TodoGeste } from "../../../packages/protocol/src/todo.ts";
-import { CASE, ligne, TRACE, lireTodo, titreDe, type Ligne, type Rang, type Tache, type Todo } from "./todo-lecture.ts";
+import { CASE, estSommeil, ligne, TRACE, lireTodo, titreDe, type Ligne, type Rang, type Tache, type Todo } from "./todo-lecture.ts";
 
 /** Un geste impossible : rien n'est écrit, et la raison se dit à l'écran. */
 export class Refus extends Error {}
@@ -135,7 +135,7 @@ function deplacer(todo: Todo, lignes: Ligne[], cle: string, avant: string | null
 export type Fait = { lignes: Ligne[]; retire?: Ligne[]; cle?: string; dit: string; note: string };
 
 /** Ce qu'un geste fait du fichier lu à l'instant : les lignes neuves, ce qui part aux archives, et ce qu'on en dit. */
-export function appliquer(todo: Todo, geste: TodoGeste): Fait {
+export function appliquer(todo: Todo, geste: Exclude<TodoGeste, { type: "reprendre" }>): Fait {
   const lignes = [...todo.lignes];
   const nom = (cle: string) => rang(todo, cle).vue.t;
   /** La clé qu'a le rang déplacé une fois écrit : sa trace la change. */
@@ -206,6 +206,44 @@ export function appliquer(todo: Todo, geste: TodoGeste): Fait {
 }
 
 export const texteDe = ecris;
+
+// ── Reprendre du sommeil ────────────────────────────────────────────────
+
+/** Sans le retrait de sa première ligne : une sous-tâche endormie seule revient au premier rang, pas sous la voisine. */
+function aplat(textes: string[]): string[] {
+  const marge = /^\s*/.exec(textes[0] ?? "")![0].length;
+  return textes.map((t) => t.slice(Math.min(marge, /^\s*/.exec(t)![0].length)));
+}
+/** Ce qui fait qu'un bloc est « le même » : son texte, la trace de déplacement et la marque d'une case ouverte à part. */
+const identite = (textes: string[]) => aplat(textes).map((t) => t.replace(CASE, (tout) => tout.replace(/\[[ >~]\]/, "[ ]").replace("[X]", "[x]")).replace(TRACE, "").trimEnd()).join("\n");
+
+/**
+ * La todo avec le bloc endormi remis à la suite ; `null` : il y est déjà (coupure après la première écriture), rien à
+ * ajouter. Les lignes prennent la fin de ligne de la todo.
+ */
+export function reveiller(todo: Todo, bloc: string[], chantier: number | null): Ligne[] | null {
+  const cherche = identite(bloc);
+  const la = todo.lignes.some((l, k) => (CASE.test(l.t) || titreDe(l.t)) && k + bloc.length <= todo.lignes.length && identite(todo.lignes.slice(k, k + bloc.length).map((x) => x.t)) === cherche);
+  if (la) return null;
+  const neuves = aplat(bloc).map((t) => ligne(t, todo.eol));
+  return todo.lignes.length ? inserer(todo, [...todo.lignes], neuves, chantier, null) : [ligne("# À faire", todo.eol), ligne("", todo.eol), ...neuves];
+}
+
+/** Le fichier du sommeil sans les lignes `i`..`j`, ni le titre du jour s'il ne coiffe plus rien. */
+export function oterDuSommeil(todo: Todo, i: number, j: number): Ligne[] {
+  const out = [...todo.lignes.slice(0, i), ...todo.lignes.slice(j)];
+  let h = i - 1;
+  while (h >= 0 && !estSommeil(titreDe(out[h]!.t)?.texte ?? "")) h--;
+  let suite = h + 1;
+  while (suite < out.length && vide(out[suite])) suite++;
+  const seul = h >= 0 && (suite === out.length || estSommeil(titreDe(out[suite]!.t)?.texte ?? ""));
+  if (seul) out.splice(h, suite - h);
+  // Pas de lignes vides en double ni en queue là où le bloc était.
+  let k = Math.min(seul ? h : i, out.length);
+  while (k > 0 && k < out.length && vide(out[k]) && vide(out[k - 1])) out.splice(k, 1);
+  if (k >= out.length) while (out.length && vide(out[out.length - 1])) out.pop();
+  return out;
+}
 
 // ── Annuler ─────────────────────────────────────────────────────────────
 

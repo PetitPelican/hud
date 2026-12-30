@@ -1,9 +1,9 @@
 // L'envoi de la sauvegarde, du premier écran à la fin du jeton. Il tourne dans son propre processus, dans sa
 // propre fenêtre : le service l'ouvre sans rien lui dire, et tout est relu ici. Une demande forgée n'obtient donc
-// qu'une fenêtre, où rien ne part sans que l'humain tape un code sur GitHub.
+// qu'une fenêtre, où rien ne part sans que l'humain clique « Envoyer » devant ce qui part.
 //
 // Ce module ne connaît ni la fenêtre réelle, ni le réseau, ni le paquet : il s'essaie avec des faux.
-import { type App, adresseGit, type Client, lireClient, PAGE_MES_APPS, pageDepot, type Code, type Depot, type Github, type Jetons, PAGE_AUTORISATIONS, PAGE_CODE, pageReglagesApp } from "./github.ts";
+import { type App, AppMorte, adresseGit, type Depot, type Github, type Lien, PAGE_NOUVEAU_DEPOT, pageDepot, pageInstallation, pause } from "./github.ts";
 import { raisonDite } from "../../../../packages/protocol/src/index.ts";
 import { type Agent, type Contenu, distantInattendu, horsChoix } from "./depot-local.ts";
 
@@ -15,9 +15,6 @@ export type Ecran = {
   etapes?: string[];
   /** Des lignes « libellé : valeur » : le dépôt, le compte, le nombre de fichiers, l'empreinte. */
   faits?: [string, string][];
-  code?: string;
-  /** Ce que l'humain colle : le nom du champ, et à quoi ressemble la réponse. */
-  champ?: { nom: string; exemple: string };
   /** Une mise en garde, toujours visible. */
   garde?: string;
   /** La liste de ce qui part, repliée. */
@@ -35,16 +32,14 @@ export type Fenetre = {
    * Un clic que personne n'attend est perdu : il ne vaut jamais accord pour l'écran suivant.
    */
   clic: (arret?: AbortSignal) => Promise<string>;
-  /** Ce que portait le champ de l'écran au dernier clic. */
-  saisie: () => string;
   /** Levé quand l'humain ferme la fenêtre. */
   signal: AbortSignal;
   /** Laisse la fenêtre ouverte jusqu'à ce que l'humain la ferme. */
   finir: () => Promise<void>;
 };
 
-/** Ce qui est gardé entre deux envois : quelle app, quel dépôt. Aucun secret. */
-export type Reglage = { app: App | null; depot: Depot | null };
+/** Ce qui est gardé entre deux envois : quelle app, sa clé (chiffrée par Windows sur le disque), quel dépôt. */
+export type Reglage = { app: App | null; cle: string | null; depot: Depot | null };
 
 /** Le compte rendu du dernier geste, lu par l'écran. `revoque` : `null` tant que le jeton vit, `false` s'il n'est pas confirmé éteint. */
 export type Trace = {
@@ -63,8 +58,8 @@ export type Deps = {
   fenetre: Fenetre;
   github: Github;
   ouvrir: (url: string) => void;
-  lireReglage: () => Reglage;
-  ecrireReglage: (r: Reglage) => void;
+  lireReglage: () => Promise<Reglage>;
+  ecrireReglage: (r: Reglage) => Promise<void>;
   tracer: (t: Omit<Trace, "quand">) => void;
   /** Pourquoi le paquet de ce poste ne peut pas faire cet envoi, ou `null`. */
   paquetRefuse: () => string | null;
@@ -85,8 +80,9 @@ export type Deps = {
   dormir?: (ms: number, s?: AbortSignal) => Promise<void>;
 };
 
-export const GARDE_CODE = "Un code vu dans une conversation, un terminal ou un message est un piège : ne le tape pas.";
 const ANNULER: Bouton = { id: "annuler", texte: "Annuler" };
+/** Entre deux regards sur GitHub, pendant que l'humain y choisit son dépôt. */
+const PAS_MS = 3000;
 const FERMER: Bouton = { id: "fermer", texte: "Fermer", principal: true };
 
 /** L'humain a fermé la fenêtre ou annulé. */
@@ -101,6 +97,8 @@ class Arret extends Error {
 }
 
 const nombre = (n: number, mot: string) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+/** « moi/memoires », depuis son adresse git. */
+const nomDe = (url: string) => url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
 export const courte = (arbre: string) => arbre.slice(0, 12);
 
 /** Tous les agents, sans rien déplier ; deux du même nom se distinguent par leur dossier. */
@@ -122,27 +120,15 @@ export async function parcours(d: Deps): Promise<void> {
     if (id === "annuler" || id === "fermer") throw new Abandon();
     return id;
   };
-  /** Un écran qui envoie faire un geste sur GitHub : une fois la page ouverte, « C'est fait » devient le bouton principal. */
-  const faireAilleurs = async (e: Ecran, url: string) => {
-    let ouverte = false;
-    for (;;) {
-      const ouvrir = { id: "ouvrir", texte: ouverte ? "Rouvrir GitHub" : "Ouvrir GitHub", principal: !ouverte };
-      const fait = { id: "fait", texte: "C'est fait", principal: ouverte };
-      if ((await choix({ ...e, boutons: ouverte ? [fait, ouvrir, ANNULER] : [ouvrir, fait, ANNULER] })) !== "ouvrir") return;
-      d.ouvrir(url);
-      ouverte = true;
-    }
-  };
   /** Rien ne part qui ne soit coché : un agent retiré du choix a pu rester dans une préparation plus ancienne. */
   const verifier = (c: Contenu) => {
     const intrus = horsChoix(c.agents, d.lireChoix());
     if (intrus.length) throw new Arret(`${intrus.length > 1 ? "Des agents partiraient sans être cochés" : "Un agent partirait sans être coché"} : ${intrus.join(", ")}. Dans HUD, clique de nouveau « Envoyer la sauvegarde ».`);
   };
 
-  let jetons: Jetons | null = null;
+  /** L'accès de cet envoi : il vit ici, le temps de l'envoi. */
+  let acces: string | null = null;
   let app: App | null = null;
-  /** L'app qui a donné le jeton : connue avant `app` quand l'humain reprend la sienne. */
-  let client: Client | null = null;
   let depot: Depot | null = null;
   let contenu: Contenu | null = null;
   let fin: { etat: Trace["etat"]; raison: string | null } = { etat: "abandonne", raison: null };
@@ -151,102 +137,77 @@ export async function parcours(d: Deps): Promise<void> {
   /** Rien n'a pu arriver chez GitHub : on s'est arrêté avant la poussée. */
   let sur = true;
 
-  /** L'app que l'humain avait déjà : GitHub dit laquelle c'est une fois le code tapé, et seule la sienne est gardée. */
-  const reprendre = async (c: Client, acces: string): Promise<App> => {
-    for (;;) {
-      f.montrer({ titre: "Vérification de ton app", occupe: true });
-      const r = await gh.identifier(c.client_id, acces);
-      if (r.ok) {
-        d.ecrireReglage({ app: r.app, depot: null });
-        return r.app;
-      }
-      if (!r.installer) throw new Arret(r.raison, r.ouvrir);
-      await faireAilleurs({ titre: "Installe ton app", texte: [r.raison], etapes: ["Ouvre ton app avec « Edit », puis « Install App ».", "Coche « Only select repositories » et choisis le dépôt privé de la sauvegarde.", "Clique « Install »."] }, PAGE_MES_APPS);
-    }
-  };
+  /** Le dépôt choisi doit être à la sauvegarde : vide, ou laissé là par ce poste. */
+  const refuse = (x: Depot, tete: string | null) => distantInattendu(tete, d.dernierEnvoye(), adresseGit(x), d.lireTentes(adresseGit(x)));
 
   try {
     const vieux = d.paquetRefuse();
     if (vieux) throw new Arret(vieux);
-    // Le dernier envoi est resté sans réponse : ce qui part ne se prépare qu'après avoir relu GitHub, donc après le code.
+    // Le dernier envoi est resté sans réponse : ce qui part ne se prépare qu'après avoir relu GitHub.
     const relire = d.sansReponse();
     contenu = relire ? null : await d.lireContenu();
-    const reglage = d.lireReglage();
+    const reglage = await d.lireReglage();
+    let cle = reglage.cle;
+    app = cle ? reglage.app : null;
+    depot = app ? reglage.depot : null;
     // Pas encore relié : une préparation d'avant, qui ne suit plus le choix, n'empêche pas de se connecter.
-    if (!reglage.app && contenu && horsChoix(contenu.agents, d.lireChoix()).length) contenu = null;
-    if (!relire && (!contenu || contenu.fichiers.length === 0 || d.lireChoix().length === 0)) {
-      // Relier d'abord, choisir ensuite : sans rien à envoyer, aucun code à taper, aucun accès ouvert.
-      if (reglage.app) throw new Arret("Rien n'est préparé. Dans HUD, choisis les agents à sauvegarder, puis « Envoyer la sauvegarde ».");
-      const r = await relier(d, choix, null);
-      let revoque: boolean | null = null;
-      if ("id" in r) {
-        app = r;
-        while ((await gh.demanderCode(app, f.signal)) === "inactif") await cocher(app, faireAilleurs);
-      } else {
-        // Une app déjà créée ne se reconnaît qu'avec un code : l'accès sert à cela, puis il est retiré.
-        client = r;
-        jetons = await obtenir(d, choix, faireAilleurs, r, () => []);
-        d.tracer({ etat: "en-cours", raison: null, depot: null, jeton: true, revoque: null });
-        app = await reprendre(r, jetons.acces);
-        f.montrer({ titre: "Fermeture de l'accès", texte: ["HUD retire l'accès qu'il vient d'utiliser."], occupe: true });
-        revoque = await gh.revoquer(r, jetons, d.dormir);
-        jetons = null;
-        // Rien n'a été envoyé, et rien n'a raté : la trace ne garde que la fin de l'accès.
-        d.tracer({ etat: "abandonne", raison: null, depot: null, jeton: true, revoque });
-      }
-      const relie: Ecran = { titre: "HUD est relié à GitHub", texte: ["Dans HUD, choisis les agents à sauvegarder, puis « Envoyer la sauvegarde »."], faits: [["App", app.slug], ["Compte", app.owner]], ton: "ok" };
-      if (revoque !== false) {
-        f.montrer({ ...relie, boutons: [FERMER] });
-        return await f.finir();
-      }
-      f.montrer({ ...relie, ...accesOuvert(app.slug) });
-      // Fermer n'est pas abandonner : la trace garde que l'accès n'est pas confirmé éteint.
-      while ((await f.clic().catch(() => "fermer")) === "ouvrir") d.ouvrir(PAGE_AUTORISATIONS);
-      return;
-    }
+    if (!depot && contenu && horsChoix(contenu.agents, d.lireChoix()).length) contenu = null;
+    const vide = !relire && (!contenu || contenu.fichiers.length === 0 || d.lireChoix().length === 0);
+    if (vide && depot) throw new Arret("Rien n'est préparé. Dans HUD, choisis les agents à sauvegarder, puis « Envoyer la sauvegarde ».");
+    if (vide) contenu = null;
     if (contenu) verifier(contenu);
-    app = reglage.app;
-    depot = reglage.depot;
     const ou = (): [string, string][] => [["Dépôt", depot?.full_name ?? "à choisir sur GitHub"], ...(app ? ([["Compte", app.owner]] as [string, string][]) : [])];
     const faits = (): [string, string][] => [...ou(), ...(contenu ? contient(contenu, "Ce qui part") : [])];
-    // Sous le code, la place manque : les agents ont été nommés à l'écran d'avant.
-    const courts = () => faits().filter(([l]) => l !== "Agents");
 
-    if (!app) {
-      const r = await relier(d, choix, contenu);
-      if ("id" in r) app = r;
-      client = r;
-    } else {
-      client = app;
+    // Déjà relié : l'accord d'abord. Tant que l'humain n'a pas cliqué, rien n'est demandé à GitHub.
+    if (depot)
       await choix({
         titre: "Envoie la sauvegarde",
-        texte: ["GitHub va te demander un code. Il ne sert qu'à cet envoi.", ...(contenu ? [] : ["HUD regarde d'abord où en est ton dépôt, puis te montre ce qui part."])],
+        ...(contenu ? {} : { texte: ["HUD regarde d'abord où en est ton dépôt, puis te montre ce qui part."] }),
         faits: faits(),
         ...(contenu ? { fichiers: contenu.fichiers } : {}),
-        boutons: [{ id: "code", texte: "Obtenir le code", principal: true }, ANNULER],
+        boutons: [{ id: "envoyer", texte: contenu ? "Envoyer" : "Continuer", principal: true }, ANNULER],
       });
+
+    let lien: Extract<Lien, { ok: true }> | null = null;
+    let ancienne = app ? null : reglage.app;
+    while (!lien) {
+      try {
+        if (!app || !cle) {
+          const cree = await creer(d, choix, contenu, ancienne);
+          ({ app, cle } = cree);
+          depot = null;
+          await d.ecrireReglage({ app, cle, depot: null });
+          lien = await choisirDepot(d, app, cle, refuse, true);
+        } else {
+          f.montrer({ titre: "Vérification du dépôt", faits: faits(), occupe: true });
+          const l = await gh.lien(app, cle);
+          lien = l.ok ? l : await choisirDepot(d, app, cle, refuse, false);
+        }
+      } catch (e) {
+        if (!(e instanceof AppMorte)) throw e;
+        // L'app a été supprimée sur GitHub : on en refait une, l'humain le lit d'abord.
+        await choix({ titre: "Relie HUD de nouveau", texte: [e.message], boutons: [{ id: "relier", texte: "Continuer", principal: true }, ANNULER], ton: "attention" });
+        ancienne = app = cle = null;
+      }
     }
 
-    jetons = await obtenir(d, choix, faireAilleurs, client, courts);
-    d.tracer({ etat: "en-cours", raison: null, depot: depot?.full_name ?? null, jeton: true, revoque: null });
-    app ??= await reprendre(client, jetons.acces);
-
+    // Relier d'abord, choisir ensuite : sans rien à envoyer, aucun accès d'écriture n'est ouvert.
+    if (!contenu && !relire) {
+      depot = lien.depot;
+      await d.ecrireReglage({ app: app!, cle: cle!, depot });
+      f.montrer({ titre: "HUD est relié à GitHub", texte: ["Dans HUD, choisis les agents à sauvegarder, puis « Envoyer la sauvegarde »."], faits: ou(), boutons: [FERMER], ton: "ok" });
+      return await f.finir();
+    }
     f.montrer({ titre: "Vérification du dépôt", faits: faits(), occupe: true });
-    let p = await gh.portee(app, jetons.acces);
-    while (!p.ok) {
-      if (!p.ouvrir) throw new Arret(p.raison);
-      if (p.droits)
-        await faireAilleurs({ titre: "Règle le droit de ton app", texte: [p.raison], etapes: ["Dans « Repository permissions », mets « Contents » sur « Read and write », tout le reste sur « No access ».", "Clique « Save changes ».", "Si GitHub le demande, accepte ce droit sur la page de l'installation."] }, p.ouvrir);
-      else await faireAilleurs({ titre: "Choisis un seul dépôt privé", texte: [p.raison], etapes: ["Coche « Only select repositories ».", "Choisis le dépôt de la sauvegarde, puis enregistre."] }, p.ouvrir);
-      f.montrer({ titre: "Vérification du dépôt", occupe: true });
-      p = await gh.portee(app, jetons.acces);
-    }
+    acces = await gh.ouvrirAcces(app!, cle!, lien.installation, lien.depot);
+    d.tracer({ etat: "en-cours", raison: null, depot: lien.depot.full_name, jeton: true, revoque: null });
     // Un dépôt jamais vu, ou un autre que la dernière fois : l'humain le lit avant que quoi que ce soit parte.
     const avant = depot;
-    depot = p.depot;
+    depot = lien.depot;
     const url = adresseGit(depot);
-    const tete = await gh.teteDistante(depot, jetons.acces);
-    const inattendu = distantInattendu(tete, d.dernierEnvoye(), url, d.lireTentes(url));
+    const tete = await gh.teteDistante(depot, acces);
+    const inattendu = refuse(depot, tete);
     if (inattendu) throw new Arret(inattendu, pageDepot(depot));
     if (!contenu) {
       f.montrer({ titre: "Préparation de la sauvegarde", faits: ou(), occupe: true });
@@ -256,11 +217,13 @@ export async function parcours(d: Deps): Promise<void> {
       if (!contenu) throw new Arret("Rien n'est préparé. Dans HUD, choisis les agents à sauvegarder, puis « Envoyer la sauvegarde ».");
       verifier(contenu);
     }
-    if (relire || avant?.id !== depot.id) {
-      const change = avant && avant.id !== depot.id;
+    // Le journal du paquet fait foi sur la dernière adresse : le réglage, lui, a pu être remplacé en entier.
+    const versAvant = d.dernierEnvoye()?.url ?? (avant ? adresseGit(avant) : null);
+    const change = versAvant !== null && versAvant !== url;
+    if (relire || change || avant?.id !== depot.id || avant.full_name !== depot.full_name) {
       await choix({
         titre: change ? "Le dépôt a changé" : avant ? "Voici ce qui part" : "C'est bien ce dépôt ?",
-        texte: [...(change ? [`La dernière fois, la sauvegarde partait dans ${avant.full_name}.`] : []), "Ce qui est envoyé reste dans l'historique du dépôt."],
+        texte: [...(change ? [`La dernière fois, la sauvegarde partait dans ${nomDe(versAvant)}.`] : []), "Ce qui est envoyé reste dans l'historique du dépôt."],
         faits: faits(),
         fichiers: contenu.fichiers,
         boutons: [{ id: "envoyer", texte: "Envoyer", principal: true }, ANNULER],
@@ -272,13 +235,18 @@ export async function parcours(d: Deps): Promise<void> {
     const encore = await d.lireContenu();
     if (encore?.arbre !== contenu.arbre || encore.commit !== contenu.commit) throw new Arret("La sauvegarde a changé pendant l'envoi. Recommence pour voir ce qui part.");
     verifier(encore);
+    await d.ecrireReglage({ app: app!, cle: cle!, depot });
+    // Relu après l'écriture : chiffrer la clé prend une seconde, et fermer pendant ce temps vaut encore abandon.
     if (f.signal.aborted) throw new Abandon();
-    d.ecrireReglage({ app, depot });
     f.montrer({ titre: "Envoi en cours", faits: faits(), occupe: true });
+    // Le dépôt a pu être rendu public, renommé ou donné depuis le dernier clic : relu maintenant, ou rien ne part.
+    const bouge = await gh.changeDepuis(app!, depot, lien.installation, acces);
+    if (bouge) throw new Arret(bouge.raison, bouge.ouvrir ?? pageDepot(depot));
+    if (f.signal.aborted) throw new Abandon();
     d.noterTente(url, contenu.commit);
     parti = true;
     sur = false;
-    const r = await d.pousser(url, contenu.arbre, jetons.acces);
+    const r = await d.pousser(url, contenu.arbre, acces);
     sur = r.pousse === false;
     fin = r.etat === "a_voir" ? { etat: "erreur", raison: r.raison } : { etat: r.etat, raison: r.raison };
   } catch (e) {
@@ -287,9 +255,9 @@ export async function parcours(d: Deps): Promise<void> {
   }
 
   // Une réponse perdue n'est pas un envoi perdu : tant que l'accès vit, GitHub dit lui-même s'il a reçu ce commit.
-  if (parti && jetons && depot && contenu && fin.etat !== "ok" && fin.etat !== "rien") {
+  if (parti && acces && depot && contenu && fin.etat !== "ok" && fin.etat !== "rien") {
     f.montrer({ titre: "Vérification de l'arrivée", texte: ["HUD regarde si la sauvegarde est bien dans ton dépôt."], occupe: true });
-    const tete = await gh.teteDistante(depot, jetons.acces).catch(() => undefined);
+    const tete = await gh.teteDistante(depot, acces).catch(() => undefined);
     if (tete === contenu.commit) fin = { etat: "ok", raison: null };
     // Une connexion coupée passe pour un refus alors que GitHub a pu tout recevoir (rejoué par un agent le 29/12) :
     // sans relecture, seul un arrêt d'avant la poussée est sûr ; le reste est un doute, et le doute se dit.
@@ -300,11 +268,11 @@ export async function parcours(d: Deps): Promise<void> {
 
   // Le jeton meurt dans tous les cas : envoyé, refusé, abandonné ou en erreur.
   let revoque: boolean | null = null;
-  if (jetons && client) {
+  if (acces) {
     f.montrer({ titre: "Fermeture de l'accès", texte: ["HUD retire l'accès qu'il vient d'utiliser."], occupe: true });
-    revoque = await gh.revoquer(client, jetons, d.dormir);
+    revoque = await gh.revoquer(acces, d.dormir);
   }
-  d.tracer({ ...fin, depot: depot?.full_name ?? null, jeton: jetons !== null, revoque });
+  d.tracer({ ...fin, depot: depot?.full_name ?? null, jeton: acces !== null, revoque });
   if (f.signal.aborted) return;
   if (fin.etat === "abandonne" && revoque !== false) return; // annulé : rien à lire, la fenêtre se ferme
   const e = ecranFinal(fin, depot);
@@ -312,27 +280,20 @@ export async function parcours(d: Deps): Promise<void> {
     ...e,
     faits: fin.etat === "ok" && contenu ? contient(contenu, "Ce qui est parti") : [...(depot ? ([["Dépôt", depot.full_name]] as [string, string][]) : []), ...(app ? ([["Compte", app.owner]] as [string, string][]) : [])],
     ...(revoque === false
-      ? { garde: accesOuvert(app?.slug).garde, ton: "attention" as const }
-      : { texte: [...(e.texte ?? []), ...(revoque ? ["L'accès est retiré. GitHub peut t'écrire pour le dire."] : [])] }),
+      ? { garde: "GitHub n'a pas confirmé la fin de l'accès. Il s'éteint seul dans l'heure.", ton: "attention" as const }
+      : { texte: [...(e.texte ?? []), ...(revoque ? ["L'accès est retiré."] : [])] }),
   };
-  const aller = revoque === false ? PAGE_AUTORISATIONS : page;
+  const aller = page;
   if (!aller) {
     f.montrer({ ...montre, boutons: [FERMER] });
     return await f.finir();
   }
   for (;;) {
-    f.montrer({ ...montre, boutons: revoque === false ? accesOuvert().boutons : [FERMER, { id: "ouvrir", texte: depot ? "Voir le dépôt" : "Ouvrir GitHub" }] });
+    f.montrer({ ...montre, boutons: [FERMER, { id: "ouvrir", texte: depot ? "Voir le dépôt" : "Ouvrir GitHub" }] });
     if ((await f.clic().catch(() => "fermer")) !== "ouvrir") return;
     d.ouvrir(aller);
   }
 }
-
-/** GitHub n'a pas confirmé la fin de l'accès : à l'humain de le retirer. */
-const accesOuvert = (slug?: string): { garde: string; ton: "attention"; boutons: Bouton[] } => ({
-  garde: `GitHub n'a pas confirmé la fin de l'accès. Retire ${slug ? `« ${slug} »` : "l'app"} à la main.`,
-  ton: "attention",
-  boutons: [{ id: "ouvrir", texte: "Retirer l'accès", principal: true }, { id: "fermer", texte: "Fermer" }],
-});
 
 const SANS_CONFIRMATION = "On ne sait pas encore si la sauvegarde est arrivée. Le prochain envoi le vérifie d'abord";
 
@@ -354,69 +315,89 @@ export function ecranFinal(fin: { etat: Trace["etat"]; raison: string | null }, 
   }
 }
 
-/** L'app faite à la main : HUD ne peut pas la deviner, l'humain colle son identifiant public. `null` : il préfère en créer une. */
-async function existante(d: Deps, choix: (e: Ecran) => Promise<string>): Promise<Client | null> {
-  let erreur = false;
-  for (;;) {
-    const id = await choix({
-      titre: "Reprends ton app",
-      etapes: ["Sur GitHub, ouvre ton app avec « Edit ».", "Coche « Enable Device Flow », puis « Save changes ».", "Copie « Client ID » et colle-le ici."],
-      champ: { nom: "Client ID", exemple: "Iv23…" },
-      ...(erreur ? { garde: "Ce n'est pas le Client ID d'une GitHub App : il commence par « Iv ». Ne colle jamais un secret ni une clé.", ton: "attention" as const } : {}),
-      boutons: [{ id: "reprendre", texte: "Continuer", principal: true }, { id: "ouvrir", texte: "Ouvrir GitHub" }, { id: "retour", texte: "Retour" }],
-    });
-    if (id === "retour") return null;
-    if (id === "ouvrir") {
-      d.ouvrir(PAGE_MES_APPS);
-      continue;
-    }
-    const client_id = lireClient(d.fenetre.saisie());
-    if (client_id) return { client_id };
-    erreur = true;
-  }
-}
-
-/** La première fois : une app créée par l'humain sur une page déjà remplie, ou celle qu'il a déjà. */
-async function relier(d: Deps, choix: (e: Ecran) => Promise<string>, contenu: Contenu | null): Promise<App | Client> {
-  for (;;) {
-    const r = await creerOuReprendre(d, choix, contenu);
-    if (r) return r;
-  }
-}
-
-async function creerOuReprendre(d: Deps, choix: (e: Ecran) => Promise<string>, contenu: Contenu | null): Promise<App | Client | null> {
-  const DEJA: Bouton = { id: "existante", texte: "J'ai déjà une app" };
-  const geste = await choix({
+/** Une app neuve sur le compte de l'humain, par une page déjà remplie : un seul clic sur GitHub. */
+async function creer(d: Deps, choix: (e: Ecran) => Promise<string>, contenu: Contenu | null, ancienne: App | null): Promise<{ app: App; cle: string }> {
+  await choix({
     titre: "Relie HUD à GitHub",
-    texte: ["À faire une seule fois, avec ton compte personnel."],
-    etapes: ["Ouvre GitHub : la page est déjà remplie.", "Clique « Create GitHub App »."],
+    texte: ["À faire une seule fois, avec ton compte personnel.", ...(ancienne ? [`Ton ancienne app « ${ancienne.slug} » ne servira plus : tu pourras la supprimer sur GitHub.`] : [])],
+    etapes: ["Clique « Create GitHub App » : la page est déjà remplie.", "Choisis le dépôt privé de la sauvegarde."],
     ...(contenu ? { faits: contient(contenu, "Ce qui partira"), fichiers: contenu.fichiers } : {}),
-    boutons: [{ id: "creer", texte: "Ouvrir GitHub", principal: true }, DEJA, ...(contenu ? [] : [ANNULER])], // avec la liste des fichiers, la place manque : la croix annule
+    garde: "La clé de cette app reste sur ce PC. Un programme lancé sous ton compte Windows, agents compris, peut donc lire et écrire ce dépôt sans clic, et une clé copiée marche ailleurs jusqu'à ce que tu la retires. Pour la retirer : sur GitHub, Settings, Developer settings, GitHub Apps, ton app « HUD sauvegarde », puis supprime sa clé.",
+    boutons: [{ id: "creer", texte: "Ouvrir GitHub", principal: true }, ANNULER],
   });
-  if (geste === "existante") return existante(d, choix);
   d.fenetre.montrer({
     titre: "Relie HUD à GitHub",
-    texte: ["HUD continue tout seul dès que c'est fait.", "GitHub dit que le nom est déjà pris ? Rouvre GitHub, HUD en propose un autre."],
+    texte: ["HUD continue tout seul dès que c'est fait."],
     etapes: ["Sur GitHub, clique « Create GitHub App »."],
-    boutons: [{ id: "ouvrir", texte: "Rouvrir GitHub" }, DEJA, ANNULER],
+    garde: "GitHub t'a demandé de te connecter, ou affiche une erreur ? Clique « Rouvrir GitHub » : la page revient, déjà remplie.",
+    boutons: [{ id: "ouvrir", texte: "Rouvrir GitHub" }, ANNULER],
   });
-  let bascule = false;
   const arret = new AbortController();
   let page: string | null = null;
   const ouvrir = (url: string) => d.ouvrir((page = url));
-  const app = await avecAnnulation(d, arret, d.github.creerApp(ouvrir, AbortSignal.any([d.fenetre.signal, arret.signal])), (id) => {
+  return avecAnnulation(d, arret, d.github.creerApp(ouvrir, AbortSignal.any([d.fenetre.signal, arret.signal])), (id) => {
     if (id === "ouvrir" && page) d.ouvrir(page);
-    if (id === "existante") {
-      bascule = true;
-      arret.abort();
-    }
-  }).catch((e: Error) => {
-    if (bascule && !d.fenetre.signal.aborted) return null;
-    throw e;
   });
-  if (!app) return existante(d, choix);
-  d.ecrireReglage({ app, depot: null });
-  return app;
+}
+
+/**
+ * L'humain choisit son dépôt sur GitHub ; HUD regarde jusqu'à ce que ce soit bon, et dit ce qui ne va pas. `ouverte` :
+ * la page de GitHub est déjà devant lui, la création de l'app y mène.
+ */
+async function choisirDepot(d: Deps, app: App, cle: string, refuse: (x: Depot, tete: string | null) => string | null, ouverte: boolean): Promise<Extract<Lien, { ok: true }>> {
+  const dormir = d.dormir ?? pause;
+  let page = pageInstallation(app);
+  let vu: Extract<Lien, { ok: false }> | null = null;
+  let muet = false;
+  let neuf = false;
+  const montrer = () => {
+    const suite = { id: "ouvrir", texte: neuf ? "Choisir le dépôt" : ouverte ? "Rouvrir GitHub" : "Ouvrir GitHub", principal: neuf || !ouverte };
+    d.fenetre.montrer({
+      titre: vu?.droits ? "Règle le droit de ton app" : neuf ? "Crée ton dépôt privé" : "Choisis le dépôt privé",
+      texte: [vu && !vu.absente ? vu.raison : "Vide, et réservé à la sauvegarde.", "HUD continue tout seul dès que c'est fait."],
+      etapes: vu?.droits
+        ? ["Mets « Contents » sur « Read and write », tout le reste sur « No access ».", "Enregistre, puis accepte ce droit si GitHub le demande."]
+        : neuf
+          ? ["Sur GitHub, clique « Create repository » : la page est déjà remplie.", "Reviens ici et clique « Choisir le dépôt »."]
+          : ["Coche « Only select repositories » et choisis un seul dépôt.", vu && !vu.absente ? "Clique « Save »." : "Clique « Install »."],
+      faits: [["Compte", app.owner]],
+      ...(muet ? { garde: "GitHub ne répond pas. HUD réessaie." } : {}),
+      boutons: [suite, ...(neuf || vu?.droits ? [] : [{ id: "neuf", texte: "Créer un dépôt" }]), ANNULER],
+    });
+  };
+  montrer();
+  const arret = new AbortController();
+  const fin = AbortSignal.any([d.fenetre.signal, arret.signal]);
+  const regarder = async () => {
+    for (let morts = 0; ; ) {
+      try {
+        const l = await d.github.lien(app, cle, refuse);
+        if (l.ok) return l;
+        morts = 0;
+        const change = muet || l.raison !== vu?.raison;
+        page = l.ouvrir ?? page;
+        muet = false;
+        // Un autre refus : le dépôt neuf a été choisi, ou le geste d'avant a changé quelque chose.
+        if (change && vu) neuf = false;
+        vu = l;
+        if (change) montrer();
+      } catch (e) {
+        // Une app toute neuve peut mettre quelques secondes à se connaître partout chez GitHub.
+        if (e instanceof AppMorte && ++morts >= 5) throw e;
+        if (!(e instanceof AppMorte) && !muet) {
+          muet = true;
+          montrer();
+        }
+      }
+      await dormir(PAS_MS, fin);
+    }
+  };
+  return avecAnnulation(d, arret, regarder(), (id) => {
+    neuf = id === "neuf";
+    ouverte = true;
+    d.ouvrir(neuf ? PAGE_NOUVEAU_DEPOT : page);
+    montrer();
+  });
 }
 
 /** Attend un travail tout en laissant « Annuler » agir ; les autres boutons sont confiés à `autre`. */
@@ -437,42 +418,5 @@ async function avecAnnulation<T>(d: Deps, arret: AbortController, travail: Promi
     throw arret.signal.aborted || d.fenetre.signal.aborted ? new Abandon() : e;
   } finally {
     fini.abort();
-  }
-}
-
-/** GitHub ne laisse pas une page préremplie cocher cette case : c'est à l'humain. */
-const cocher = (app: App | Client, faireAilleurs: (e: Ecran, url: string) => Promise<void>) =>
-  faireAilleurs(
-    {
-      titre: "Coche une case sur GitHub",
-      texte: ["À faire une seule fois."],
-      etapes: [...("id" in app ? [] : ["Ouvre ton app avec « Edit »."]), "Coche « Enable Device Flow ».", "Clique « Save changes », en bas de la page."],
-      ...("id" in app ? { faits: [["App", app.slug], ["Compte", app.owner]] as [string, string][] } : {}),
-    },
-    "id" in app ? pageReglagesApp(app) : PAGE_MES_APPS,
-  );
-
-async function obtenir(d: Deps, choix: (e: Ecran) => Promise<string>, faireAilleurs: (e: Ecran, url: string) => Promise<void>, app: App | Client, faits: () => [string, string][]): Promise<Jetons> {
-  for (;;) {
-    d.fenetre.montrer({ titre: "Demande du code", faits: faits(), occupe: true });
-    const c: Code | "inactif" = await d.github.demanderCode(app, d.fenetre.signal);
-    if (c === "inactif") {
-      await cocher(app, faireAilleurs);
-      continue;
-    }
-    d.fenetre.montrer({
-      titre: "Tape ce code sur GitHub",
-      texte: [`Page : ${PAGE_CODE.replace("https://", "")}`],
-      code: c.code,
-      garde: GARDE_CODE,
-      faits: faits(),
-      boutons: [{ id: "ouvrir", texte: "Ouvrir GitHub", principal: true }, ANNULER],
-    });
-    const arret = new AbortController();
-    const j = await avecAnnulation(d, arret, d.github.attendreJetons(app, c, AbortSignal.any([d.fenetre.signal, arret.signal]), d.dormir), (id) => {
-      if (id === "ouvrir") d.ouvrir(PAGE_CODE);
-    });
-    if (typeof j === "object") return j;
-    await choix({ titre: j === "expire" ? "Le code a expiré" : "Le code a été refusé sur GitHub", texte: ["Rien n'est parti."], faits: faits(), boutons: [{ id: "code", texte: "Nouveau code", principal: true }, ANNULER], ton: "attention" });
   }
 }

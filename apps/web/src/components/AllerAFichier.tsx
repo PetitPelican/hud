@@ -93,7 +93,7 @@ export function AllerAFichier({ sessionId, fermer }: { sessionId: string; fermer
                 className={`flex w-full items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-left ${n === choisi ? "bg-sel text-ink" : "text-ink/90"}`}
               >
                 <span className="min-w-0 truncate font-medium">{f.name}</span>
-                <span className="min-w-0 shrink-[999] truncate font-mono text-[10px] text-muted">{dir}</span>
+                <span className="min-w-0 shrink-[999] truncate font-mono text-2xs text-muted">{dir}</span>
               </button>
             );
           })}

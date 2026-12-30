@@ -13,14 +13,14 @@
 | La sauvegarde refuse de partir | voir « Ce qu'il faut pour envoyer » dans [Sauvegarder](13-sauvegarder.md) |
 | « Une garde demande ton accord » | lis la raison ; refuse si tu ne la comprends pas |
 | L'agent dit qu'il n'a ni rôle ni mémoire | la session n'est pas ouverte dans son dossier : rouvre-la depuis Atelier, Agents |
-| « aucun Python 3.9 ou plus » | installe Python depuis python.org, puis redémarre l'agent |
+| « aucun Python 3.9 ou plus » | demande au [CTO](18-le-cto.md) : « Installe Python. » ; ou installe-le depuis python.org, puis redémarre l'agent |
 | Aucune modification affichée | le dossier n'est pas suivi par Git : demande à l'agent de l'y ajouter |
 
 ## L'agent se trompe
 
 1. **Dis ce qui est faux**, avec un exemple : « Le total devrait être 120, tu affiches 100. »
 2. **Demande comment il a vérifié.**
-3. **S'il répète l'erreur**, ouvre une nouvelle session et dis ce qui n'a pas marché.
+3. **S'il répète l'erreur**, vide sa conversation (jauge Contexte) et dis ce qui n'a pas marché.
 4. **Si c'est difficile**, passe à un modèle plus puissant pour cette question.
 
 ## L'agent est lent

@@ -164,3 +164,37 @@ export function lireTodo(texte: string): Todo {
   if (m) m.vue.s = "cours";
   return { lignes, bom, eol, taches, chantiers, rangs };
 }
+
+const SOMMEIL = /^Mises en sommeil le (\d{4}-\d{2}-\d{2})$/;
+export const estSommeil = (texte: string) => SOMMEIL.test(texte);
+
+/** Un bloc endormi : ses lignes `i`..`j` dans le fichier du sommeil ; `niveau` : celui de son titre, pour un chantier. */
+export type Dormant = { cle: string; t: string; le: string; i: number; j: number; niveau: number | null; etapes?: number };
+
+/**
+ * Les blocs de `todo-sommeil.md`, sous les titres « ## Mises en sommeil le … » : chaque chantier entier, et chaque tâche
+ * hors chantier avec ses lignes en retrait.
+ */
+export function lireSommeil(texte: string): { todo: Todo; dormants: Dormant[] } {
+  const todo = lireTodo(texte);
+  const jours: { k: number; le: string }[] = [];
+  todo.lignes.forEach((l, k) => {
+    const m = SOMMEIL.exec(titreDe(l.t)?.texte ?? "");
+    if (m) jours.push({ k, le: m[1]! });
+  });
+  const unites = [
+    ...todo.chantiers.map((c) => ({ i: c.i, j: c.j, niveau: c.niveau as number | null, t: titreCourt(c.nom), etapes: c.etapes.length as number | undefined })),
+    ...todo.taches.map((t) => ({ i: t.i, j: t.j, niveau: null, t: traduit(t.brut).t, etapes: undefined })),
+  ].sort((a, b) => a.i - b.i);
+  const dormants: Dormant[] = [];
+  let fin = 0;
+  for (const u of unites) {
+    const le = jours.filter((x) => x.k < u.i).at(-1)?.le;
+    // Une sous-tâche, ou une étape, part avec son bloc.
+    if (!le || u.i < fin) continue;
+    fin = u.j;
+    const cle = (u.niveau === null ? "" : "p:") + empreinte(todo.lignes.slice(u.i, u.j).map((l) => l.t).join("\n"));
+    dormants.push({ cle, t: u.t, le, i: u.i, j: u.j, niveau: u.niveau, ...(u.etapes === undefined ? {} : { etapes: u.etapes }) });
+  }
+  return { todo, dormants };
+}

@@ -128,9 +128,11 @@ test("la page arrive avec ses icônes versionnées, et l'installation avec des i
 });
 
 
-test("la pastille du pied de liste suit le logo choisi (l'humain, 28/12), en dessin vectoriel : nette à toute échelle d'écran", () => {
+test("le pied de la liste ne porte plus le logo (l'humain, 30/12) ; celui du haut suit toujours le réglage ; l'animation, jamais", () => {
   const chrome = readFileSync(join(ecran, "src", "components", "Chrome.tsx"), "utf8");
-  assert.ok(chrome.includes("/logo/hud-${logo}-icone-petite.svg?v=${ICONES_V}"));
+  assert.ok(!chrome.includes("icone-petite.svg"));
+  assert.ok(chrome.includes("<HudWord logo={logo}"));
+  assert.ok(!readFileSync(join(ecran, "src", "components", "HudLoader.tsx"), "utf8").includes("inline\""));
   for (const l of ["large", "inline"]) assert.ok(existsSync(join(ecran, "public", "logo", `hud-${l}-icone-petite.svg`)), l);
   assert.ok(!chrome.includes("hud-icone-16.svg")); // l'ancien h plein
 });

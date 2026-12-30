@@ -155,12 +155,12 @@ export function entete(e: SauvegardeEtat | null, partent: number, maintenant = n
   if (!e) return { ton: "neutre", titre, detail: "Lecture de l'état…", bouton: null };
   if (e.fenetre === "impossible") return { ton: "neutre", titre, detail: "L'envoi n'est pas encore possible depuis ce poste. Tes choix sont gardés.", bouton: null };
   if (e.fenetre === "ouverte") return { ton: "neutre", titre, detail: "Continue dans la fenêtre ouverte sur le poste.", bouton: { texte: "Montrer la fenêtre", geste: "ouvrir", plein: false } };
-  if (!relie)
+  if (!relie?.depot)
     return {
       ton: "neutre",
       titre,
-      detail: partent ? "Tes choix sont gardés. Rien ne part tant que GitHub n'est pas relié." : "Garde une copie de tes agents dans un dépôt privé. À relier une seule fois, HUD te guide.",
-      bouton: { texte: "Se connecter à GitHub", geste: "ouvrir", plein: true },
+      detail: relie ? "Il reste à choisir le dépôt privé où partira la sauvegarde." : partent ? "Tes choix sont gardés. Rien ne part tant que GitHub n'est pas relié." : "Garde une copie de tes agents dans un dépôt privé. À relier une seule fois, HUD te guide.",
+      bouton: { texte: relie ? "Choisir le dépôt" : "Se connecter à GitHub", geste: "ouvrir", plein: true },
     };
 
   const p = e.preparation;

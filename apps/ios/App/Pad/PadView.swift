@@ -643,7 +643,7 @@ private struct PanelTabs: View {
             tab("Suivi", .follow)
             if !chat {
                 tab("Fichiers", .files)
-                tab("Modifications", .changes)
+                tab("Fichiers modifiés", .changes)
                 tab("Terminal", .terminal)
             }
         }

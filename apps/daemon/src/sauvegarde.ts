@@ -4,8 +4,9 @@
 //
 // Ce service NE POUSSE JAMAIS (avis d'Archi du 27/12, garde d.1) : les agents joignent ce service, une route
 // d'envoi leur permettrait de faire sortir la mémoire. Il sait seulement OUVRIR la fenêtre d'envoi, un autre
-// processus lancé sans aucun paramètre ni jeton, où rien ne part sans un code que l'humain tape sur GitHub (avis
-// d'Archi du 28/12). Ici : le choix, la préparation locale, et la lecture de ce que l'envoi a laissé.
+// processus lancé sans aucun paramètre ni jeton, où rien ne part sans que l'humain clique « Envoyer » devant ce
+// qui part (avis d'Archi du 28/12 ; depuis le 30/12, la clé de l'app gardée sur le poste remplace le code).
+// Ici : le choix, la préparation locale, et la lecture de ce que l'envoi a laissé.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -30,7 +31,7 @@ const fichierDernier = (dataDir: string) => join(dossierSauvegarde(dataDir), "de
 /** Le journal que le paquet tient à chaque tentative d'envoi, hors de ce qui part. */
 const journalEnvois = (dataDir: string) => join(depotSauvegarde(dataDir), ".git", "harnais-envois.jsonl");
 
-/** Ce que l'envoi garde entre deux fois : quelle app GitHub, quel dépôt. Aucun secret. */
+/** Ce que l'envoi garde entre deux fois : quelle app GitHub, sa clé (chiffrée par Windows), quel dépôt. */
 export const fichierRelie = (dataDir: string) => join(dossierSauvegarde(dataDir), "envoi-github.json");
 /** Le compte rendu du dernier geste d'envoi, écrit par sa fenêtre. */
 export const fichierTrace = (dataDir: string) => join(dossierSauvegarde(dataDir), "envoi-dernier.json");
@@ -131,7 +132,9 @@ export function inventaireSauvegarde(roots: string[], dataDir: string, frais: bo
 
 /** `ouverte` : une fenêtre d'envoi est ouverte sur ce poste (`envoiOuvert`). */
 export function etatSauvegarde(dataDir: string, ouverte = false): SauvegardeEtat {
-  const relie = SauvegardeRelie.safeParse(lisJson(fichierRelie(dataDir)));
+  // Sans la clé de l'app (liaison d'avant le 30/12/2026, ou coupée en route), HUD ne peut rien envoyer : ce n'est pas relié.
+  const garde = lisJson(fichierRelie(dataDir)) as { cle?: unknown } | null;
+  const relie = SauvegardeRelie.safeParse(typeof garde?.cle === "string" ? garde : null);
   const geste = SauvegardeGeste.safeParse(lisJson(fichierTrace(dataDir)));
   return {
     depot: depotSauvegarde(dataDir),

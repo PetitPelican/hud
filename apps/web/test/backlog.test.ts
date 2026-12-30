@@ -1,7 +1,7 @@
 // Le Backlog côté calcul : qui attend encore, la pastille de l'onglet, le décompte et les âges.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aMontrer, attend, decompte, dUnGeste, ilYa, memeQuestion, parUrgence, pastille } from "../src/lib/questions.ts";
+import { aMontrer, attend, decompte, dUnGeste, ilYa, memeQuestion, parUrgence, pastille, sansPosees } from "../src/lib/questions.ts";
 import { reduceAll } from "../src/lib/timeline.ts";
 import type { NormalizedEvent } from "../../../packages/protocol/src/index.ts";
 
@@ -78,4 +78,11 @@ test("une tâche retrouve la même question, jamais une autre", () => {
   assert.equal(memeQuestion("pousser", l), l[0]);
   assert.equal(memeQuestion("Pousser le site en ligne", l), undefined, "trop court pour être contenu");
   assert.equal(memeQuestion("", l), undefined);
+});
+
+test("une question déjà posée au-dessus ne se répète pas dans « À faire »", () => {
+  const asks = [{ questions: [{ question: "Tu fais le premier envoi maintenant ?", options: [] }] }] as unknown as Parameters<typeof sansPosees>[1];
+  const lignes = [{ t: "Tu fais le premier envoi maintenant ? 1 oui / 2 non" }, { t: "Choisir le nom du site" }];
+  assert.deepEqual(sansPosees(lignes, asks), [lignes[1]]);
+  assert.deepEqual(sansPosees(lignes, []), lignes);
 });

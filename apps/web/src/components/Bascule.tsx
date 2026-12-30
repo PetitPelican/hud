@@ -46,7 +46,8 @@ export function BoutonBascule({ session }: { session: SessionSummary }) {
       }}
       aria-label={said}
       title={said}
-      className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-muted hover:bg-surface hover:text-ink disabled:opacity-50 max-md:h-11"
+      // Sous 400 px, il prendrait la place du nom : la bascule est dans le menu du moteur, sous la saisie.
+      className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-muted hover:bg-surface hover:text-ink disabled:opacity-50 max-md:h-11 max-[400px]:hidden"
     >
       <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden className={busy ? "animate-pulse" : ""}>
         <path d={ARROWS} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -206,7 +207,7 @@ export function Abonnements() {
           {busy || (picked.size ? `${picked.size} coché${picked.size > 1 ? "s" : ""}` : "Coche les agents à basculer.")}
         </span>
         {picked.size > 0 && !busy && (
-          <button type="button" onClick={() => setPicked(new Set())} className="ml-auto text-xs text-accent hover:underline">
+          <button type="button" onClick={() => setPicked(new Set())} className="ml-auto text-xs text-accent-text hover:underline">
             Tout décocher
           </button>
         )}

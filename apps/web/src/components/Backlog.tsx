@@ -7,7 +7,7 @@ import { useReponse } from "../lib/reponse.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import type { Ask } from "../lib/timeline.ts";
 import { Decompte, useHeure } from "./Decompte.tsx";
-import { Champs } from "./Question.tsx";
+import { Champs, depot } from "./Question.tsx";
 import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.tsx";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
@@ -86,13 +86,14 @@ function Question({ a, heure, ouverte, basculer }: { a: Ask; heure: number; ouve
 /** La réponse sur place, avec les gestes de la carte du fil. Le brouillon est celui de la carte du fil. */
 function Reponse({ a }: { a: Ask }) {
   const { set } = usePick("set");
-  const { drafts, setDrafts, answers, reply, direct, pick } = useReponse(a);
+  const reponse = useReponse(a);
+  const { joindre, answers, reply, direct } = reponse;
   const envoyer = () => void (answers && reply(answers));
   // « Voir dans le fil » : la question passe sur la carte au-dessus de la saisie ; sur un écran étroit, le panneau la couvre et se ferme.
   const voir = () => set({ askFocus: a.requestId, ...(window.innerWidth < 1024 ? { panel: null } : {}) });
   return (
-    <div className="space-y-4 px-2.5 pb-2.5">
-      <Champs a={a} drafts={drafts} setDrafts={setDrafts} pick={pick} envoyer={envoyer} sansTitre />
+    <div {...depot(joindre)} className="space-y-4 px-2.5 pb-2.5">
+      <Champs a={a} reponse={reponse} envoyer={envoyer} sansTitre />
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={voir} className={`mr-auto min-h-9 rounded-lg px-1.5 text-xs text-muted hover:text-ink doigt:min-h-11 ${FOCUS}`}>
           Voir dans le fil

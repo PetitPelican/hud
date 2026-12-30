@@ -77,7 +77,8 @@ if (process.argv.includes("--cli")) {
     if (text) process.stdout.write(text + "\n");
     process.exit(code);
   };
-  if (a === "--version") done(0, "2.1.999 (Claude Code)");
+  if (a.startsWith("plugin ")) (await import("./fake-claude-plugin.mjs")).plugin(a, done);
+  else if (a === "--version") done(0, "2.1.999 (Claude Code)");
   else if (a === "auth status") done(0, JSON.stringify({ loggedIn: !!AUTH && existsSync(AUTH), authMethod: AUTH && existsSync(AUTH) ? "claudeai" : "none", apiProvider: "firstParty" }, null, 2));
   else if (a === "auth logout") {
     if (AUTH) rmSync(AUTH, { force: true });
@@ -252,7 +253,8 @@ async function prompt(id, params) {
   const text = params.prompt.map((p) => p.text || "").join("");
   cancelled.delete(sid);
   // Les mots déclencheurs ne comptent pas dans le passé transmis à la bascule.
-  const dit = text.replace(/<reprise-conversation[\s\S]*<\/reprise-conversation>/g, "");
+  // Ni dans la consigne du CTO que HUD joint.
+  const dit = params.prompt.map((p) => p.text || "").filter((t) => !t.startsWith("Tu es le CTO,")).join("").replace(/<reprise-conversation[\s\S]*<\/reprise-conversation>/g, "");
   // Les variables de sous-agents et de contexte avec lesquelles il est parti.
   if (dit === "mon-env") {
     const { CLAUDE_CODE_SUBAGENT_MODEL: modele = null, CLAUDE_CODE_SUBAGENT_EFFORT: effort = null, CLAUDE_CODE_AUTO_COMPACT_WINDOW: fenetre = null } = process.env;
@@ -483,6 +485,12 @@ async function prompt(id, params) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: oui ? "fait" : "refusé" } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
+  // « bascule X » : passe de lui-même au mode X et l'annonce.
+  const bascule = /bascule (\w+)$/.exec(dit)?.[1];
+  if (bascule) {
+    update(sid, { sessionUpdate: "current_mode_update", currentModeId: bascule });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
   if (dit.includes("permission")) {
     const toolCall = { toolCallId: "t-cmd", name: "run_command", title: "echo bonjour", kind: "execute", status: "pending", rawInput: { CommandLine: "echo bonjour" } };
     update(sid, { sessionUpdate: "tool_call", ...toolCall });
@@ -523,6 +531,12 @@ async function prompt(id, params) {
   if (dit.includes("plan")) {
     update(sid, { sessionUpdate: "plan", entries: [{ content: "Cadrer", status: "completed", priority: "high" }, { content: "Construire", status: "in_progress", priority: "medium" }] });
     update(sid, { sessionUpdate: "plan", entries: [] }); // l'agent retire sa liste
+  }
+  if (dit.includes("fleuriste")) {
+    // Le CTO propose un agent : son bloc devient une carte ; « brouillé » : un bloc illisible.
+    const bloc = dit.includes("brouillé") ? "{pas du JSON" : '{"forme":"seul","nom":"Factures","profil":"expert","objectif":"Suivre les factures impayées et préparer les relances, que tu envoies toi-même.","premier_message":"Voici mes factures. Lesquelles sont en retard, et de combien ?"}';
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Un agent seul suffit : c'est un seul sujet, suivi dans le temps. Je te propose celui-ci.\n\n```proposition\n" + bloc + "\n```" } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
   if (dit.includes("page")) {
     // Une vraie page, écrite dans le dossier de la session : de quoi essayer l'aperçu sans modèle.
@@ -611,9 +625,14 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     return;
   }
   const ok = (result) => out({ jsonrpc: "2.0", id: m.id, result });
+  // FAKE_APPELS_FILE : une ligne par ouverture ou message, pour voir quel processus a ouvert quoi.
+  if (process.env.FAKE_APPELS_FILE && /^(initialize|session\/(new|load|resume|prompt))$/.test(m.method))
+    appendFileSync(process.env.FAKE_APPELS_FILE, JSON.stringify({ method: m.method, pid: process.pid, sessionId: m.params?.sessionId ?? null, texte: m.params?.prompt?.map((p) => p.text ?? "").join("") }) + "\n");
   // Le nom que HUD donne à la conversation en l'ouvrant : « mon-nom » le fait redire.
   if (m.method === "session/new" || m.method === "session/load") nom = m.params?._meta?.claudeCode?.options?.extraArgs?.name ?? "";
   if (m.method === "session/new" || m.method === "session/load" || m.method === "session/resume") bruts = m.params?._meta?.claudeCode?.emitRawSDKMessages ?? null;
+  // FAKE_APPELS : une ligne JSON par ouverture, mode et message reçus, que les essais relisent.
+  if (process.env.FAKE_APPELS && /^session\/(new|load|resume|set_mode|prompt)$/.test(m.method)) appendFileSync(process.env.FAKE_APPELS, JSON.stringify({ method: m.method, params: m.params }) + "\n");
   switch (m.method) {
     case "quota/status":
       return ok(quota(Number(process.env.FAKE_QUOTA)));
@@ -655,6 +674,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       if (AUTH && !existsSync(AUTH)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } });
       // FAKE_MCP_FILE : garde les serveurs d'outils reçus, pour que l'essai les relise.
       if (process.env.FAKE_MCP_FILE) writeFileSync(process.env.FAKE_MCP_FILE, JSON.stringify(m.params?.mcpServers ?? null));
+      // FAKE_NEW_REFUS : tant que ce fichier existe, aucune session neuve ne s'ouvre.
+      if (process.env.FAKE_NEW_REFUS && existsSync(process.env.FAKE_NEW_REFUS)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "ouverture impossible" } });
       const sid = "faux-" + Math.random().toString(36).slice(2, 10);
       sessions.add(sid);
       if (process.env.FAKE_JOURNAL) {
@@ -719,6 +740,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       if (process.env.FAKE_CONFIG) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "inconnu" } });
       return ok({});
     case "session/set_mode":
+      // FAKE_MODE_REFUS : un agent qui refuse le mode demandé.
+      if (process.env.FAKE_MODE_REFUS) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "mode refusé" } });
       return ok({});
     case "session/prompt":
       if (aides.has(m.params.sessionId)) {

@@ -3,6 +3,7 @@
 // l'accueil de l'onglet : ce qui attend un geste, puis les entrées.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { aFaire, aideDe, attendUnClic, AVANCE, dernierAFaire, entreeDuSommaire, etatAgent, garderAFaire, groupesAgents, nomCourt, normPath, PAGES, presentation, SOMMAIRE, type Copie, type Entree } from "../lib/atelier.ts";
+import { lirePoste } from "../lib/harnais-poste.ts";
 import { entete } from "../lib/sauvegarde.ts";
 import { useStore, type PartieAgent } from "../lib/store.ts";
 import { Accueil } from "./AtelierAccueil.tsx";
@@ -37,6 +38,7 @@ export function useAFaire(maintenant: number) {
   const lues = useStore((s) => JSON.stringify(Object.values(s.sessions).flatMap((x) => (x.status === "waiting_question" && s.timelines[x.id]?.asks[0]?.questions[0] ? [[x.id, s.timelines[x.id]!.asks[0]!.questions[0]!.question]] : []))));
   useEffect(() => {
     const st = useStore.getState();
+    if (!hote) void lirePoste();
     if (!st.harnais) void st.loadHarnais();
     if (!st.monitoring) void st.loadMonitoring();
     // Un échec se compte comme une lecture : la carte de la copie manquera, le reste se montre.

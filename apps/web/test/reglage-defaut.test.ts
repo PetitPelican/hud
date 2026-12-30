@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { ReglagesEtat } from "../../../packages/protocol/src/reglages.ts";
 import { arc, etapesVues, poidsOutils } from "../src/lib/atelier-visuel.ts";
-import { carteModeles, meilleurs } from "../src/lib/carte-modeles.ts";
 import { modeKey } from "../src/lib/comfort.ts";
 import { agentsDits, corpsLot, departsAReprendre, ditInactivite, ditJetons, jauge, LOT_VIDE, lotPret, modeleParDefaut, niveaux, niveauxReunis, optionsNombre, PLAFONDS, sousReglable } from "../src/lib/reglage-defaut.ts";
 import { reprendreDeparts, useReglages } from "../src/lib/reglages-service.ts";
-import { useStore, type BenchmarkEntry } from "../src/lib/store.ts";
+import { useStore } from "../src/lib/store.ts";
 
 const vrai = globalThis.fetch;
 afterEach(() => {
@@ -81,22 +80,6 @@ test("les dessins : un segment par étape, le poids des outils, rien sans donné
   assert.equal(poidsOutils(types, ["a"])?.mot, "Léger");
   assert.equal(poidsOutils(types, ["b"])?.mot, "Lourd");
   assert.equal(poidsOutils([], []), null);
-});
-
-test("la carte : moins cher à droite, un point par modèle jusqu'à ce qu'on le choisisse", () => {
-  const e = (model: string, effort: string, aaIndex: number, costPerTaskUsd: number | null): BenchmarkEntry =>
-    ({ id: model + effort, model, effort, provider: "claude", aaIndex, costPerTaskUsd, speedTps: null, priceInPerM: null, priceOutPerM: null }) as BenchmarkEntry;
-  const l = [e("A", "low", 40, 0.1), e("A", "high", 60, 1), e("B", "high", 70, 5)];
-  const taille = { largeur: 940, hauteur: 380 };
-  const c = carteModeles(l, "cost", [], taille)!;
-  assert.deepEqual(c.modeles.map((m) => m.points.length), [1, 1]);
-  const x = (nom: string) => c.modeles.find((m) => m.nom === nom)!.points.at(-1)!.x;
-  assert.ok(x("A") > x("B"));
-  assert.equal(carteModeles(l, "cost", ["A"], taille)!.modeles.find((m) => m.nom === "A")!.points.length, 2);
-  assert.equal(carteModeles(l, "speed", [], taille), null);
-  assert.equal(meilleurs(l).doue?.model, "B");
-  assert.equal(meilleurs(l).rapide, null);
-  assert.equal(meilleurs(l).econome?.effort, "low");
 });
 
 test("un geste qui lève des choix faits à la main se dit et s'annule tel quel ; « Les faire suivre » aussi", async () => {

@@ -1,11 +1,13 @@
 // Analyse détaillée de la fenêtre de contexte (inspirée de l'app Claude) :
 // barre par catégorie, répartition en tokens et %, listes dépliables
 // (Outils MCP, Fichiers mémoire, Skills…) et bouton « Compacter la session ».
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { departAuDessus } from "../lib/place-menu.ts";
 import { usePick, useStore } from "../lib/store.ts";
-import { couleurContexte, partContexte, vueContexte, type Jauge, type VueContexte } from "../lib/contexte.ts";
+import { couleurContexte, vueContexte, type Jauge, type VueContexte } from "../lib/contexte.ts";
+import { Garde } from "./ALaDemande.tsx";
 import { couper } from "../lib/modeles.ts";
-import type { AgentProfileEntry, ContextBreakdown, ContextCategory, ContextPolicyState, SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import type { AgentProfileEntry, ContextCategory, ContextPolicyState, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
 function findAgentPolicy(cp: ContextPolicyState | null, cwd: string): AgentProfileEntry | null {
   if (!cp || !cwd) return null;
@@ -51,8 +53,20 @@ function BarreContexte({ vue }: { vue: VueContexte }) {
   );
 }
 
-/** Contenu détaillé de l'analyse de contexte, partagé entre le popover et le panneau droit. */
-export function ContextDetails({
+/** Le relevé gardé pour cette session ; celui d'un autre moteur, après une bascule, ne vaut plus. */
+const useReleve = (id: string, provider: SessionSummary["provider"]) => useStore((s) => (s.releves[id]?.provider === provider ? s.releves[id]! : null));
+
+type Details = Parameters<typeof Analyse>[0];
+/** Contenu détaillé de l'analyse de contexte, partagé entre le popover et le panneau droit : sa panne reste chez lui. */
+export function ContextDetails(p: Details) {
+  return (
+    <Garde dit="Le détail du contexte n'a pas pu s'afficher.">
+      <Analyse {...p} />
+    </Garde>
+  );
+}
+
+function Analyse({
   session,
   liveUsage,
   running,
@@ -69,8 +83,10 @@ export function ContextDetails({
   /** Faux : l'endroit qui l'accueille porte déjà le mot « Contexte ». */
   titre?: boolean;
 }) {
-  const { loadContext, compactSession, contextPolicy, set } = usePick("loadContext", "compactSession", "contextPolicy", "set");
-  const [data, setData] = useState<ContextBreakdown | null>(null);
+  const { loadContext, compactSession, viderConversation, contextPolicy, set } = usePick("loadContext", "compactSession", "viderConversation", "contextPolicy", "set");
+  const [vidage, setVidage] = useState(false);
+  const data = useReleve(session.id, session.provider);
+  const [erreur, setErreur] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [compacting, setCompacting] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -78,15 +94,15 @@ export function ContextDetails({
 
   const refresh = async (fresh = false) => {
     setLoading(true);
-    const res = await loadContext(session.id, fresh);
-    setData(res);
+    setErreur(await loadContext(session.id, fresh));
     setLoading(false);
   };
 
   useEffect(() => {
     void refresh(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.id, session.provider]);
+    // Une jauge revenue à zéro (conversation vidée, d'ici ou d'ailleurs) périme le détail affiché.
+  }, [session.id, session.provider, liveUsage?.used === 0]);
 
   const cap = agentPol?.maxContextTokens ?? null;
   const vue = vueContexte(data, liveUsage, cap);
@@ -103,6 +119,14 @@ export function ContextDetails({
     else onCompactDone?.();
   };
 
+  const doVider = async () => {
+    setVidage(true);
+    const err = await viderConversation(session.id);
+    setVidage(false);
+    if (err) set({ notice: err });
+    else onCompactDone?.();
+  };
+
   return (
     <div className="space-y-2.5 text-sm">
       <div className="flex items-center justify-between gap-2">
@@ -115,7 +139,7 @@ export function ContextDetails({
             onClick={() => void refresh(true)}
             title="Actualiser l'analyse du contexte"
             aria-label="Actualiser l'analyse du contexte"
-            className="grid h-6 w-6 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+            className="grid h-6 w-6 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink disabled:opacity-40 pointer-coarse:h-11 pointer-coarse:w-11"
           >
             <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden className={loading ? "animate-spin" : ""}>
               <path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -144,6 +168,12 @@ export function ContextDetails({
           </div>
         )}
       </div>
+
+      {erreur && (
+        <p role="alert" className="text-xs leading-snug text-bad">
+          {erreur}
+        </p>
+      )}
 
       {loading && !data && <p className="py-2 text-xs text-muted">Lecture détaillée du contexte…</p>}
 
@@ -183,7 +213,7 @@ export function ContextDetails({
                   type="button"
                   aria-expanded={open}
                   onClick={() => setExpanded((e) => ({ ...e, [g.id]: !open }))}
-                  className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-xs text-muted hover:bg-hover hover:text-ink"
+                  className="flex min-h-6 w-full items-center gap-2 rounded-md px-1 py-1 text-left text-xs text-muted hover:bg-hover hover:text-ink pointer-coarse:min-h-11"
                 >
                   <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}>
                     <path d="M3.5 2 6.5 5 3.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -221,36 +251,54 @@ export function ContextDetails({
               ? "Compaction via /compact"
               : ""}
         </span>
-        <button
-          type="button"
-          disabled={!canCompact}
-          onClick={() => void doCompact()}
-          className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-hover disabled:opacity-40"
-        >
-          {compactEnFile ? "Compaction en attente" : compacting ? "Compaction…" : running ? "Compacter dès la fin du tour" : "Compacter la session"}
-        </button>
+        <div className="ml-auto flex flex-wrap justify-end gap-1.5">
+          <button
+            type="button"
+            data-aide="vider-conversation"
+            disabled={vidage || session.archived}
+            onClick={() => void doVider()}
+            className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11"
+          >
+            {vidage ? "Vidage…" : "Vider la conversation"}
+          </button>
+          <button
+            type="button"
+            disabled={!canCompact}
+            onClick={() => void doCompact()}
+            className="shrink-0 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11"
+          >
+            {compactEnFile ? "Compaction en attente" : compacting ? "Compaction…" : running ? "Compacter dès la fin du tour" : "Compacter la session"}
+          </button>
+        </div>
+        <p className="w-full text-2xs leading-snug text-muted">Vider : l'agent repart de zéro. L'ancienne conversation reste dans ce fil.</p>
       </div>
     </div>
   );
 }
 
 /** Le contexte de cette session en pour cent, sur le plafond de l'agent quand il en a un : c'est lui qui déclenche le résumé. Un seul calcul pour l'anneau et le panneau. */
-export function useContextePct(cwd: string, usage: Jauge | null): number | null {
+export function useContextePct(session: Pick<SessionSummary, "id" | "provider" | "cwd">, usage: Jauge | null): number | null {
   const cp = useStore((s) => s.contextPolicy);
-  return partContexte(usage, findAgentPolicy(cp, cwd)?.maxContextTokens ?? null);
+  const releve = useReleve(session.id, session.provider);
+  return vueContexte(releve, usage, findAgentPolicy(cp, session.cwd)?.maxContextTokens ?? null).pct;
 }
 
 /** Bouton + popover d'analyse du contexte, placé sous la saisie à côté de la jauge du forfait. */
 export function ContextPop({ session, liveUsage, running, compactEnFile }: { session: SessionSummary; liveUsage: Jauge | null; running: boolean; compactEnFile: boolean }) {
-  const [at, setAt] = useState<{ bottom: number; right: number; maxHeight: number } | null>(null);
+  const [at, setAt] = useState<{ bottom: number; bord: number; maxHeight: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const pct = useContextePct(session.cwd, liveUsage);
+  const pct = useContextePct(session, liveUsage);
 
   const close = (back = false) => {
     setAt(null);
     if (back) btn.current?.focus();
   };
+
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (at && el) el.style.left = `${departAuDessus(at.bord, el.offsetWidth, window.innerWidth)}px`;
+  });
 
   useEffect(() => {
     if (!at) return;
@@ -277,7 +325,7 @@ export function ContextPop({ session, liveUsage, running, compactEnFile }: { ses
 
   const open = () => {
     const r = btn.current!.getBoundingClientRect();
-    setAt({ bottom: window.innerHeight - r.top + 6, right: Math.max(8, window.innerWidth - r.right - 4), maxHeight: Math.min(540, Math.max(220, r.top - 16)) });
+    setAt({ bottom: window.innerHeight - r.top + 6, bord: r.right + 4, maxHeight: Math.min(540, Math.max(220, r.top - 16)) });
   };
 
   const r = 6.5;
@@ -286,6 +334,7 @@ export function ContextPop({ session, liveUsage, running, compactEnFile }: { ses
   return (
     <>
       <button
+        data-aide="jauge-contexte"
         ref={btn}
         type="button"
         onClick={() => (at ? close() : open())}
@@ -293,7 +342,7 @@ export function ContextPop({ session, liveUsage, running, compactEnFile }: { ses
         aria-label={pct !== null ? `Contexte : ${pct} % utilisé` : "Analyser le contexte"}
         aria-haspopup="dialog"
         aria-expanded={Boolean(at)}
-        className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-meta text-muted whitespace-nowrap hover:bg-hover hover:text-ink pointer-coarse:min-h-11 ${at ? "bg-hover text-ink" : ""}`}
+        className={`flex min-h-6 items-center justify-center gap-1 rounded-md px-1.5 py-1 pointer-coarse:min-w-11 text-meta text-muted whitespace-nowrap hover:bg-hover hover:text-ink pointer-coarse:min-h-11 ${at ? "bg-hover text-ink" : ""}`}
       >
         <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden className="-rotate-90 shrink-0">
           <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" className="text-muted" />
@@ -306,7 +355,7 @@ export function ContextPop({ session, liveUsage, running, compactEnFile }: { ses
           ref={panel}
           role="dialog"
           aria-label="Analyse du contexte"
-          style={{ position: "fixed", bottom: at.bottom, right: at.right, maxHeight: at.maxHeight }}
+          style={{ position: "fixed", bottom: at.bottom, maxHeight: at.maxHeight }}
           className="z-50 w-[23rem] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-3.5 shadow-2xl"
         >
           <ContextDetails session={session} liveUsage={liveUsage} running={running} compactEnFile={compactEnFile} onCompactDone={() => close(false)} />

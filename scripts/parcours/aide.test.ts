@@ -1,12 +1,17 @@
-// L'aide à l'écran : le premier lancement jusqu'aux deux portes, puis la carte « Aide » : une question et sa
+// L'aide à l'écran : le premier lancement jusqu'aux deux portes (là où HUD ne crée pas de CTO ; sinon : cto.test.ts), puis la carte « Aide » : une question et sa
 // réponse, « Montre-le-moi » jusqu'à l'élément, une page du guide.
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { attendre, demarrerHud, jouer, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
 
 let hud: Hud;
-before(async () => void (hud = await demarrerHud()));
+before(async () => {
+  hud = await demarrerHud();
+  // Un dossier CTO déjà là : HUD n'y touche pas, et le premier lancement garde ses deux portes.
+  mkdirSync(join(hud.projets, "CTO"));
+});
 after(() => hud?.fermer());
 
 const present = (p: Page, selecteur: string) => p.lire<boolean>(`Boolean([...document.querySelectorAll(${JSON.stringify(selecteur)})].find((e) => e.getClientRects().length))`);
@@ -34,7 +39,7 @@ async function cadreSur(p: Page, id: string): Promise<void> {
 }
 
 const ouvrirAide = async (p: Page) => {
-  await p.cliquer(/Aide/, "[data-bouton-aide]");
+  await p.cliquer(/^Guide/, "[data-bouton-aide]");
   await attendreElement(p, "la carte d'aide", ".ad-carte");
 };
 
@@ -69,6 +74,7 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       `premier lancement ${ou}`,
       taille,
       async (p) => {
+        await p.cliquer("Continuer");
         await p.voir("Que veux-tu faire en premier ?", 30_000);
         await p.voir("Créer mon premier agent");
         await p.cliquer("Passer");
@@ -90,7 +96,7 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       await p.cliquer(/./, ".ad-carte [data-sommaire]");
       await p.cliquer(/./, ".ad-carte [data-guide='05']");
       await attendreElement(p, "la page du guide", ".ad-carte [data-page='05']");
-      await p.cliquer("Fermer l'aide");
+      await p.cliquer("Fermer le guide");
       await attendre("la carte fermée", async () => !(await present(p, ".ad-carte")));
     }));
 }
@@ -106,6 +112,7 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
         // Un poste sans Git et au Python trop ancien : seule cette réponse est remplacée.
         await p.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const f = window.fetch.bind(window); window.fetch = (u, o) => (String(u).includes("/api/prerequis") ? Promise.resolve(new Response(JSON.stringify({ python: { etat: "ancien", version: "3.8" }, git: "absent" }), { headers: { "content-type": "application/json" } })) : f(u, o)); })()` });
         await p.aller(hud.base + "/");
+        await p.cliquer("Continuer");
         await p.voir("Python 3.8 est trop ancien.", 30_000);
         assert.deepEqual(await p.lire<string[]>(`[...document.querySelectorAll('.ad-req p')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.innerText)`), [], "phrase coupée");
         const ecart = await p.lire<number>(`document.querySelector('.ad-req').getBoundingClientRect().top - document.querySelector('.ad-in > h1').getBoundingClientRect().bottom`);
@@ -114,6 +121,24 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       true,
       false,
     ));
+
+// Trois questions par écran : la carte tient dans la fenêtre et les trois se lisent sans défiler.
+for (const [largeur, hauteur, tactile] of [[1440, 900, false], [320, 568, true], [360, 640, true], [390, 844, true]] as const)
+  test(`${largeur} × ${hauteur} : les trois questions de l'aide tiennent dans la carte`, () =>
+    jouer(hud, `aide trois questions ${largeur}`, { largeur, hauteur, tactile }, async (p) => {
+      const juger = async () => {
+        await ouvrirAide(p);
+        await attendre("trois questions", () => p.lire<boolean>(`document.querySelectorAll('.ad-carte button[data-question]').length === 3`));
+        const [dedans, vues] = await p.lire<[boolean, number]>(`(() => { const c = document.querySelector('.ad-carte').getBoundingClientRect(), z = document.querySelector('.ad-de').getBoundingClientRect();
+          return [c.left >= 0 && c.top >= 0 && c.right <= innerWidth && c.bottom <= innerHeight, [...document.querySelectorAll('.ad-carte button[data-question]')].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= z.top && r.bottom <= z.bottom; }).length]; })()`);
+        assert.ok(dedans, "la carte sort de l'écran");
+        assert.equal(vues, 3, "une question est coupée");
+        await p.cliquer("Fermer le guide");
+      };
+      await juger();
+      await p.aller(await session(hud, join(hud.projets, "Projet-essai")));
+      await juger();
+    }));
 
 test("téléphone : depuis une conversation, où les onglets sont cachés, la liste revient puis l'onglet s'éclaire", () =>
   jouer(hud, "montre-moi depuis une conversation", TELEPHONE, async (p) => {
@@ -146,14 +171,33 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       await p.ecrire("Ta question", "comment régler les autorisations ?");
       await p.touche("Enter");
       await p.voir("C'est le mode d'autorisation", 30_000);
-      // La carte grandit avec la réponse : toujours au-dessus de la demande, et entière à l'écran.
-      await attendre("la carte au-dessus de la demande", () => p.lire<boolean>(`(() => { const c = document.querySelector('.ad-carte').getBoundingClientRect(), d = document.querySelector('[data-aide="demande"]').getBoundingClientRect(); return c.top >= 0 && c.height >= 200 && c.bottom <= d.top; })()`));
+      if (taille.tactile) {
+        // La feuille garde sa place en bas ; sa ligne reste sur une réponse et ramène à la demande.
+        assert.ok(await p.lire<boolean>(`Math.abs(document.querySelector('.ad-carte').getBoundingClientRect().bottom - innerHeight) <= 1`), "la feuille n'est pas en bas");
+        assert.ok(!(await p.texte()).includes("Une autorisation est ouverte"));
+        await p.cliquer(/attend ton accord/, "[data-demande-ouverte]");
+        await attendre("le guide fermé", async () => !(await present(p, ".ad-carte")));
+      } else
+        // La carte grandit avec la réponse : toujours au-dessus de la demande, et entière à l'écran.
+        await attendre("la carte au-dessus de la demande", () => p.lire<boolean>(`(() => { const c = document.querySelector('.ad-carte').getBoundingClientRect(), d = document.querySelector('[data-aide="demande"]').getBoundingClientRect(); return c.top >= 0 && c.height >= 200 && c.bottom <= d.top; })()`));
       await p.cliquer(/^Autoriser( |$)/);
       await p.voir("commande exécutée");
     }));
 
+test("téléphone : le guide s'ouvre au-dessus des Réglages, sa croix les rend, une autre feuille le ferme", () =>
+  jouer(hud, "guide et réglages", TELEPHONE, async (p) => {
+    const devant = () => p.lire<string>(`(() => { const e = document.elementFromPoint(innerWidth / 2, innerHeight - 40)?.closest('.ad-carte, [role=dialog]'); return e?.getAttribute('aria-label') ?? ''; })()`);
+    await p.lire(`dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true, bubbles: true }))`);
+    await attendreElement(p, "les Réglages", "[aria-label='Réglages de HUD']");
+    await p.cliquer("Guide", "[aria-label='Réglages de HUD'] [data-bouton-aide]");
+    await attendreElement(p, "le guide", ".ad-carte");
+    assert.notEqual(await devant(), "Réglages de HUD", "le guide est derrière");
+    await p.cliquer("Fermer le guide");
+    await attendre("les Réglages rendus", async () => !(await present(p, ".ad-carte")) && (await present(p, "[aria-label='Réglages de HUD']")));
+  }));
+
 // Un poste où Claude n'est pas encore connecté. Le téléphone commence, l'ordinateur finit : la connexion est au service.
-test("connecter Claude au premier lancement : le champ du code est sous le service, large, et mène aux deux portes", async () => {
+test("connecter Claude au premier lancement : le champ du code est sous le service, large, et mène au CTO", async () => {
   const neuf = await demarrerHud({ env: { FAKE_AUTH_FILE: join(hud.projets, "..", "pas-connecte") } });
     // L'écran affiché : la page de derrière, inerte, porte la même ligne quand Claude est le seul service du poste.
   const champ = async (p: Page) => {
@@ -164,14 +208,16 @@ test("connecter Claude au premier lancement : le champ du code est sous le servi
   };
   try {
     await jouer(neuf, "connexion en cours téléphone", TELEPHONE, async (p) => {
+      await p.cliquer("Continuer");
       await p.cliquer("Se connecter à Claude");
       await champ(p);
     }, true, false);
     await jouer(neuf, "connexion en cours ordinateur", ORDINATEUR, async (p) => {
+      await p.cliquer("Continuer");
       await champ(p);
       await p.ecrire("Si elle te donne un code, colle-le ici :", "bon-code");
       await p.cliquer("Valider");
-      await p.voir("Que veux-tu faire en premier ?", 30_000);
+      await p.voir("Voici le CTO, ton premier agent.", 30_000);
     }, true, false);
   } finally {
     await neuf.fermer();

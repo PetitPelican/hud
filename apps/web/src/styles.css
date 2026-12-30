@@ -15,6 +15,7 @@
   --accent: #ffb238;
   --accent-ink: #09090b;
   --accent-text: #8f5700;
+  --signe: var(--accent-text); /* un signe de 14 px dans la liste : l'ambre clair y est trop pâle */
   --user: #f1f1f4;
   --ok: #15803d;
   --bad: #dc2626;
@@ -46,6 +47,7 @@
     --accent: #ff9b17;
     --accent-ink: #0a0a0b;
     --accent-text: #ffc247;
+    --signe: var(--accent);
     --user: #14141a;
     --ok: #34d399;
     --bad: #f87171;
@@ -76,6 +78,7 @@
   --accent: #ff9b17;
   --accent-ink: #0a0a0b;
   --accent-text: #ffc247;
+    --signe: var(--accent);
   --user: #14141a;
   --ok: #34d399;
   --bad: #f87171;
@@ -145,6 +148,7 @@
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
   --color-accent-text: var(--accent-text);
+  --color-signe: var(--signe);
   --color-user: var(--user);
   --color-ok: var(--ok);
   --color-bad: var(--bad);
@@ -200,7 +204,7 @@ button {
 }
 
 .compact {
-  --fs-2xs: 10.5px;
+  --fs-2xs: 11px;
   --fs-xs: 11.5px;
   --fs-meta: 12.5px;
   --fs-sm: 13px;
@@ -348,108 +352,27 @@ button {
 .diff-del {
   background: var(--del);
 }
-@keyframes pulse-dot {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-.dot-live {
-  animation: pulse-dot 1.4s ease-in-out infinite;
-}
-@keyframes hud-shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-@keyframes hud-breathe {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.86);
-  }
-  50% {
-    opacity: 0.95;
-    transform: scale(1.08);
-  }
-}
-@keyframes hud-caret {
-  0%,
-  45% {
-    opacity: 0.85;
-  }
-  55%,
-  100% {
-    opacity: 0.15;
-  }
-}
-.shimmer-text {
-  background: linear-gradient(
-    90deg,
-    var(--muted) 0%,
-    var(--muted) 35%,
-    var(--ink) 50%,
-    var(--muted) 65%,
-    var(--muted) 100%
-  );
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: hud-shimmer 2.1s linear infinite;
-}
-/* Une animation par geste de l'agent (les mêmes que sur iPhone). */
-.act * {
-  transform-box: view-box;
-}
-.act-write circle {
-  animation: act-hop 1.05s ease-in-out infinite;
-}
-.act-write circle:nth-of-type(2) {
-  animation-delay: 0.15s;
-}
-.act-write circle:nth-of-type(3) {
-  animation-delay: 0.3s;
-}
-.act-execute .cursor {
+/* Une commande : le curseur de l'invite clignote. Une lecture : les lignes sont parcourues. */
+.act-commande .cursor {
   animation: act-blink 1s steps(1) infinite;
 }
-.act-read path {
+.act-lecture path {
   animation: act-line 1s steps(1) infinite;
 }
-.act-read path:nth-of-type(2) {
+.act-lecture path:nth-of-type(2) {
   animation-delay: -0.66s;
 }
-.act-read path:nth-of-type(3) {
+.act-lecture path:nth-of-type(3) {
   animation-delay: -0.33s;
 }
-.act-search g {
+.act-loupe g {
   animation: act-sweep 1.6s linear infinite;
 }
-.act-edit .pen {
-  animation: act-write 0.9s linear infinite;
-}
-.act-task .moon {
-  transform-origin: 9px 9px;
-  animation: act-turn 1.6s linear infinite;
-}
-.act-serve .wave {
-  transform-origin: 9px 9px;
-  animation: act-beacon 2.2s ease-out infinite;
-}
-@keyframes act-beacon {
-  0% { transform: scale(0.42); opacity: 0.8; }
-  100% { transform: scale(1.15); opacity: 0; }
-}
-@keyframes act-hop {
-  0%, 60%, 100% { transform: translateY(0); }
-  30% { transform: translateY(-3.5px); }
+@keyframes act-sweep {
+  0%, 100% { transform: translate(1.8px, 0); }
+  25% { transform: translate(0, 1.8px); }
+  50% { transform: translate(-1.8px, 0); }
+  75% { transform: translate(0, -1.8px); }
 }
 @keyframes act-blink {
   55% { opacity: 0; }
@@ -458,44 +381,21 @@ button {
   0% { opacity: 1; }
   33%, 100% { opacity: 0.3; }
 }
-@keyframes act-sweep {
-  0%, 100% { transform: translate(1.8px, 0); }
-  25% { transform: translate(0, 1.8px); }
-  50% { transform: translate(-1.8px, 0); }
-  75% { transform: translate(0, -1.8px); }
-}
-@keyframes act-write {
-  from { transform: translateX(0); }
-  to { transform: translateX(6px); }
+/* Un programme en fond : l'orbite violette (la même que sur iPhone). */
+.act-task .moon {
+  transform-box: view-box;
+  transform-origin: 9px 9px;
+  animation: act-turn 1.6s linear infinite;
 }
 @keyframes act-turn {
   to { transform: rotate(360deg); }
 }
-.thinking-orb {
-  animation: hud-breathe 1.8s ease-in-out infinite;
-}
-.stream-live .prose-msg > :last-child::after {
-  content: "";
-  display: inline-block;
-  width: 2px;
-  height: 0.95em;
-  margin-left: 3px;
-  vertical-align: -0.14em;
-  border-radius: 1px;
-  background: var(--accent);
-  animation: hud-caret 1s ease-in-out infinite;
-}
 @media (prefers-reduced-motion: reduce) {
-  .dot-live,
-  .thinking-orb,
-  .shimmer-text,
-  .stream-live .prose-msg > :last-child::after,
-  .act * {
+  .act-commande .cursor,
+  .act-lecture path,
+  .act-loupe g,
+  .act-task .moon {
     animation: none !important;
-  }
-  .shimmer-text {
-    background: none;
-    color: var(--muted);
   }
   * {
     transition: none !important;
@@ -747,4 +647,10 @@ button {
 }
 .prose-msg .bloc-code pre code {
   font-size: 13px;
+}
+
+/* Pendant qu'on écrit, le pointeur reste caché jusqu'au prochain vrai geste (lib/pointeur.ts). */
+html[data-ecrit],
+html[data-ecrit] * {
+  cursor: none !important;
 }

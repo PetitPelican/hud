@@ -33,7 +33,7 @@ export function UsageGauge({ className = "" }: { className?: string }) {
         )}
       </svg>
       <span
-        className={`absolute inset-0 grid place-items-center text-[10px] font-medium tabular-nums ${n !== null && forfaitTendu(n) ? "text-bad" : ""}`}
+        className={`absolute inset-0 grid place-items-center text-[11px] font-medium tabular-nums ${n !== null && forfaitTendu(n) ? "text-bad" : ""}`}
       >
         {n === null ? "–" : n}
       </span>

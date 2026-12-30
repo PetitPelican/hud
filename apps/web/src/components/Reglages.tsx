@@ -2,12 +2,13 @@
 // mode et la jauge du forfait. Chacun est un mot simple qui ouvre son menu
 // au-dessus de lui ; l'effort a son bouton à lui, séparé du modèle.
 import { Marque, NOM } from "./Marque.tsx";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ouvrirPage } from "./AtelierBase.tsx";
 import { basculer } from "./Bascule.tsx";
 import { usePick, useStore } from "../lib/store.ts";
 import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels, toggle } from "../lib/reglages.ts";
 import { ContextPop } from "./ContextPop.tsx";
+import { departAuDessus } from "../lib/place-menu.ts";
 import { ChoixModeles, effortDuMenu } from "./ChoixModeles.tsx";
 import { listeLongue } from "../lib/modeles.ts";
 import type { Jauge } from "../lib/contexte.ts";
@@ -15,7 +16,8 @@ import { ageReleve, headline, headlineLimit, nomLimite, resetText, tonForfait } 
 import { Nom } from "./Menu.tsx";
 import type { Choice, ProviderId, SessionOption, SessionSummary, Usage } from "../../../../packages/protocol/src/index.ts";
 
-type At = { bottom: number; right: number; maxHeight: number };
+/** `bord` : le bord droit visé ; la place à gauche se calcule une fois le menu mesuré. */
+type At = { bottom: number; bord: number; maxHeight: number };
 
 /**
  * Un bouton et son menu, ouvert au-dessus de lui en position fixe (la saisie est
@@ -26,6 +28,10 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ai
   const [at, setAt] = useState<At | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (at && el) el.style.left = `${departAuDessus(at.bord, el.offsetWidth, window.innerWidth)}px`;
+  });
   const close = (back = false) => {
     setAt(null);
     if (back) btn.current?.focus();
@@ -84,7 +90,7 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ai
   }, [at]);
   const open = () => {
     const r = btn.current!.getBoundingClientRect();
-    setAt({ bottom: window.innerHeight - r.top + 6, right: Math.max(8, window.innerWidth - r.right - 4), maxHeight: Math.max(160, r.top - 16) });
+    setAt({ bottom: window.innerHeight - r.top + 6, bord: r.right + 4, maxHeight: Math.max(160, r.top - 16) });
   };
   return (
     <>
@@ -98,7 +104,7 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ai
         aria-label={value ? `${title} : ${value}` : title}
         aria-haspopup="menu"
         aria-expanded={Boolean(at)}
-        className={`flex max-w-[12rem] items-center rounded-md px-2 py-1 text-meta whitespace-nowrap hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent pointer-coarse:min-h-11 ${at ? "bg-hover" : ""} ${className}`}
+        className={`flex min-h-6 min-w-0 max-w-[12rem] items-center justify-center rounded-md px-2 py-1 text-meta whitespace-nowrap hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent pointer-coarse:min-h-11 pointer-coarse:min-w-11 ${at ? "bg-hover" : ""} ${className}`}
       >
         {label}
       </button>
@@ -107,7 +113,7 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ai
           ref={panel}
           role="menu"
           aria-label={title}
-          style={{ position: "fixed", bottom: at.bottom, right: at.right, maxHeight: at.maxHeight }}
+          style={{ position: "fixed", bottom: at.bottom, maxHeight: at.maxHeight }}
           className={`z-50 ${width} max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl`}
         >
           {children(() => close(true))}
@@ -286,7 +292,7 @@ function ReglagesParDefaut({ close, dansDialogue }: { close: () => void; /** Au 
         }}
         className={`${ROW} text-muted`}
       >
-        Changer les réglages par défaut
+        Réglages par défaut
       </button>
     </div>
   );
@@ -410,7 +416,7 @@ function ProviderSwitcher({ session, running }: { session: SessionSummary; runni
       label={
         <span className="flex items-center gap-1.5" role={vers ? "status" : undefined}>
           <Marque service={vers ?? session.provider} />
-          <span className={`truncate ${vers ? "shimmer-text" : ""}`}>{vers ? `Passage à ${label}…` : label}</span>
+          <span className={`truncate ${vers ? "" : "group-data-etroit/pied:hidden"}`}>{vers ? `Passage à ${label}…` : label}</span>
         </span>
       }
       title={vers ? `${label} s'ouvre : quelques secondes` : "Agent de cette conversation (bascule avec reprise du contexte)"}
@@ -528,12 +534,19 @@ function UsagePop({ provider }: { provider: ProviderId }) {
 /** La ligne des réglages d'une session ouverte, sous la saisie. */
 export function SessionSettings({ session, running, liveUsage = null, compactEnFile = false }: { session: SessionSummary; running: boolean; liveUsage?: Jauge | null; compactEnFile?: boolean }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-0.5">
+    // Sous 400 px, même resserrés : les noms se coupent plutôt que de rejeter le rond du contexte sur un troisième rang.
+    <div data-reglages className="flex min-w-0 flex-wrap items-center justify-end gap-0.5 max-[400px]:group-data-etroit/pied:flex-nowrap">
       <ProviderSwitcher session={session} running={running} />
       <ModelPicker session={session} disabled={false} />
       <EffortPicker session={session} disabled={false} />
       {/* Une conversation garde son mode : l'agent y demande toujours avant d'agir. */}
       {session.modes.length > 1 && session.kind !== "chat" && <ModePicker session={session} disabled={false} />}
+      {/* Le CTO sans ses gardes n'a que ce mode : il se lit, il ne se change pas. */}
+      {session.cto && session.modes.length === 1 && (
+        <span className="px-2 py-1 text-meta whitespace-nowrap" title="Tant que les protections ne sont pas en place, chaque commande te demande ton accord" data-mode-fixe>
+          {modeLabel(session.modes[0]!).name}
+        </span>
+      )}
       <ContextPop session={session} liveUsage={liveUsage} running={running} compactEnFile={compactEnFile} />
       <span className="contents max-md:hidden"><UsagePop provider={session.provider} /></span>
     </div>

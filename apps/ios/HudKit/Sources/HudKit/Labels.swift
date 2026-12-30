@@ -2,6 +2,11 @@
 import Foundation
 
 public enum Labels {
+    /// « 1 section », « 3 sections » : le nombre et son mot accordé (zéro reste au singulier), comme `pluriel` de l'écran.
+    public static func pluriel(_ n: Int, _ un: String, _ plusieurs: String? = nil) -> String {
+        "\(n) \(n > 1 ? plusieurs ?? un + "s" : un)"
+    }
+
     static let modes: [String: (name: String, hint: String)] = [
         "default": ("Manuel", "Demande avant de modifier"),
         "acceptEdits": ("Modifications acceptées", "Demande pour les commandes"),

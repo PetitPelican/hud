@@ -1,18 +1,23 @@
 // Ce que le harnais demande au poste avant un premier agent : Python 3.9 ou plus, et Git.
 import { execFile } from "node:child_process";
 import type { Prerequis } from "../../../packages/protocol/src/aide.ts";
-import { findPython } from "./harnais.ts";
+import { candidatsPython } from "./harnais.ts";
+import { rafraichirPath } from "./poste-path.ts";
 import { chercherGit } from "./programmes.ts";
 
 export type Sondes = {
-  python: () => string | null;
+  /** Avant de regarder : reprend le PATH du poste, pour voir ce qui vient d'être installé. */
+  rafraichir?: () => Promise<void>;
+  /** Un Python, ou plusieurs dans l'ordre de préférence. */
+  python: () => string | string[] | null;
   git: () => string | null;
   /** « 3.12 », ou null si le programme ne répond pas. */
   version: (python: string) => Promise<string | null>;
 };
 
-const POSTE: Sondes = {
-  python: findPython,
+export const POSTE: Sondes = {
+  rafraichir: () => rafraichirPath(),
+  python: () => candidatsPython(),
   git: () => chercherGit(process.env.PATH ?? ""),
   version: (python) =>
     new Promise((fini) =>
@@ -23,11 +28,23 @@ const POSTE: Sondes = {
 };
 
 export async function lirePrerequis(sondes: Sondes = POSTE): Promise<Prerequis> {
+  return (await chercherPoste(sondes)).prerequis;
+}
+
+/** Les prérequis, et le Python retenu pour lancer le paquet (`null` si aucun ne convient). */
+export async function chercherPoste(sondes: Sondes = POSTE): Promise<{ prerequis: Prerequis; python: string | null }> {
+  await sondes.rafraichir?.();
   const git = sondes.git() ? ("ok" as const) : ("absent" as const);
-  const chemin = sondes.python();
-  if (!chemin) return { python: { etat: "absent", version: null }, git };
-  const version = await sondes.version(chemin);
-  if (!version) return { python: { etat: "muet", version: null }, git };
-  const [majeur = 0, mineur = 0] = version.split(".").map(Number);
-  return { python: { etat: majeur > 3 || (majeur === 3 && mineur >= 9) ? "ok" : "ancien", version }, git };
+  const trouves = [sondes.python() ?? []].flat();
+  if (!trouves.length) return { prerequis: { python: { etat: "absent", version: null }, git }, python: null };
+  // Un Python trop vieux ou muet ne cache pas un bon, installé à côté depuis.
+  let ancien: string | null = null;
+  for (const chemin of trouves) {
+    const version = await sondes.version(chemin);
+    if (!version) continue;
+    const [majeur = 0, mineur = 0] = version.split(".").map(Number);
+    if (majeur > 3 || (majeur === 3 && mineur >= 9)) return { prerequis: { python: { etat: "ok", version }, git }, python: chemin };
+    ancien ??= version;
+  }
+  return { prerequis: { python: ancien ? { etat: "ancien", version: ancien } : { etat: "muet", version: null }, git }, python: null };
 }

@@ -201,8 +201,7 @@ struct SessionFollowView: View {
         else { parts.append("Standard") }
         let denied = h.deniedTools?.count ?? 0
         if denied > 0 {
-            let s = denied > 1 ? "s" : ""
-            parts.append("\(denied) outil\(s) filtré\(s)")
+            parts.append(Labels.pluriel(denied, "outil filtré", "outils filtrés"))
         }
         return parts.joined(separator: " · ")
     }
@@ -333,7 +332,7 @@ struct SessionFollowView: View {
             Section {
                 NavigationLink { SessionChangesView(sessionId: sessionId) } label: {
                     HStack(spacing: 8) {
-                        Text("Modifications")
+                        Text("Fichiers modifiés")
                         Spacer()
                         Text("+\(git.added)").foregroundStyle(Color.ok)
                         Text("−\(git.removed)").foregroundStyle(Color.bad)

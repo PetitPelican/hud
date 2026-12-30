@@ -164,6 +164,7 @@ const SKILL_LABELS: Record<string, string> = {
   "agentic-clean": "Ménage d'un projet",
   "agentic-init": "Monter un atelier",
   "agentic-team": "Vue d'équipe",
+  equipe: "Équipe",
   caveman: "Réponses compressées",
   "project-init": "Remplir la mémoire d'un projet",
   "publish-docs": "Publier la documentation",
@@ -194,17 +195,17 @@ export const HOOK_KIND_VISUAL: Record<
   { label: string; color: string; icon: string }
 > = {
   block: {
-    label: "Bloquant",
+    label: "Peut bloquer",
     color: "#ef4444",
     icon: "M8 2.2 3 4.2v3.6c0 3 2.1 5.2 5 6 2.9-.8 5-3 5-6V4.2zM8 5.8v2.7M8 10.6h.01",
   },
   inject: {
-    label: "Injection contexte",
+    label: "Informe",
     color: "#f59e0b",
     icon: "M8.8 2.2 3.5 9h4.2l-.7 4.8L12.5 7H8.2l.6-4.8z",
   },
   audit: {
-    label: "Contrôle & journal",
+    label: "Contrôle",
     color: "#38bdf8",
     icon: "M3 8.2 6.2 11.4 13 4.6",
   },

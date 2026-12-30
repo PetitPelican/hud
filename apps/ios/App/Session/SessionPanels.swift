@@ -21,14 +21,14 @@ struct SessionPanelMenu: View {
         Button("Suivi", systemImage: "list.bullet.clipboard") { panel = .follow }
         if session?.kind != "chat" {
             Button("Fichiers", systemImage: "folder") { panel = .files }
-            Button("Modifications", systemImage: "plus.forwardslash.minus") { panel = .changes }
+            Button("Fichiers modifiés", systemImage: "plus.forwardslash.minus") { panel = .changes }
             Button("Terminal", systemImage: "terminal") { panel = .terminal }
         }
         Button("Contexte", systemImage: "chart.pie") { panel = .context }
         Menu("Session", systemImage: "slider.horizontal.3") {
             Button("Réglages de la session", systemImage: "gearshape") { panel = .settings }
             if session?.provider == "claude" {
-                Button("Remote Control (Claude)", systemImage: "antenna.radiowaves.left.and.right") { panel = .remote }
+                Button("Accès à distance (Claude)", systemImage: "antenna.radiowaves.left.and.right") { panel = .remote }
             }
             let paused = store.queue(sessionId).paused
             Button(paused ? "Reprendre la file d'attente" : "Mettre la file d'attente en pause", systemImage: paused ? "play" : "pause") {

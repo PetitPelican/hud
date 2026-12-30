@@ -170,6 +170,12 @@ export class AcpConnection extends EventEmitter {
     this.resolveDone();
   }
 
+  /** Arrêt immédiat, tout l'arbre, attendu : pour qui n'a rien à laisser finir. */
+  async couper(): Promise<void> {
+    await tuerArbre(this.child);
+    await this.done;
+  }
+
   close(): void {
     if (this.closed) return;
     try {

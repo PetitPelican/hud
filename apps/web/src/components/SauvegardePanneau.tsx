@@ -1,10 +1,10 @@
 // La page Sauvegarde en un seul bloc (forme de Designer, 29/12) : l'en-tête dit où on en est avec un seul bouton, et
 // la liste des agents dit ce qui part. « Envoyer » recopie les agents dans le dépôt local, puis ouvre la fenêtre
-// d'envoi sur le poste : c'est elle qui demande un code et qui envoie, jamais le service ni cette page (avis
+// d'envoi sur le poste : c'est elle qui demande l'accord et qui envoie, jamais le service ni cette page (avis
 // d'Archi, garde d.1).
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { SauvegardeEtat } from "../../../../packages/protocol/src/index.ts";
-import { alerteAcces, PAGE_AUTORISATIONS } from "../lib/github.ts";
+import { alerteAcces } from "../lib/github.ts";
 import { avecListe } from "../lib/mentions-dit.ts";
 import { entete, envoiPossible, type LigneSauvegarde, partageChoix, resteDit, totalDit } from "../lib/sauvegarde.ts";
 import { usePick } from "../lib/store.ts";
@@ -63,7 +63,7 @@ export function SauvegardePanneau({
 
   const envoye = etat?.envoi && (etat.envoi.etat === "ok" || etat.envoi.etat === "rien");
   // Le trait dit où en est la copie : plein et vert une fois envoyée, ambre quand GitHub est relié, pointillé avant.
-  const trait = !etat?.relie ? { couleur: "var(--muted)", tirets: "2 7" } : envoye && t.ton === "neutre" ? { couleur: "var(--ok)", tirets: undefined } : { couleur: "var(--accent)", tirets: "10 10" };
+  const trait = !etat?.relie?.depot ? { couleur: "var(--muted)", tirets: "2 7" } : envoye && t.ton === "neutre" ? { couleur: "var(--ok)", tirets: undefined } : { couleur: "var(--accent)", tirets: "10 10" };
   const coches = lignes.filter((l) => l.cle !== null && !l.exclu && choix.includes(l.cle)).map((l) => l.key);
   const { colonne, hauteur, milieux } = useMilieux(lignes.map((l) => l.key).join("\n"));
 
@@ -144,12 +144,7 @@ export function SauvegardePanneau({
       )}
       {(alerte || erreur) && (
         <p role="alert" className={`${BORD} py-2.5 text-[13px] text-bad [overflow-wrap:anywhere]`}>
-          {erreur ?? alerte}{" "}
-          {!erreur && (
-            <a href={PAGE_AUTORISATIONS} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">
-              Le retirer sur GitHub
-            </a>
-          )}
+          {erreur ?? alerte}
         </p>
       )}
       </div>

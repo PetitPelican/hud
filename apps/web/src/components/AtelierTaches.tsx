@@ -7,12 +7,14 @@ import { skillLabel } from "../lib/harnaisVisuals.ts";
 import { useSorteOutils, type Sorte } from "../lib/outils-onglet.ts";
 import { lignesSante } from "../lib/sante.ts";
 import { lignesSauvegarde } from "../lib/sauvegarde.ts";
+import { paquetManque, usePosteLu } from "../lib/harnais-poste.ts";
 import { useStore } from "../lib/store.ts";
 import { ecrireA, resumeConsignes, useCopie } from "./AtelierAgent.tsx";
 import { Bascule, Bloc, DISCRET, Ligne, LignePoint, Liste, PLEIN, Retour, Rond, Tete } from "./AtelierBase.tsx";
 import { Picto, Segments, type NomPicto } from "./AtelierVisuel.tsx";
 import { SauvegardePanneau } from "./SauvegardePanneau.tsx";
 import { Select } from "./Select.tsx";
+import { InstallerEntretien, usePosteSansHarnais } from "./aide/CarteInstaller.tsx";
 
 // ── Outils ────────────────────────────────────────────────────────────────────
 
@@ -345,13 +347,15 @@ export function useEntretien(maintenant: number, groupe = false) {
   const harnais = useStore((s) => s.harnais);
   const sessions = useStore((s) => s.sessions);
   const suivi = useStore((s) => s.suiviMaj);
+  const distant = useStore((s) => Boolean(s.activeHostId));
+  const sansHarnais = usePosteLu((p) => paquetManque(p.lu)) && !distant;
   return useMemo(() => {
     const maj = misesAJour(harnais, sessions, suivi, groupe);
     const e = entretien(monitoring, maintenant, suivisMaj(harnais, sessions, suivi));
     const points = [...e.points, ...pointsSante(sante?.mesure ? lignesSante(sante.mesure) : [])];
     // Le compteur compte ce qui attend un clic, sur la page comme sur l'accueil.
-    return { ...e, points, maj, attendent: points.length + misesAJour(harnais, sessions, suivi).filter(attendUnClic).length };
-  }, [monitoring, sante, harnais, sessions, suivi, groupe, maintenant]);
+    return { ...e, points, maj, attendent: sansHarnais ? 1 : points.length + misesAJour(harnais, sessions, suivi).filter(attendUnClic).length };
+  }, [sansHarnais, monitoring, sante, harnais, sessions, suivi, groupe, maintenant]);
 }
 
 /** À l'ouverture : les versions relues, elles changent aussi hors de HUD ; en partant, « à jour » a été lu. */
@@ -421,6 +425,7 @@ function Cadran({ e, verification, onTout }: { e: ReturnType<typeof useEntretien
 
 export function PageEntretien({ maintenant }: { maintenant: number }) {
   useVersionsFraiches();
+  const sansHarnais = usePosteSansHarnais();
   const monitoring = useStore((s) => s.monitoring);
   const sante = useStore((s) => s.sante);
   const verification = useStore((s) => s.verification);
@@ -428,6 +433,13 @@ export function PageEntretien({ maintenant }: { maintenant: number }) {
   const e = useEntretien(maintenant);
   const livrees = monitoring?.liste.filter((v) => v.livree).map((v) => v.nom) ?? [];
   const panne = monitoring?.error ?? (sante && !sante.mesure ? sante.error : null);
+  if (sansHarnais)
+    return (
+      <div>
+        <Tete titre={PAGES.entretien.titre} phrase={PAGES.entretien.phrase} />
+        <InstallerEntretien poste={sansHarnais} />
+      </div>
+    );
   return (
     <div>
       <Tete titre={PAGES.entretien.titre} phrase={PAGES.entretien.phrase} />

@@ -70,8 +70,8 @@ struct Composer: View {
                         Button("Dossier") { insert = .folder }
                     }
                     if session?.commands?.isEmpty == false { Button("Commandes") { text.wrappedValue = "/"; focus = true } }
-                    Button("Connecteurs") { insert = .connectors }
-                    Button("Plug-ins") { insert = .plugins }
+                    Button("Services branchés") { insert = .connectors }
+                    Button("Extensions") { insert = .plugins }
                 }
             }
         }
@@ -113,8 +113,8 @@ struct Composer: View {
                 focus = true
             })
         }
-        more.append(PopItem(title: "Connecteurs") { insert = .connectors })
-        more.append(PopItem(title: "Plug-ins") { insert = .plugins })
+        more.append(PopItem(title: "Services branchés") { insert = .connectors })
+        more.append(PopItem(title: "Extensions") { insert = .plugins })
         return [settings, [PopItem(title: "Plus", children: more)]]
     }
 

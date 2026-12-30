@@ -4,6 +4,7 @@ import { completeCommand, matchCommands, shortDescription, slashQuery } from "..
 import { envoiClavier, modeKey } from "../lib/comfort.ts";
 import { enRoute } from "../lib/prevision.ts";
 import { applyMention, attachmentUrl, MAX_IMAGES, mentionQuery, splitPath, stillMatching } from "../lib/compose.ts";
+import { demandePosee } from "../lib/cto.ts";
 import { imageFiles, prepareImage, type Draft } from "../lib/images.ts";
 import { formatBytes, MAX_TEXT_FILES, packTextFiles, prepareTextFile, type TextDraft } from "../lib/textfiles.ts";
 import { remoteUrl, usePick, useStore } from "../lib/store.ts";
@@ -25,6 +26,7 @@ import { planProgress, type Ask, type Permission, type Queued, type Timeline } f
 import { DemandeCarte } from "./Demande.tsx";
 import { LigneSaisie } from "./Parallele.tsx";
 import type { Jauge } from "../lib/contexte.ts";
+import { surPlusieursRangs } from "../lib/largeur.ts";
 import { EtiquetteAuteur, titreInformation } from "./Auteur.tsx";
 import type { PlanEntry, ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
@@ -435,7 +437,7 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
                       ? "Interrompre le tour en cours et envoyer ce message maintenant"
                       : "Envoyer ce message maintenant"
                 }
-                className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-accent max-md:h-11 max-md:w-9"
+                className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-accent-text max-md:h-11 max-md:w-9"
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
                   <path d="M8.5 2 3.5 9h4l-.5 5 5.5-7.5h-4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -587,14 +589,24 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
   const shownAsk = useQuestionMontree(asks);
   const pied = useRef<HTMLDivElement>(null);
   // Mesurée ici plutôt que par une règle de conteneur : celle-ci déplacerait les menus flottants ouverts depuis la rangée.
+  // Étroite : les réglages ne tiennent plus sur un rang avec leurs noms (quels que soient la largeur ou le nom du modèle).
+  const mesurerPied = () => {
+    const el = pied.current;
+    if (!el) return;
+    el.removeAttribute("data-etroit");
+    const rang = el.querySelector("[data-reglages]");
+    if (rang && surPlusieursRangs(rang.querySelectorAll("button"))) el.setAttribute("data-etroit", "");
+  };
   useLayoutEffect(() => {
     const el = pied.current;
     if (!el) return;
-    const mesurer = () => el.toggleAttribute("data-etroit", el.clientWidth < 340);
-    mesurer();
-    const o = new ResizeObserver(mesurer);
-    o.observe(el);
-    return () => o.disconnect();
+    mesurerPied();
+    // La largeur, mais aussi le contenu : un nom de modèle ou un pourcentage qui change déplace la coupe.
+    const taille = new ResizeObserver(mesurerPied);
+    const contenu = new MutationObserver(mesurerPied);
+    taille.observe(el);
+    contenu.observe(el, { childList: true, characterData: true, subtree: true });
+    return () => (taille.disconnect(), contenu.disconnect());
   }, []);
   const { providers, projects, draftProvider, draftCwd, draftIsolate, draftChat, ctrlEnter, agentPrefs, send, cancel, set, connected, files } = usePick("providers", "projects", "draftProvider", "draftCwd", "draftIsolate", "draftChat", "ctrlEnter", "agentPrefs", "send", "cancel", "set", "connected", "files");
   const suiviOuvert = useStore((s) => s.panel === "rail");
@@ -648,6 +660,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
   const [previewDraftIdx, setPreviewDraftIdx] = useState<number | null>(null);
   const [over, setOver] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const auBout = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   /** Joint des images ou des fichiers texte/code : filtrés, réduits au besoin, refusés en clair sinon. */
   const attach = async (list: File[]) => {
@@ -898,9 +911,9 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
               title="Cliquer pour reprendre la suggestion (ou Tab)"
               className="group/sug flex min-w-0 max-w-full items-center gap-2 rounded-full border border-line/80 bg-surface/90 px-3 py-1 text-left text-xs text-muted transition-colors hover:border-muted/50 hover:bg-raised hover:text-ink"
             >
-              <span className="shrink-0 text-accent/80" aria-hidden>✦</span>
+              <span className="shrink-0 text-signe" aria-hidden>✦</span>
               <span className="min-w-0 truncate">{offer}</span>
-              <span className="hidden shrink-0 rounded border border-line px-1 py-0.2 font-mono text-[10px] text-muted/80 sm:inline">Tab</span>
+              <span className="hidden shrink-0 rounded border border-line px-1 py-0.2 font-mono text-2xs text-muted sm:inline">Tab</span>
             </button>
             <button
               type="button"
@@ -1004,6 +1017,11 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
             value={text}
             onChange={(e) => (setText(e.target.value), setCaret(e.target.selectionStart ?? e.target.value.length))}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+            onPointerDown={(e) => (auBout.current = Boolean(session?.cto) && document.activeElement !== e.currentTarget && demandePosee(text))}
+            onClick={(e) => {
+              if (auBout.current) e.currentTarget.setSelectionRange(text.length, text.length);
+              auBout.current = false;
+            }}
             onPaste={(e) => {
               const list = imageFiles(e.clipboardData);
               if (!list.length) return; // du texte : le navigateur le colle comme toujours
@@ -1053,7 +1071,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
                 disabled={busy}
                 aria-label="Envoyer tout de suite"
                 title={running ? "Envoyer tout de suite : interrompt le tour en cours" : "Envoyer tout de suite, devant la file"}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-hover hover:text-accent"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-hover hover:text-accent-text"
               >
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
                   <path d="M8.5 2 3.5 9h4l-.5 5 5.5-7.5h-4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />

@@ -48,7 +48,7 @@ struct ChatLine: View {
                 }
                 Spacer(minLength: 0)
                 if session.waits { Text("Question").font(.subheadline).foregroundStyle(Color.accentText) }
-                else if session.working { Spinner() }
+                else if session.busy { Spinner() }
                 else { Text(Date.short(session.updatedAt)).font(.subheadline).foregroundStyle(Color.muted) }
             }
             .frame(minHeight: pad == nil ? 48 : nil)

@@ -76,7 +76,7 @@ export class Aide {
   }
 
   async demander(conversation: string, question: string, historique: AideEchange[] = [], contexte: AideContexte = {}): Promise<AideReponse> {
-    if (this.enCours.has(conversation)) return panne("panne", "L'aide répond encore à la question d'avant.");
+    if (this.enCours.has(conversation)) return panne("panne", "Le guide répond encore à la question d'avant.");
     this.enCours.add(conversation);
     try {
       return await this.poser(conversation, question, historique, contexte);
@@ -85,7 +85,7 @@ export class Aide {
       const m = (e as Error).message;
       if (isQuotaLimitMessage(m)) return panne("epuise", m);
       if (/authentication required|not logged in|unauthenticated|please (log|sign) ?in|login required|run \/login/i.test(m)) return panne("compte", humanError("claude", m));
-      return panne("panne", "L'aide n'a pas répondu : " + m.slice(0, 400));
+      return panne("panne", "Le guide n'a pas répondu : " + m.slice(0, 400));
     } finally {
       this.enCours.delete(conversation);
     }

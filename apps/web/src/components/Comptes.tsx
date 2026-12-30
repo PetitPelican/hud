@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import type { AccountState, ProviderId, Usage } from "../../../../packages/protocol/src/index.ts";
 import { cibleConnexion, epuise, estCePoste, jaugesCompte, nomNouveauCompte, plusieursComptes, profilsDe, type JaugeCompte } from "../lib/comptes.ts";
-import { alerteAcces, carteGithub, PAGE_AUTORISATIONS } from "../lib/github.ts";
+import { alerteAcces, carteGithub } from "../lib/github.ts";
 import { usePick, useStore, type AccountProfileItem, type ImportPreview } from "../lib/store.ts";
 import { Marque, NOM, type Service } from "./Marque.tsx";
+import { D, Trait } from "./Pictos.tsx";
 
 const DISCRET = "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1.5 text-[13px] hover:bg-hover disabled:opacity-50 max-md:min-h-10 max-md:text-sm";
 const PLEIN = "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-ink px-4 py-1.5 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50 max-md:min-h-10 max-md:text-sm";
@@ -95,7 +96,6 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascu
             <span className="min-w-0 truncate" title={nom}>
               {nom}
             </span>
-            {plusieurs && actif && <span className="rounded-md bg-accent/18 px-1.5 py-px text-[11.5px] font-medium text-accent-text">Utilisé</span>}
           </div>
           <div className="truncate text-muted first-letter:uppercase">{usage?.plan ?? s.method ?? ""}</div>
         </div>
@@ -124,7 +124,7 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascu
             </div>
           )}
         </div>
-        <div className={`flex items-end gap-1.5 md:flex-col ${!actif ? "max-md:order-4 max-md:col-span-2 max-md:flex-row-reverse max-md:items-center max-md:justify-between" : "max-md:self-start"}`}>
+        <div className={`flex items-end gap-1.5 md:flex-col ${!actif || plusieurs ? "max-md:order-4 max-md:col-span-2 max-md:flex-row-reverse max-md:items-center max-md:justify-between" : "max-md:self-start"}`}>
           {!actif && (
             <button type="button" disabled={busy} onClick={() =>
                 void geste(async () => {
@@ -135,6 +135,12 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascu
               } className={conseille ? PLEIN : DISCRET}>
               Utiliser ce compte
             </button>
+          )}
+          {plusieurs && actif && (
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap py-[7px] text-[13px] max-md:min-h-10 max-md:text-sm">
+              <Trait d={D.ok} trait={2.1} className="text-live" />
+              Compte utilisé
+            </span>
           )}
           {!demande && (
             <button type="button" data-deconnecter disabled={busy} onClick={() => setDemande(true)} className={LIEN}>
@@ -428,7 +434,7 @@ function CarteAgent({ service }: { service: ProviderId }) {
   );
 }
 
-/** GitHub, pour la sauvegarde : relié une fois, puis un code par envoi. Tout se fait dans la fenêtre d'envoi, sur le poste. */
+/** GitHub, pour la sauvegarde : relié une fois. Tout se fait dans la fenêtre d'envoi, sur le poste. */
 export function CarteGithub() {
   const { sauvegardeEtat: etat, loadSauvegardeEtat, ouvrirEnvoi, suivreEnvoi } = usePick("sauvegardeEtat", "loadSauvegardeEtat", "ouvrirEnvoi", "suivreEnvoi");
   const [occupe, setOccupe] = useState(false);
@@ -472,19 +478,16 @@ export function CarteGithub() {
               </a>
             </span>
           )}
-          <a href={`https://github.com/apps/${etat.relie.app.slug}/installations/new`} target="_blank" rel="noreferrer noopener" className={DISCRET + " ml-auto"}>
-            {etat.relie.depot ? "Changer de dépôt" : "Choisir le dépôt"}
-          </a>
+          {etat.relie.depot && (
+            <a href={`https://github.com/apps/${etat.relie.app.slug}/installations/new`} target="_blank" rel="noreferrer noopener" className={DISCRET + " ml-auto"}>
+              Changer de dépôt
+            </a>
+          )}
         </div>
       )}
       {(alerte || erreur) && (
         <p role="alert" className={DEDANS + " text-[13px] text-bad [overflow-wrap:anywhere]"}>
-          {erreur ?? alerte}{" "}
-          {!erreur && (
-            <a href={PAGE_AUTORISATIONS} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">
-              Le retirer sur GitHub
-            </a>
-          )}
+          {erreur ?? alerte}
         </p>
       )}
     </Carte>

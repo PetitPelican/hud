@@ -120,7 +120,7 @@ struct AgentsSettings: View {
     @ViewBuilder private func local(_ prefs: AgentPreferences) -> some View {
         Section(caption: "Sessions") {
             toggle("Statut dans la liste", \.statusBadges, prefs)
-            toggle("Ouvrir les fichiers écrits", \.autoOpenFiles, prefs)
+            toggle("Ouvrir les fichiers modifiés", \.autoOpenFiles, prefs)
             Picker("Archiver les inactives", selection: Binding(get: { prefs.autoArchiveDays ?? 0 }, set: { days in archive(after: days) })) {
                 Text("Jamais").tag(0)
                 ForEach(choices(prefs.autoArchiveDays), id: \.self) { Text("Après \($0) jours").tag($0) }

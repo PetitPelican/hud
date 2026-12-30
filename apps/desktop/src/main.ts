@@ -8,7 +8,7 @@ import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nati
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, watchFile, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDir, loadToken } from "../../daemon/src/config.ts";
-import { COOKIE, allowed, decide, fitBounds, gesteRecent, iconesBureau, inside, outside, overlay, readSettings, remoteUrl, toast, trayText, urgent, waitingSessions } from "./plan.ts";
+import { APP_ID, COOKIE, allowed, decide, fitBounds, gesteRecent, iconesBureau, inside, outside, overlay, readSettings, remoteUrl, toast, trayText, urgent, waitingSessions } from "./plan.ts";
 import { fichierApparence, LOGO_DU_SERVICE, logoGarde, type LogoChoisi } from "../../daemon/src/apparence.ts";
 import { freePort, launch, probe, waitReady, type Launched } from "./service.ts";
 import type { SessionSummary } from "../../../packages/protocol/src/index.ts";
@@ -30,7 +30,6 @@ app.setName("HUD");
 if (process.env.COCKPIT_DESKTOP_HOME) app.setPath("userData", process.env.COCKPIT_DESKTOP_HOME);
 // Windows range les notifications et l'icône de la barre des tâches sous ce nom ; il ne montre
 // les notifications d'une application que si son raccourci du menu Démarrer porte le même.
-const APP_ID = "agent-cockpit.desktop";
 app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath);
 
 const home = app.getPath("userData");

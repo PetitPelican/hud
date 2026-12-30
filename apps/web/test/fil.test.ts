@@ -1,7 +1,7 @@
 // La forme du fil : une carte par fichier et par réponse, les gestes en une ligne, la fin de réponse.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleFichier, decoupeErreur, memeRangee, nomLangage, pagesEcrites, premieresLignes, rangees, sorteDeNom, titreDuTexte, type Rangee } from "../src/lib/fil.ts";
+import { cleFichier, decoupeErreur, memeRangee, nomLangage, pagesEcrites, premieresLignes, rangees, sorteDeNom, suitLeBas, titreDuTexte, type Rangee } from "../src/lib/fil.ts";
 import type { Item, Tool } from "../src/lib/timeline.ts";
 
 const cwd = "C:\\Atelier\\Site";
@@ -82,4 +82,23 @@ test("sorte, titre, premières lignes, langage, erreur", () => {
   assert.equal(nomLangage("language-constructor"), undefined);
   assert.deepEqual(decoupeErreur("Connexion perdue. Le tour s'est arrêté."), { titre: "Connexion perdue", suite: "Le tour s'est arrêté." });
   assert.deepEqual(decoupeErreur("Délai dépassé"), { titre: "Délai dépassé", suite: "Le tour s'est arrêté." });
+});
+
+test("écrit dans une réponse, montré plus loin : une seule carte dans tout le fil, là où il est montré", () => {
+  const page = () => gestes(outil("edit", "C:/Atelier/Site/a.html"));
+  const r = rangees([user(), page(), parle(), user(), parle(), montre("a.html", "Maquette")], { cwd });
+  assert.deepEqual(cartes(r).map((c) => [c.titre, Boolean(c.montre)]), [["Maquette", true]]);
+  // Réécrit après avoir été montré : un contenu neuf, sa carte revient.
+  const apres = rangees([user(), montre("a.html"), user(), page()], { cwd });
+  assert.equal(cartes(apres).length, 2);
+});
+
+test("le fil suit le bas tant que l'humain ne remonte pas : un bloc qui arrive ne l'arrête pas", () => {
+  const el = (scrollTop: number, scrollHeight = 1000) => ({ scrollTop, scrollHeight, clientHeight: 400 });
+  assert.equal(suitLeBas(true, 600, el(600)), true);
+  assert.equal(suitLeBas(true, 600, el(600, 1200)), true, "un bloc de 200 px arrivé entre-temps");
+  assert.equal(suitLeBas(true, 600, el(400)), false, "l'humain remonte");
+  assert.equal(suitLeBas(true, 600, el(500, 1200)), false, "il remonte pendant que ça arrive");
+  assert.equal(suitLeBas(false, 300, el(400)), false, "il redescend sans atteindre le bas");
+  assert.equal(suitLeBas(false, 400, el(560)), true, "revenu près du bas");
 });

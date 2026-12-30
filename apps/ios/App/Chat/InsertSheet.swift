@@ -10,16 +10,16 @@ enum InsertKind: String, Identifiable, CaseIterable {
         switch self {
         case .file: "Fichier du projet"
         case .folder: "Dossier"
-        case .connectors: "Connecteurs"
-        case .plugins: "Plug-ins"
+        case .connectors: "Services branchés"
+        case .plugins: "Extensions"
         }
     }
     var pill: String {
         switch self {
         case .file: "Fichiers"
         case .folder: "Dossiers"
-        case .connectors: "Connecteurs"
-        case .plugins: "Plug-ins"
+        case .connectors: "Services branchés"
+        case .plugins: "Extensions"
         }
     }
 }
@@ -144,7 +144,7 @@ struct InsertSheet: View {
                 Text("Aucun serveur MCP configuré.").font(.subheadline).foregroundStyle(Color.muted).padding(.vertical, 8)
             }
             ForEach(found) { c in
-                Button { pick("Utilise le connecteur MCP \(c.name) : ") } label: {
+                Button { pick("Utilise le service branché \(c.name) : ") } label: {
                     HStack {
                         Text(c.name).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Color.ink).lineLimit(1)
                         Spacer(minLength: 8)
@@ -159,7 +159,7 @@ struct InsertSheet: View {
         case .plugins:
             let found = (extras?.plugins ?? []).filter { $0.provider == provider && matches($0.name) }
             if found.isEmpty {
-                Text("Aucun plug-in détecté.").font(.subheadline).foregroundStyle(Color.muted).padding(.vertical, 8)
+                Text("Aucune extension détectée.").font(.subheadline).foregroundStyle(Color.muted).padding(.vertical, 8)
             }
             ForEach(found) { p in
                 Toggle(isOn: Binding(get: { p.enabled }, set: { on in Task { await toggle(p.id, on) } })) {

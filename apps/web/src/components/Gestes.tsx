@@ -22,7 +22,7 @@ export function Copier({ texte, className = "" }: { texte: string; className?: s
           setTimeout(() => setFait(false), 1500);
         })
       }
-      className={`rounded-md text-xs text-muted hover:text-ink max-sm:min-h-10 ${className}`}
+      className={`min-h-6 min-w-10 rounded-md text-xs text-muted hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11 ${className}`}
     >
       {fait ? "Copié" : "Copier"}
     </button>
@@ -137,7 +137,7 @@ function LigneGeste({ t, sid, cwd, cote }: { t: Tool } & Ou) {
           className="flex h-[34px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left text-meta whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-default max-sm:h-10"
         >
           <Trait d={D[g.ic]} className={rate ? "text-bad" : "text-muted"} />
-          <span className={`min-w-0 truncate ${enCours ? "shimmer-text" : "text-ink"}`}>{g.titre}</span>
+          <span className={`min-w-0 truncate ${enCours ? "text-muted" : "text-ink"}`}>{g.titre}</span>
           {g.detail && !(ouvert && plie === "texte") && <span className={`min-w-0 flex-[1_9_0] truncate text-muted ${g.lieu ? "max-sm:hidden" : ""}`}>{g.detail}</span>}
           {(rate || c || duree) && (
             <span className={`ml-auto shrink-0 text-xs tabular-nums ${rate ? "text-bad" : ""} ${ouvrable ? "sm:group-focus-within:hidden sm:group-hover:hidden" : ""}`}>
@@ -220,7 +220,7 @@ export function LigneGestes({ gestes, sid, cwd, cote, detaille, avant }: { geste
         </>
       }
     >
-      <span className={r.enCours ? "shimmer-text" : undefined}>
+      <span>
         <Resume gestes={gestes} separateur=", " />
       </span>
     </Ligne>

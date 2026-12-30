@@ -2,7 +2,7 @@
 // boutons, la réponse rendue dans la forme de chaque agent, et ce qui arrive
 // quand l'agent n'attend plus (réponse tardive), quand on interrompt, quand on écarte.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -17,12 +17,13 @@ let store: Store;
 let mgr: SessionManager;
 let events: NormalizedEvent[];
 
-function manager(questionDeferMs?: number): SessionManager {
+function manager(questionDeferMs?: number, o: { attachmentsDir?: string; env?: Record<string, string> } = {}): SessionManager {
   const m = new SessionManager(store, {
     roots: [dir],
     initTimeoutMs: 10000,
     ...(questionDeferMs !== undefined ? { questionDeferMs } : {}),
-    command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env } } }),
+    ...(o.attachmentsDir ? { attachmentsDir: o.attachmentsDir } : {}),
+    command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, ...o.env } } }),
   });
   m.on("event", (e: NormalizedEvent) => events.push(e));
   return m;
@@ -458,4 +459,98 @@ test("une description collée au libellé par un tiret long en est séparée, et
     { label: "Sans tiret long - juste un trait" },
   ]);
   assert.deepEqual(toContent(f.fields, [{ selected: ["React"] }]), { q1: "1" });
+});
+
+// ── des images avec la réponse ──────────────────────────────────────────
+
+const png = (n: number) => ({ mimeType: "image/png", data: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(`image-${n}`)]).toString("base64"), name: `n${n}.png` });
+const gardeesDe = (id: string) => (existsSync(join(dir, "pieces", id)) ? readdirSync(join(dir, "pieces", id)).length : 0);
+
+async function posee(texte: string, o: { env?: Record<string, string>; delai?: number } = {}) {
+  await mgr.shutdown();
+  mgr = manager(o.delai, { attachmentsDir: join(dir, "pieces"), ...(o.env ? { env: o.env } : {}) });
+  const s = await mgr.create({ provider: "antigravity", cwd: dir });
+  await mgr.prompt(s.id, texte);
+  const q = (await until(of("question_request"))) as any;
+  return { s, q: q.payload };
+}
+
+test("image jointe à une réponse attendue : l'agent reçoit la réponse et l'image dans le même message", async () => {
+  const { s, q } = await posee("question");
+  assert.equal(q.images, true);
+  mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"], images: [png(1)] }]);
+  await until(() => texts().includes("image(s) reçue(s)"));
+  assert.match(texts(), /1 image\(s\) reçue\(s\) : image\/png 15 o — avec : Ma réponse[\s\S]*→ Vert ; image jointe/);
+  const resolues = events.filter(of("question_resolved")) as any[];
+  assert.deepEqual(resolues.map((e) => e.payload.outcome), ["answered"]);
+  assert.equal(resolues[0].payload.answers[0].attachments.length, 1);
+  assert.equal(resolues[0].payload.answers[0].images, undefined, "le contenu ne va pas au journal");
+  const parti = events.filter((e: any) => e.type === "user_message").at(-1) as any;
+  assert.deepEqual(parti.payload.attachments, resolues[0].payload.answers[0].attachments);
+});
+
+test("la réponse se reconnaît jusqu'au bout, le tour qu'elle coupe n'est pas un arrêt ; partie, elle ne repart pas", async () => {
+  const { s, q } = await posee("question");
+  mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"], images: [png(1)] }]);
+  await until(() => texts().includes("image(s) reçue(s)"));
+  const par = (t: string) => events.filter(of(t)).map((e: any) => e.payload);
+  assert.equal(par("message_queued").at(-1).repond, q.requestId);
+  assert.equal(par("user_message").at(-1).repond, q.requestId);
+  assert.deepEqual([par("turn_complete")[0].stopReason, par("turn_complete")[0].reponse], ["cancelled", true]);
+  assert.throws(() => mgr.renvoyerReponse(s.id, q.requestId), /déjà partie/);
+  assert.throws(() => mgr.renvoyerReponse(s.id, "inconnue"), /n'est plus là/);
+  await until(() => par("turn_complete").length === 2);
+  assert.equal(par("turn_complete")[1].reponse, undefined);
+});
+
+test("retirée avant de partir, la réponse se renvoie avec ses images, une seule fois", async () => {
+  const { s, q } = await posee("question", { delai: 60 });
+  await until(of("question_deferred"));
+  await until(of("turn_complete"));
+  await mgr.prompt(s.id, "lent");
+  mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"], images: [png(1)] }]);
+  const file = (await until(of("message_queued"))) as any;
+  assert.throws(() => mgr.renvoyerReponse(s.id, q.requestId), /attend déjà/);
+  mgr.unqueue(s.id, file.payload.queueId);
+  assert.equal(gardeesDe(s.id), 1, "l'image appartient à la réponse, elle reste");
+  mgr.renvoyerReponse(s.id, q.requestId);
+  assert.throws(() => mgr.renvoyerReponse(s.id, q.requestId), /attend déjà/);
+  mgr.cancel(s.id);
+  await until(() => texts().includes("1 image(s) reçue(s)"));
+  assert.equal(events.filter((e: any) => e.type === "user_message" && e.payload.repond === q.requestId).length, 1);
+});
+
+test("plusieurs questions : chaque image reste à la sienne, et une image seule est une réponse", async () => {
+  const { s, q } = await posee("question plusieurs");
+  mgr.resolveQuestion(s.id, q.requestId, [{ selected: [], images: [png(1)] }, { selected: ["Questions"], images: [png(2), png(3)] }]);
+  await until(() => texts().includes("image(s) reçue(s)"));
+  assert.match(texts(), /3 image\(s\)[\s\S]*→ image jointe n° 1[\s\S]*→ Questions ; images jointes n° 2, 3/);
+  const a = (events.find(of("question_resolved")) as any).payload.answers;
+  assert.deepEqual(a.map((x: any) => x.attachments.map((p: any) => p.name)), [["n1.png"], ["n2.png", "n3.png"]]);
+});
+
+test("image refusée ou en trop : la question reste ouverte, rien n'est gardé", async () => {
+  const { s, q } = await posee("question");
+  assert.throws(() => mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"], images: [png(1), { mimeType: "image/png", data: Buffer.from("du texte").toString("base64") }] }]), /pas une image reconnue/);
+  assert.throws(() => mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"], images: [1, 2, 3, 4, 5, 6, 7].map(png) }]), /6 images au plus/);
+  assert.equal(gardeesDe(s.id), 0);
+  assert.equal(events.filter(of("question_resolved")).length, 0);
+  mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"] }]);
+  await until(of("turn_complete"));
+});
+
+test("un agent qui ne lit pas les images le dit dès la question et refuse la réponse qui en porte", async () => {
+  const { s, q } = await posee("question", { env: { FAKE_NO_IMAGE: "1" } });
+  assert.equal(q.images, false);
+  assert.throws(() => mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"], images: [png(1)] }]), /ne lit pas les images/);
+  assert.equal(events.filter(of("question_resolved")).length, 0);
+});
+
+test("question mise de côté : la réponse tardive part avec ses images", async () => {
+  const { s, q } = await posee("question", { delai: 60 });
+  await until(of("question_deferred"));
+  await until(of("turn_complete"));
+  mgr.resolveQuestion(s.id, q.requestId, [{ selected: ["Vert"], images: [png(1)] }]);
+  await until(() => texts().includes("image(s) reçue(s)"));
+  assert.equal((events.find(of("question_resolved")) as any).payload.late, true);
 });

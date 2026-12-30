@@ -221,6 +221,38 @@ test("le dernier envoi se lit dans le journal du paquet, une ligne coupée pass�
   }
 });
 
+test("relié : seulement avec la clé de l'app, qui n'est jamais rendue", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hud-sauv-cle-"));
+  const store = new Store(":memory:");
+  const token = "jeton-d-essai-0123456789abcdef";
+  const srv = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token, roots: [dir], webDir: null }, manager: new SessionManager(store, { roots: [dir] }), providers: () => [], claudeAppDir: () => null });
+  const h = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  try {
+    const fichier = join(dir, "sauvegarde", "envoi-github.json");
+    mkdirSync(join(dir, "sauvegarde"), { recursive: true });
+    const app = { id: 77, slug: "hud-sauvegarde-abc", client_id: "Iv23client", owner: "moi" };
+    const depot = { id: 900, full_name: "moi/memoires" };
+    // Une liaison d'avant la clé, ou coupée en route : HUD ne pourrait rien envoyer.
+    for (const garde of [{ app, depot }, { app, depot, cle: null }, { app, depot, cle: 12 }]) {
+      writeFileSync(fichier, JSON.stringify(garde));
+      assert.equal(etatSauvegarde(dir).relie, null, JSON.stringify(garde));
+    }
+    writeFileSync(fichier, JSON.stringify({ app, depot, cle: "CLE-CHIFFREE-TEMOIN" }));
+    assert.deepEqual(etatSauvegarde(dir).relie, { app: { slug: app.slug, owner: "moi" }, depot });
+    for (const r of [
+      await srv.inject({ method: "GET", url: "/api/sauvegarde/etat", headers: h }),
+      await srv.inject({ method: "PUT", url: "/api/sauvegarde/choix", headers: h, payload: { choix: [] } }),
+    ]) {
+      assert.equal(r.json().relie.depot.full_name, "moi/memoires");
+      assert.doesNotMatch(r.body, /CLE-CHIFFREE-TEMOIN|"cle"|client_id/);
+    }
+  } finally {
+    await srv.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
 test("ouvrir l'envoi : lancé sans rien lui dire, sans le jeton du service ; une seule fenêtre à la fois", { skip: process.platform !== "win32" }, async () => {
   const data = mkdtempSync(join(tmpdir(), "hud-sauv-ouvrir-"));
   const avant = process.env.COCKPIT_TOKEN;

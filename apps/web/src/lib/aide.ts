@@ -42,6 +42,9 @@ export const useConversation = creerConversation(appeler, coffre, () => {
   return { ecran: ecranCourant(), ...(p ? { demande: texteDemande(p) } : {}) };
 });
 
+/** `origine` : la ligne du fil du CTO qui l'a proposé, pour que sa carte ouvre ensuite l'agent. */
+export type AVerifier = Proposition & { origine?: string };
+
 type Aide = {
   /** La carte d'aide est ouverte. */
   ouverte: boolean;
@@ -53,12 +56,15 @@ type Aide = {
   fermer: () => void;
   montrer: (etapes: Element[]) => void;
   /** La feuille courte « Vérifier et créer ». */
-  feuille: Proposition | null;
+  feuille: AVerifier | null;
   /** Ce que « Tous les réglages » reporte dans la création en trois étapes. */
-  prerempli: Proposition | null;
+  prerempli: AVerifier | null;
   /** La page du premier lancement ne reviendra plus. */
   fait: boolean;
   finir: () => void;
+  /** Passé avant d'avoir connecté un compte : le CTO se crée dès qu'un service est prêt. */
+  ctoAttendu: boolean;
+  passer: () => void;
 };
 
 export const useAide = create<Aide>((set, get) => ({
@@ -82,10 +88,25 @@ export const useAide = create<Aide>((set, get) => ({
   },
   feuille: null,
   prerempli: null,
-  fait: coffre?.getItem(FAIT) === "fait",
+  fait: Boolean(coffre?.getItem(FAIT)),
   finir: () => {
-    if (get().fait) return;
+    if (get().fait && !get().ctoAttendu) return;
     coffre?.setItem(FAIT, "fait");
-    set({ fait: true });
+    set({ fait: true, ctoAttendu: false });
+  },
+  ctoAttendu: coffre?.getItem(FAIT) === "passe",
+  passer: () => {
+    coffre?.setItem(FAIT, "passe");
+    set({ fait: true, ctoAttendu: true });
   },
 }));
+
+// La dernière feuille ouverte est devant : une autre qui s'ouvre ferme le guide, sa conversation se retrouve par « Reprendre ».
+useStore.subscribe((s, avant) => {
+  if (s.sheet && s.sheet !== avant.sheet && useAide.getState().ouverte) useAide.getState().fermer();
+});
+useAide.subscribe((a, avant) => {
+  if (!a.feuille || avant.feuille || !a.ouverte) return;
+  a.fermer();
+  useStore.setState({ sheet: null });
+});

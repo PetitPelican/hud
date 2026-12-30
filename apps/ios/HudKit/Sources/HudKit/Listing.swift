@@ -160,7 +160,7 @@ public enum Listing {
 
     static func statusGroup(_ s: Session) -> String {
         if s.waits { return states[0] }
-        if s.working { return states[1] }
+        if s.busy { return states[1] }
         return s.halted != nil ? states[2] : states[3]
     }
 
@@ -172,10 +172,10 @@ public enum Listing {
         func row(_ s: Session) -> Row { Row(session: s, label: label(s, projects: projects), depth: 0) }
         var out: [Block] = []
         let waiting = live.filter(\.waits).sorted { $0.updatedAt > $1.updatedAt }.map(row)
-        let done = live.filter { !$0.waits && !$0.working && (seen.unread($0) || $0.id == held) }.sorted { $0.updatedAt > $1.updatedAt }.map(row)
+        let done = live.filter { !$0.waits && !$0.busy && (seen.unread($0) || $0.id == held) }.sorted { $0.updatedAt > $1.updatedAt }.map(row)
         // Par nom : la date d'un agent au travail bouge sans cesse, la ligne sauterait sous le doigt.
-        let busy = live.filter(\.working).map(row).sorted { before($0.label, $1.label) }
-        let paused = live.filter { s in s.queuePaused == true && !s.waits && !s.working && !done.contains { $0.session.id == s.id } }.sorted { $0.updatedAt > $1.updatedAt }.map(row)
+        let busy = live.filter(\.busy).map(row).sorted { before($0.label, $1.label) }
+        let paused = live.filter { s in s.queuePaused == true && !s.waits && !s.busy && !done.contains { $0.session.id == s.id } }.sorted { $0.updatedAt > $1.updatedAt }.map(row)
         let above0 = Set((waiting + done + paused + busy).map(\.session.id))
         let behind = live.filter { $0.inBackground && !above0.contains($0.id) }.map(row).sorted { before($0.label, $1.label) }
         let top = waiting + done + paused + busy + behind
@@ -241,10 +241,11 @@ public struct Seen: Codable, Sendable, Equatable {
 
     public mutating func see(_ sessions: [Session], open: String?) {
         for s in sessions {
-            let now: Mark = s.working || s.waits ? .busy : .idle
+            let now: Mark = s.busy || s.waits ? .busy : .idle
             let word = s.preview ?? ""
             let old = said?[s.id]
             said = (said ?? [:]).merging([s.id: word]) { _, new in new }
+            if s.compactage == true, let was = marks[s.id] { marks[s.id] = was; continue } // un ménage de HUD : rien de neuf à lire
             guard s.id != open, let was = marks[s.id] else { marks[s.id] = now; continue }
             defer { if marks[s.id] == .new, let read = s.readSeq, read >= s.lastSeq { marks[s.id] = .idle } } // lue ailleurs
             marks[s.id] = switch (was, now) {
@@ -255,7 +256,7 @@ public struct Seen: Codable, Sendable, Equatable {
         }
     }
 
-    public func unread(_ s: Session) -> Bool { s.status == "idle" && marks[s.id] == .new }
+    public func unread(_ s: Session) -> Bool { s.resting && marks[s.id] == .new }
 }
 
 // ── glisser une ligne ──

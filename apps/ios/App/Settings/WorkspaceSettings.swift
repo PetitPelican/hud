@@ -4,7 +4,7 @@ import SwiftUI
 
 /// « Repris : … » : ce qu'un rangement repris a changé.
 private func arrangementReport(_ r: ImportOutcome) -> String {
-    var text = "Repris : \(r.created) session(s) ajoutée(s), \(r.updated) remise(s) à leur place, \(r.sections ?? 0) section(s) créée(s)."
+    var text = "Repris : " + [Labels.pluriel(r.created, "session ajoutée", "sessions ajoutées"), Labels.pluriel(r.updated, "remise à sa place", "remises à leur place"), Labels.pluriel(r.sections ?? 0, "section créée", "sections créées")].joined(separator: ", ") + "."
     if let skipped = r.skipped, !skipped.isEmpty {
         text += " Laissées de côté : " + skipped.map { "\($0.title) (\($0.reason))" }.joined(separator: " ; ")
     }
@@ -26,7 +26,7 @@ struct WorkspaceSettings: View {
     private var sections: [ListSection] { store.sections.sorted { $0.position < $1.position } }
 
     var body: some View {
-        SettingsList(title: "Importer et ranger", intro: "\(sections.count) section(s) dans ta liste.") {
+        SettingsList(title: "Importer et ranger", intro: Labels.pluriel(sections.count, "section") + " dans ta liste.") {
             Section {
                 NavigationLink { ImportSettings() } label: { Text("Importer des sessions") }
                 Button("Nouvelle section") {
@@ -160,10 +160,10 @@ struct WorkspaceSettings: View {
             failure = await settingsAttempt {
                 let p = try await client.claudeImportPreview(includeCli: false)
                 let names = p.sections ?? []
-                let launched = (p.linked ?? 0) > 0 ? " (\(p.linked ?? 0) lancée(s) par une autre)" : ""
+                let launched = (p.linked ?? 0) > 0 ? " (" + Labels.pluriel(p.linked ?? 0, "lancée") + " par une autre)" : ""
                 confirmation = SettingsConfirmation(
                     title: "Reprendre le rangement ?",
-                    message: "L'app Claude de cette machine a \(p.sessions) session(s)\(launched) dans \(names.count) section(s) : \(names.joined(separator: ", ")).\n\nHUD reprend les sections et chaque session avec sa section et sa conversation. Rien n'est changé dans l'app Claude. Ne fais pas travailler un même agent dans les deux à la fois.",
+                    message: "L'app Claude de cette machine a \(Labels.pluriel(p.sessions, "session"))\(launched) dans \(Labels.pluriel(names.count, "section")) : \(names.joined(separator: ", ")).\n\nHUD reprend les sections et chaque session avec sa section et sa conversation. Rien n'est changé dans l'app Claude. Ne fais pas travailler un même agent dans les deux à la fois.",
                     button: "Reprendre", destructive: false
                 ) {
                     perform { done = arrangementReport(try await $0.importClaude(includeCli: false)) }

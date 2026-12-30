@@ -1,14 +1,17 @@
 # La fenetre de l'envoi de la sauvegarde, forme du Designer (29/12/2026). Texte ASCII : tout ce qui se lit arrive en
 # JSON, une ligne par ecran, par l'entree standard. Les clics repartent par la sortie : "clic <ecran> <bouton>".
 # L'entree fermee ferme la fenetre. Rien n'est ecrit nulle part.
-param([string]$Icone, [string]$Polices)
+param([string]$Icone, [string]$Polices, [string]$Identite)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Add-Type -Namespace Hud -Name Win -MemberDefinition @"
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int n);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
 [System.Runtime.InteropServices.DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(System.IntPtr h, int a, ref int v, int t);
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, PreserveSig = false)] public static extern void SetCurrentProcessExplicitAppUserModelID(string id);
 "@
+# Avant toute fenetre : la barre des taches range celle-ci avec HUD, sous son icone, et non sous PowerShell.
+if ($Identite) { [Hud.Win]::SetCurrentProcessExplicitAppUserModelID($Identite) }
 
 # Les couleurs de HUD, selon le theme de Windows.
 $clair = 1
@@ -65,12 +68,6 @@ $hud = "M 2.85 77 V 47 A 27.15 27.15 0 0 1 57.15 47 V 77 M 13.15 77 V 47 A 16.85
       <TextBlock x:Name="titre" Margin="0,20,0,0" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <StackPanel x:Name="texte" Margin="0,6,0,0"/>
       <StackPanel x:Name="etapes" Margin="0,18,0,0"/>
-      <StackPanel x:Name="zoneChamp" Margin="0,8,0,0"><TextBlock x:Name="nomChamp" FontSize="13" Foreground="$($c.doux)"/>
-        <Border x:Name="cadreChamp" Height="36" Margin="0,6,0,0" CornerRadius="9" Background="$($c.haut)" BorderBrush="$($c.ligne)" BorderThickness="1"><Grid>
-          <TextBlock x:Name="exemple" Margin="14,0" VerticalAlignment="Center" FontFamily="$mono" FontSize="13" Foreground="$($c.doux)" Opacity="0.7" IsHitTestVisible="False"/>
-          <TextBox x:Name="champ" Margin="12,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" FontFamily="$mono" FontSize="13" MaxLength="200" Foreground="$($c.encre)" CaretBrush="$($c.encre)" FocusVisualStyle="{x:Null}"/>
-        </Grid></Border></StackPanel>
-      <TextBlock x:Name="code" Margin="0,18,0,0" FontFamily="$mono" FontSize="40" FontWeight="SemiBold" HorizontalAlignment="Left"/>
       <Border x:Name="cadreGarde" Margin="0,14,0,0" Padding="12,10" CornerRadius="9" Background="$($c.alerte)"><TextBlock x:Name="garde" FontSize="13" TextWrapping="Wrap" LineHeight="19" Foreground="$($c.attention)"/></Border>
       <Border x:Name="cadreFaits" Margin="0,18,0,0" Padding="14,6" CornerRadius="11" Background="$($c.haut)" BorderBrush="$($c.ligne)" BorderThickness="1"><Grid x:Name="faits"/></Border>
       </StackPanel>
@@ -83,10 +80,7 @@ $hud = "M 2.85 77 V 47 A 27.15 27.15 0 0 1 57.15 47 V 77 M 13.15 77 V 47 A 16.85
 "@
 $w = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $el = @{}
-foreach ($n in "defile", "corps", "defileListe", "lien", "issue", "signe", "titre", "texte", "etapes", "zoneChamp", "nomChamp", "cadreChamp", "exemple", "champ", "code", "cadreGarde", "garde", "cadreFaits", "faits", "cadreListe", "fichiers", "gauche", "boutons") { $el[$n] = $w.FindName($n) }
-$el.champ.Add_TextChanged({ Set-Visible $el.exemple ($el.champ.Text -eq "") })
-$el.champ.Add_GotKeyboardFocus({ $el.cadreChamp.BorderBrush = Get-Couleur $c.accent })
-$el.champ.Add_LostKeyboardFocus({ $el.cadreChamp.BorderBrush = Get-Couleur $c.ligne })
+foreach ($n in "defile", "corps", "defileListe", "lien", "issue", "signe", "titre", "texte", "etapes", "cadreGarde", "garde", "cadreFaits", "faits", "cadreListe", "fichiers", "gauche", "boutons") { $el[$n] = $w.FindName($n) }
 $w.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$Icone)
 $pinceau = New-Object Windows.Media.BrushConverter
 function Get-Couleur($x) { $pinceau.ConvertFromString($x) }
@@ -136,7 +130,7 @@ function Set-Defile($liste) {
   $el.defileListe.ScrollToTop()
 }
 
-$script:courant = $null; $script:ecranChamp = -1
+$script:courant = $null
 function Show-Ecran($e) {
   $script:courant = $e
   Set-Lien $e
@@ -156,11 +150,6 @@ function Show-Ecran($e) {
     [void]$el.etapes.Children.Add($l)
   }
   Set-Visible $el.etapes ($k -gt 0)
-  # Rouvrir la liste des fichiers redessine le meme ecran : ce qui est deja colle reste.
-  if ($script:ecranChamp -ne $e.n) { $el.champ.Text = ""; $script:ecranChamp = $e.n }
-  Set-Visible $el.zoneChamp ([bool]$e.champ)
-  if ($e.champ) { $el.nomChamp.Text = $e.champ.nom; $el.exemple.Text = $e.champ.exemple; [Windows.Automation.AutomationProperties]::SetName($el.champ, $e.champ.nom) }
-  $el.code.Text = [string]$e.code; Set-Visible $el.code ([bool]$e.code)
   $el.garde.Text = [string]$e.garde; Set-Visible $el.cadreGarde ([bool]$e.garde)
   $el.faits.Children.Clear(); $el.faits.RowDefinitions.Clear(); $el.faits.ColumnDefinitions.Clear()
   foreach ($l in "Auto", "*") { $d = New-Object Windows.Controls.ColumnDefinition; $d.Width = (New-Object Windows.GridLengthConverter).ConvertFromString($l); $el.faits.ColumnDefinitions.Add($d) }
@@ -184,10 +173,9 @@ function Show-Ecran($e) {
     $b = New-Object Windows.Controls.Button
     $b.Style = $w.FindResource("Geste"); $b.Content = $q.texte; $b.Tag = "$($e.n) $($q.id)"
     if ($q.principal) { $b.Background = Get-Couleur $c.encre; $b.BorderBrush = $b.Background; $b.Foreground = Get-Couleur $c.surEncre; $b.FontWeight = "SemiBold" }
-    if ($e.champ -and $q.principal) { $b.IsDefault = $true }   # coller, puis Entree
     # La liste s'ouvre ici : ce clic ne repart pas, il ne dit rien de l'accord.
     if ($q.id -eq "voir") { $b.Add_Click({ $e = $script:courant; $e | Add-Member -Force listeOuverte (-not $e.listeOuverte); Show-Ecran $e; if ($e.listeOuverte -and $el.defile.VerticalScrollBarVisibility -eq "Auto") { $w.UpdateLayout(); $el.cadreListe.BringIntoView() } }) }
-    else { $b.Add_Click({ param($s, $ev) if ($script:courant.champ) { [Console]::Out.WriteLine("champ $($script:courant.n) " + ($el.champ.Text -replace "\s", "")) }; [Console]::Out.WriteLine("clic " + $s.Tag); [Console]::Out.Flush() }) }
+    else { $b.Add_Click({ param($s, $ev) [Console]::Out.WriteLine("clic " + $s.Tag); [Console]::Out.Flush() }) }
     if ($q.id -eq "voir") { $b.Background = "Transparent"; $b.BorderBrush = "Transparent"; $b.Foreground = Get-Couleur $c.doux; $b.Margin = "-10,0,0,0"; $b.Padding = "10,0"; [void]$el.gauche.Children.Add($b) }
     else { [void]$el.boutons.Children.Insert(0, $b) }
   }

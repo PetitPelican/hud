@@ -18,6 +18,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { dataDir, portDuService } from "../apps/daemon/src/config.ts";
+import { pluriel } from "../packages/protocol/src/mots.ts";
 import { verifierRepos } from "../apps/desktop/src/garde-install.ts";
 import { arretDesNotres, echanger, preparer, ranger } from "../apps/desktop/src/remplacer.ts";
 
@@ -132,7 +133,7 @@ if (!repos.ok) {
   process.exit(1);
 }
 if (repos.actives.length && forcer) {
-  console.warn(`attention : --force passé avec ${repos.actives.length} session(s) non au repos`);
+  console.warn(`attention : --force passé avec ${pluriel(repos.actives.length, "session")} non au repos`);
 }
 // La nouvelle d'abord, copiée à côté et vérifiée, pendant que l'ancienne tourne : sans build ou sans place, rien ne s'arrête.
 if (!retirer) {

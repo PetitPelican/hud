@@ -159,7 +159,7 @@ export async function togglePlugin(opts: {
   agyCommand?: () => { ok: true; cmd: AgentCommand } | { ok: false; reason: string };
 }): Promise<void> {
   const id = opts.id.trim();
-  if (!SAFE_PLUGIN_ID.test(id)) throw new Error("identifiant de plug-in invalide");
+  if (!SAFE_PLUGIN_ID.test(id)) throw new Error("identifiant d'extension invalide");
   if (opts.provider === "claude") {
     const file = join(opts.homeDir ?? homedir(), ".claude", "settings.json");
     const data = lireReglages(file);
@@ -181,5 +181,5 @@ export async function togglePlugin(opts: {
     child.on("error", (e) => resolve({ code: 1, text: e.message }));
     child.on("close", (code) => resolve({ code, text: text.trim() }));
   });
-  if (res.code !== 0) throw new Error(res.text || `échec de plugin ${action}`);
+  if (res.code !== 0) throw new Error(res.text || `l'extension n'a pas pu être ${action === "enable" ? "activée" : "désactivée"}`);
 }

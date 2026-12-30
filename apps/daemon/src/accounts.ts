@@ -45,9 +45,10 @@ const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Anti
 const METHODS: Record<string, string> = { claudeai: "forfait Claude", "claude.ai": "forfait Claude", console: "console Anthropic (facturée à l'usage)", oauth_token: "jeton de compte", api_key: "clé d'API", none: "" };
 
 /** Lance une commande sans fenêtre, rend sa sortie et son code ; coupe au bout du délai. */
-function run(cmd: AgentCommand, args: string[], timeoutMs: number): Promise<{ code: number | null; out: string }> {
+function run(cmd: AgentCommand, args: string[], timeoutMs: number, parti: (child: ChildProcess) => void): Promise<{ code: number | null; out: string }> {
   return new Promise((resolve) => {
     const child = spawn(cmd.command, [...cmd.args, ...args], { env: cmd.env ?? process.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    parti(child);
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
@@ -140,6 +141,13 @@ export function readOpencodeDevice(out: string): { url: string; code: string | n
   return url ? { url, code: /Enter code:\s*(\S+)/i.exec(t)?.[1] ?? null } : null;
 }
 
+/** Ce que lit l'humain ; la réponse brute va au journal, sans adresse ni longue suite qui pourrait être un secret. */
+function etatIllisible(nom: string, brut: string): string {
+  const sur = brut.replace(/\S+@\S+/g, "[adresse]").replace(/[\w-]{20,}/g, "[masqué]").slice(0, 200);
+  console.error(`état de ${nom} illisible : ${sur || "pas de réponse"}`);
+  return `HUD n'a pas pu lire l'état ${nom === "OpenCode" ? "d'" : "de "}${nom}.`;
+}
+
 /** La dernière ligne lisible d'une sortie : ce qu'on montre quand ça échoue. */
 function lastLine(out: string): string {
   const lines = out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^https?:\/\//.test(l));
@@ -153,9 +161,30 @@ export class Accounts {
   private states = new Map<ProviderId, AccountState>();
   private logins = new Map<ProviderId, Login>();
   private checking = new Map<ProviderId, Promise<AccountState>>();
+  /** Ce qu'un relevé ou une déconnexion a lancé et qui tourne encore : arrêté avec le service, sinon il lui survit. */
+  private lances = new Set<() => Promise<unknown>>();
+  private fermee = false;
 
   constructor(opts: AccountsOptions) {
     this.opts = opts;
+  }
+
+  private run(cmd: AgentCommand, args: string[], timeoutMs: number): Promise<{ code: number | null; out: string }> {
+    if (this.fermee) return Promise.resolve({ code: null, out: "le service s'arrête" });
+    let arreter: (() => Promise<unknown>) | undefined;
+    const fini = run(cmd, args, timeoutMs, (child) => this.lances.add((arreter = () => tuerArbre(child).then(() => fini))));
+    return fini.finally(() => arreter && this.lances.delete(arreter));
+  }
+
+  /** Un agent ouvert le temps d'un relevé ou d'un geste. */
+  private ouvrir(cmd: AgentCommand): AcpConnection {
+    if (this.fermee) throw new Error("le service s'arrête");
+    mkdirSync(this.opts.dir, { recursive: true });
+    const conn = new AcpConnection(cmd, this.opts.dir);
+    const arreter = () => conn.couper();
+    this.lances.add(arreter);
+    void conn.done.then(() => this.lances.delete(arreter));
+    return conn;
   }
 
   private now(): number {
@@ -235,11 +264,11 @@ export class Accounts {
     const c = this.opts.claude();
     if (!c.ok) return this.base("claude", false, c.reason);
     const st = await this.claudeArgs(c.cmd, ["auth", "status"]);
-    const r = await run(st.cmd, st.args, this.t());
+    const r = await this.run(st.cmd, st.args, this.t());
     const s = readClaudeStatus(r.out);
-    if (!s) return this.base("claude", true, "Claude n'a pas dit son état : " + (lastLine(r.out) || "pas de réponse"));
+    if (!s) return this.base("claude", true, etatIllisible("Claude", lastLine(r.out)));
     const ver = await this.claudeArgs(c.cmd, ["--version"]);
-    const v = await run(ver.cmd, ver.args, this.t());
+    const v = await this.run(ver.cmd, ver.args, this.t());
     const version = /\d+\.\d+\.\d+/.exec(v.out)?.[0] ?? null;
     const meta = s.connected ? readClaudeAccountMeta(c.cmd.env?.CLAUDE_CONFIG_DIR) : { email: null, organization: null };
     return {
@@ -261,10 +290,10 @@ export class Accounts {
   private async checkOpencode(): Promise<AccountState> {
     const c = this.opencode();
     if (!c.ok) return this.base("opencode", false, c.reason);
-    const [r, v] = await Promise.all([run(c.cmd, ["auth", "list", "--format", "json"], this.t()), run(c.cmd, ["--version"], this.t())]);
+    const [r, v] = await Promise.all([this.run(c.cmd, ["auth", "list", "--format", "json"], this.t()), this.run(c.cmd, ["--version"], this.t())]);
     const version = /\d+\.\d+\.\d+/.exec(v.out)?.[0] ?? null;
     const comptes = r.code === 0 ? readOpencodeAccounts(r.out) : null;
-    if (!comptes) return { ...this.base("opencode", true, "OpenCode n'a pas dit son état : " + (lastLine(sansDecor(r.out)) || "pas de réponse")), version };
+    if (!comptes) return { ...this.base("opencode", true, etatIllisible("OpenCode", lastLine(sansDecor(r.out)))), version };
     const noms = comptes.map((x) => x.label).filter((x): x is string => Boolean(x));
     return { ...this.base("opencode", true, null), connected: comptes.length > 0, method: comptes[0]?.method ?? null, email: noms.join(", ") || null, version };
   }
@@ -277,12 +306,12 @@ export class Accounts {
     const acpIdx = c.cmd.args.indexOf("acp");
     if (acpIdx >= 0) {
       const loginCmd: AgentCommand = { ...c.cmd, args: [...c.cmd.args.slice(0, acpIdx), "login", "--status"] };
-      const lr = await run(loginCmd, [], Math.min(this.t(), 8_000));
+      const lr = await this.run(loginCmd, [], Math.min(this.t(), 8_000));
       const parsed = readAntigravityLoginStatus(lr.out);
       if (parsed?.email) email = parsed.email;
     }
-    mkdirSync(this.opts.dir, { recursive: true });
-    const conn = new AcpConnection(c.cmd, this.opts.dir);
+    if (this.fermee) return this.base("antigravity", true, "le service s'arrête");
+    const conn = this.ouvrir(c.cmd);
     conn.on("request", (req: { reject: (e: { code: number; message: string }) => void }) => req.reject({ code: -32601, message: "le contrôle ne répond à rien" }));
     try {
       const init = await conn.request<any>("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "agent-cockpit", version: "0.1.0" } }, this.t());
@@ -371,8 +400,7 @@ export class Accounts {
   private loginAntigravity(login: Login): void {
     const c = this.opts.antigravity();
     if (!c.ok) return this.end("antigravity", login, "failed", c.reason);
-    mkdirSync(this.opts.dir, { recursive: true });
-    const conn = new AcpConnection(c.cmd, this.opts.dir);
+    const conn = this.ouvrir(c.cmd);
     login.conn = conn;
     conn.on("request", (req: { reject: (e: { code: number; message: string }) => void }) => req.reject({ code: -32601, message: "la connexion ne répond à rien" }));
     const wait = this.opts.loginMs ?? 10 * 60_000;
@@ -416,8 +444,7 @@ export class Accounts {
     if (p === "antigravity") {
       const c = this.opts.antigravity();
       if (!c.ok) throw new Error(c.reason);
-      mkdirSync(this.opts.dir, { recursive: true });
-      const conn = new AcpConnection(c.cmd, this.opts.dir);
+      const conn = this.ouvrir(c.cmd);
       conn.on("request", (req: { reject: (e: { code: number; message: string }) => void }) => req.reject({ code: -32601, message: "la déconnexion ne répond à rien" }));
       try {
         const init = await conn.request<any>("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "agent-cockpit", version: "0.1.0" } }, this.t());
@@ -433,12 +460,12 @@ export class Accounts {
     if (p === "opencode") {
       const c = this.opencode();
       if (!c.ok) throw new Error(c.reason);
-      const l = await run(c.cmd, ["auth", "list", "--format", "json"], this.t());
+      const l = await this.run(c.cmd, ["auth", "list", "--format", "json"], this.t());
       const comptes = readOpencodeAccounts(l.out);
       if (!comptes) throw new Error("La déconnexion a échoué : OpenCode n'a pas dit quels comptes sont connectés");
       // L'identifiant de chaque compte est donné : sans lui, la commande ouvre un choix dans un terminal.
       for (const x of comptes) {
-        const r = await run(c.cmd, ["auth", "logout", "opencode", x.id], this.t());
+        const r = await this.run(c.cmd, ["auth", "logout", "opencode", x.id], this.t());
         if (r.code !== 0) throw new Error("La déconnexion a échoué : " + (lastLine(sansDecor(r.out)) || "sans message"));
       }
       return this.releveNeuf(p);
@@ -446,12 +473,15 @@ export class Accounts {
     const c = this.opts.claude();
     if (!c.ok) throw new Error(c.reason);
     const out = await this.claudeArgs(c.cmd, ["auth", "logout"]);
-    const r = await run(out.cmd, out.args, this.t());
+    const r = await this.run(out.cmd, out.args, this.t());
     if (r.code !== 0) throw new Error("La déconnexion a échoué : " + (lastLine(r.out) || "sans message"));
     return this.releveNeuf(p);
   }
 
-  close(): void {
+  /** Rend la main quand plus rien de ce qu'il a lancé ne tourne. */
+  async close(): Promise<void> {
+    this.fermee = true;
     for (const p of [...this.logins.keys()]) this.cancel(p);
+    await Promise.all([...this.lances].map((arreter) => arreter()));
   }
 }

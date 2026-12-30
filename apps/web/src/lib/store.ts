@@ -1,8 +1,11 @@
 // L'état de l'écran et son lien au service : une seule source pour tous les composants.
 // Le fil se rebranche seul après une coupure et redemande la suite par numéro.
+import { lireReleve } from "./contexte.ts";
 import { lireCause, type CausePoste, type EtatPoste } from "./poste.ts";
 import { useRef } from "react";
+import { estVider } from "../../../../packages/protocol/src/notices.ts";
 import { hold, load, save, type Envoi } from "./outbox.ts";
+import { motiver, oublier } from "./reponse-pieces.ts";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { pick, type How, type Pick as Choisies } from "./selection.ts";
@@ -44,7 +47,7 @@ import type {
   UpdateAgentToolsResult,
   RemoteState,
   Section,
-  QuestionAnswer,
+  AnswerInput,
   ClientMessage,
   GitState,
   ImageInput,
@@ -174,9 +177,13 @@ type State = {
   bascules: Record<string, ProviderId>;
   resumeQuotaStopped: (ids?: string[]) => Promise<{ resumed: string[]; skipped: string[] } | null>;
   /** Analyse détaillée (Claude) ou synthèse (Antigravity) de la fenêtre de contexte d'une session. */
-  loadContext: (id: string, fresh?: boolean) => Promise<ContextBreakdown | null>;
+  loadContext: (id: string, fresh?: boolean) => Promise<string | null>;
+  /** Le dernier relevé détaillé de chaque session : l'anneau, le Suivi et le panneau lisent le même. */
+  releves: Record<string, ContextBreakdown>;
   /** Compacte la session via `/compact` (Claude et Antigravity) ; rend l'erreur éventuelle. */
   compactSession: (id: string) => Promise<string | null>;
+  /** Vide la conversation : même agent, contexte à zéro. Rend l'erreur éventuelle. */
+  viderConversation: (id: string) => Promise<string | null>;
   /** Politique de plafonds de contexte et d'auto-compactage par profil et par agent. */
   contextPolicy: ContextPolicyState | null;
   loadContextPolicy: () => Promise<void>;
@@ -217,7 +224,7 @@ type State = {
   /** Ouvre toutes les sessions d'une équipe (parent QA en tête, membres rattachés dessous en famille Git). */
   openTeamSessions: (members: { cwd: string; title: string; isParent?: boolean }[], provider: ProviderId, message?: string) => Promise<string | null>;
   /** La feuille ouverte par-dessus l'écran : consommation, réglages de l'app, import ou création d'agent. */
-  sheet: null | "usage" | "settings" | "settings_comptes" | "settings_liste" | "settings_remote" | "import" | "create_agent" | "agent";
+  sheet: null | "usage" | "settings" | "settings_comptes" | "settings_liste" | "settings_remote" | "settings_systeme" | "accueil" | "import" | "create_agent" | "agent";
   /** L'agent que règle la fenêtre « agent », et sa partie ouverte. */
   reglagesAgent: { cwd: string; partie: PartieAgent | null } | null;
   /** L'import ouvert depuis la carte d'un compte commence par ce service. */
@@ -473,7 +480,9 @@ type State = {
   answer: (requestId: string, optionId: string) => void;
   /** Répond à une question de l'agent ; `null` l'écarte. */
   /** `true` quand la réponse est confiée au service. */
-  reply: (requestId: string, answers: QuestionAnswer[] | null) => boolean;
+  reply: (requestId: string, answers: AnswerInput[] | null) => boolean;
+  /** Une réponse gardée mais jamais partie repart telle quelle. */
+  renvoyerReponse: (sessionId: string, requestId: string) => Promise<void>;
   cancel: () => void;
   setMode: (mode: string) => void;
   setModel: (model: string) => void;
@@ -819,6 +828,7 @@ function look(): void {
 
 /** Le fil réel avance, et ce qu'on avait prévu s'efface dans le même dessin : ni doublon, ni clignotement. */
 function publier(id: string, next: Timeline, events: NormalizedEvent[], avec: Partial<State> = {}): void {
+  for (const e of events) if (e.type === "question_resolved") oublier((e.payload as { requestId: string }).requestId);
   const st = useStore.getState();
   const avant = st.prevus[id];
   const apres = confirme(avant, events, next);
@@ -908,6 +918,7 @@ function onMessage(m: ServerMessage): void {
     }
     case "error": {
       useStore.setState({ sentAsks: [] });
+      if (m.requestId) motiver(m.requestId, m.message);
       const envoi = m.clientId ? (unacked.get(m.clientId) ?? sent.get(m.clientId)) : undefined;
       useStore.setState({ notice: m.message });
       if (m.clientId) {
@@ -1010,6 +1021,7 @@ export const useStore = create<State>((set, get) => ({
   usage: null,
   usages: {},
   contextPolicy: null,
+  releves: {},
   agentPrefs: {
     outputStyle: "default",
     transcriptView: "normal",
@@ -1328,6 +1340,7 @@ export const useStore = create<State>((set, get) => ({
       openFiles: [],
       activeFile: null,
       panel: null,
+      releves: {},
       terminals: {},
       termActive: {},
       notice: null,
@@ -1700,6 +1713,13 @@ export const useStore = create<State>((set, get) => ({
         return false;
       }
     }
+    // « /clear » écrit seul : le geste, pas un message ; le fil n'attend pas de le voir revenir.
+    const session = get().sessions[id];
+    if (session && !images.length && estVider(text, session.provider, session.commands)) {
+      const err = await get().viderConversation(id);
+      if (err) set({ notice: err });
+      return !err;
+    }
     const clientId = newClientId();
     sendTracked({ type: "prompt", sessionId: id, text, images, clientId, ...(maintenant ? { now: true } : {}), host: get().activeHostId, at: Date.now() });
     // Sans liaison, il attend sous le fil (« en attente du réseau ») : on ne le montre pas comme parti.
@@ -1716,13 +1736,24 @@ export const useStore = create<State>((set, get) => ({
     const id = get().activeId;
     if (!id) return false;
     const ok = answers ? say({ type: "answer", sessionId: id, requestId, answers }) : say({ type: "dismiss", sessionId: id, requestId });
-    if (!ok) set({ notice: "Le service ne répond pas : réponse non envoyée, elle reste sur la carte." });
+    if (!ok) {
+      const motif = "Le service ne répond pas : réponse non envoyée, elle reste sur la carte.";
+      motiver(requestId, motif);
+      set({ notice: motif });
+    }
     else {
       set({ sentAsks: [...get().sentAsks, requestId] });
       // Ni confirmation ni refus au bout d'une demi-minute : mieux vaut la remontrer.
       setTimeout(() => set({ sentAsks: get().sentAsks.filter((r) => r !== requestId) }), 30_000);
     }
     return ok;
+  },
+  renvoyerReponse: async (sessionId, requestId) => {
+    try {
+      await api(`/api/sessions/${sessionId}/answer/resend`, { method: "POST", body: JSON.stringify({ requestId }) });
+    } catch (e) {
+      set({ notice: `Pas renvoyée : ${(e as Error).message}` });
+    }
   },
   // « null » : revenir au rangement par défaut.
   setRangement: (patch) => {
@@ -2230,8 +2261,24 @@ export const useStore = create<State>((set, get) => ({
       };
     }
   },
-  loadContext: async (id, fresh = false) =>
-    api<ContextBreakdown>(`/api/sessions/${id}/context${fresh ? "?fresh=1" : ""}`).catch(() => null),
+  loadContext: async (id, fresh = false) => {
+    try {
+      const releve = lireReleve(await api<unknown>(`/api/sessions/${id}/context${fresh ? "?fresh=1" : ""}`));
+      set((s) => ({ releves: { ...s.releves, [id]: releve } }));
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  },
+  viderConversation: async (id) => {
+    try {
+      const r = await api<{ deja?: true }>(`/api/sessions/${id}/vider`, { method: "POST", body: "{}" });
+      if (r.deja) set({ notice: "La conversation est déjà vide." });
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  },
   compactSession: async (id) => {
     try {
       await api(`/api/sessions/${id}/compact`, { method: "POST", body: "{}" });

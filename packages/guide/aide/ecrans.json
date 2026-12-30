@@ -1,9 +1,9 @@
 [
- {"ecran": "demande", "questions": [{"q": "Que se passe-t-il si j'autorise ?", "montre": null}, {"q": "Comment avoir moins de demandes ?", "montre": "mode"}]},
- {"ecran": "forfait-bas", "questions": [{"q": "Comment consommer moins ?", "montre": null}, {"q": "Où je vois mon forfait ?", "montre": "reglages-comptes"}]},
- {"ecran": "conversation-longue", "questions": [{"q": "Ma conversation est très longue, je fais quoi ?", "montre": null}, {"q": "Où j'ouvre une nouvelle session ?", "montre": "nouvelle-session"}]},
- {"ecran": "conversation", "questions": [{"q": "Où je change de modèle ?", "montre": "modele"}, {"q": "Comment bien lui demander ?", "montre": null}]},
- {"ecran": "atelier", "questions": [{"q": "Où je règle un agent ?", "montre": "atelier-agents"}, {"q": "Comment donner la même règle à tous mes agents ?", "montre": "atelier-regles"}]},
- {"ecran": "reglages", "questions": [{"q": "Où je connecte un compte ?", "montre": "reglages-comptes"}, {"q": "Comment être prévenu quand un agent a fini ?", "montre": "reglages-systeme"}]},
- {"ecran": "vide", "questions": [{"q": "Quel agent créer pour mon besoin ?", "montre": null}, {"q": "Où je crée un agent ?", "montre": "creer-agent"}]}
+ {"ecran": "vide", "questions": [{"q": "C'est quoi HUD, en simple ?", "montre": null}, {"q": "À quoi sert le harnais ?", "montre": null}, {"q": "Par où je commence ?", "montre": "creer-agent"}]},
+ {"ecran": "conversation", "questions": [{"q": "Que fait le harnais pendant que l'agent travaille ?", "montre": null}, {"q": "Que retient l'agent d'une conversation à l'autre ?", "montre": null}, {"q": "Où je vois ce qui est en cours ?", "montre": "suivi"}]},
+ {"ecran": "conversation-longue", "questions": [{"q": "Pourquoi une longue conversation coûte plus cher ?", "montre": null}, {"q": "Que perd l'agent quand elle est résumée ?", "montre": null}, {"q": "Quand vider la conversation d'un agent ?", "montre": "vider-conversation"}]},
+ {"ecran": "demande", "questions": [{"q": "Que se passe-t-il si j'autorise ?", "montre": null}, {"q": "Qu'est-ce que le harnais bloque tout seul ?", "montre": null}, {"q": "Où je règle ce qu'il peut faire sans me demander ?", "montre": "mode"}]},
+ {"ecran": "forfait-bas", "questions": [{"q": "Pourquoi HUD utilise mon forfait ?", "montre": null}, {"q": "Comment consommer moins ?", "montre": null}, {"q": "Où je vois mon forfait ?", "montre": "reglages-comptes"}]},
+ {"ecran": "atelier", "questions": [{"q": "À quoi sert l'Atelier ?", "montre": null}, {"q": "C'est quoi une garde ?", "montre": null}, {"q": "Où je vois ce que le harnais fait tout seul ?", "montre": "atelier-avance"}]},
+ {"ecran": "reglages", "questions": [{"q": "HUD, Claude, Gemini : qui fait quoi ?", "montre": null}, {"q": "Qu'est-ce qui sort de mon ordinateur ?", "montre": null}, {"q": "Où je connecte un compte ?", "montre": "reglages-comptes"}]}
 ]

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { EDITEUR, preparerPaquet, type OptionsPaquet } from "../src/reseau-paquet.ts";
+import { EDITEUR, preparerPaquet, VerificationEchouee, type OptionsPaquet } from "../src/reseau-paquet.ts";
 
 const racine = mkdtempSync(join(tmpdir(), "hud-paquet-"));
 after(() => rmSync(racine, { recursive: true, force: true }));
@@ -47,7 +47,7 @@ test("téléchargé du site officiel, contrôlé, déballé, puis repris sans ri
 
 test("empreinte différente : le paquet n'est ni ouvert ni gardé", async () => {
   const { options, vu } = monter({ empreinte: "0".repeat(64) });
-  await assert.rejects(preparer(options), /empreinte/);
+  await assert.rejects(preparer(options), (e: VerificationEchouee) => /empreinte/.test(e.detail) && /La vérification du programme a échoué/.test(e.message));
   assert.equal(vu.deballe, 0);
   assert.equal(existsSync(join(options.dossier, "9.9.9")), false);
   assert.equal(existsSync(join(options.dossier, "9.9.9.partiel")), false);
@@ -56,7 +56,7 @@ test("empreinte différente : le paquet n'est ni ouvert ni gardé", async () => 
 test("signature absente, ou d'un autre éditeur : refusé", async () => {
   for (const s of [{ statut: "NotSigned", editeur: "" }, { statut: "Valid", editeur: "CN=Quelqu'un d'autre" }, { statut: "HashMismatch", editeur: EDITEUR }]) {
     const { options, vu } = monter({ signature: async () => s });
-    await assert.rejects(preparer(options), /signature refusée/);
+    await assert.rejects(preparer(options), (e: VerificationEchouee) => /signature refusée/.test(e.detail) && /Rien n'a été installé/.test(e.message));
     assert.equal(vu.deballe, 0);
   }
 });

@@ -86,7 +86,7 @@ struct ThreadView: View {
                     }
                 }
                 if session?.status == "running" { WorkingLine(since: timeline.turnStart, doing: session?.doing ?? "think") }
-                if let tasks = session?.tasks, !tasks.isEmpty { TasksLine(tasks: tasks) }
+                if let tasks = session?.tasks, !tasks.isEmpty { TasksLine(tasks: tasks, fixed: session?.status == "running") }
                 if session?.outside == true, session?.waits == true, timeline.asks.isEmpty, timeline.pending.isEmpty {
                     // La demande est à son écran sans que HUD sache la lire : mieux vaut le dire qu'inventer des boutons.
                     Text("Il attend une réponse que HUD ne sait pas lire : donne-la dans l'app Claude.").font(.subheadline).foregroundStyle(Color.accentText)
@@ -331,13 +331,13 @@ struct ThreadView: View {
             let badge = changes.map { Text("\(Text("+\($0.added) ").foregroundStyle(Color.ok))\(Text("−\($0.removed)").foregroundStyle(Color.bad))") }
             look += [
                 PopItem(title: "Fichiers") { panel = .files },
-                PopItem(title: "Modifications", badge: badge) { panel = .changes },
+                PopItem(title: "Fichiers modifiés", badge: badge) { panel = .changes },
                 PopItem(title: "Terminal") { panel = .terminal },
             ]
         }
         var sessionItems = [PopItem(title: "Réglages de la session") { panel = .settings }]
         if session?.provider == "claude" {
-            sessionItems.append(PopItem(title: "Remote Control (Claude)") { panel = .remote })
+            sessionItems.append(PopItem(title: "Accès à distance (Claude)") { panel = .remote })
         }
         let paused = store.queue(id).paused
         sessionItems += [
@@ -490,7 +490,7 @@ struct ToolLine: View {
     var body: some View {
         // Un fichier modifié montre ses différences.
         if tool.kind == "edit", tool.status == "completed", let show {
-            Button { show(.changes) } label: { line.contentShape(.rect) }.buttonStyle(.plain).accessibilityHint("Montre les modifications")
+            Button { show(.changes) } label: { line.contentShape(.rect) }.buttonStyle(.plain).accessibilityHint("Montre les fichiers modifiés")
         } else { line }
     }
 
@@ -616,13 +616,15 @@ struct WorkingLine: View {
     var doing = "think"
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { clock in
-            HStack(spacing: 10) {
-                ActivityGlyph(kind: doing, size: 22).accessibilityHidden(true)
-                Text(ActivityGlyph.verb(doing) + "…").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentText)
-                if let since {
-                    let s = max(0, Int(clock.date.timeIntervalSince1970 - since / 1000))
-                    Text(s < 60 ? "\(s) s" : "\(s / 60) min \(String(format: "%02d", s % 60))").font(.subheadline).foregroundStyle(Color.muted).monospacedDigit()
+        CalmActivity(kind: doing) { doing in
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                HStack(spacing: 10) {
+                    ActivityGlyph(kind: doing, size: 22).accessibilityHidden(true)
+                    Text(ActivityGlyph.verb(doing) + "…").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentText)
+                    if let since {
+                        let s = max(0, Int(clock.date.timeIntervalSince1970 - since / 1000))
+                        Text(s < 60 ? "\(s) s" : "\(s / 60) min \(String(format: "%02d", s % 60))").font(.subheadline).foregroundStyle(Color.muted).monospacedDigit()
+                    }
                 }
             }
         }
@@ -632,6 +634,7 @@ struct WorkingLine: View {
 /// Ce qui tourne en fond, comme le « 1 running task » de l'app Claude : une ligne, puis le détail.
 struct TasksLine: View {
     let tasks: [Session.Running]
+    var fixed = false
     @State private var shown = false
 
     private var onlyServe: Bool { tasks.allSatisfy { $0.kind == "serve" } }
@@ -643,7 +646,7 @@ struct TasksLine: View {
     var body: some View {
         Button { shown = true } label: {
             HStack(spacing: 10) {
-                ActivityGlyph(kind: onlyServe ? "serve" : "task", size: 20).accessibilityHidden(true)
+                ActivityGlyph(kind: onlyServe ? "serve" : "task", size: 20, fixed: fixed).accessibilityHidden(true)
                 Text(label).font(.subheadline)
                 Image(systemName: "chevron.right").font(.caption)
             }
@@ -745,6 +748,8 @@ struct ItemView: View, Equatable {
             .card()
         case .notice(let text):
             Fold(title: "Avis") { Text(text.prefix(2000)).font(.footnote).foregroundStyle(Color.muted) }
+        case .mark(let text):
+            Text(text).font(.footnote).foregroundStyle(Color.muted).multilineTextAlignment(.center).frame(maxWidth: .infinity)
         case .error(let message):
             Text(message).font(.subheadline).foregroundStyle(Color.bad)
         }

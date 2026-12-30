@@ -1,7 +1,6 @@
 // Loader néon ambre de HUD : morphing organique entre les 3 arches du logo (H → U → D).
 // Léger (zéro dépendance), respecte `prefers-reduced-motion`, s'adapte au thème clair/sombre.
 import { useEffect, useRef } from "react";
-import { useStore } from "../lib/store.ts";
 
 type Shape = {
   pts: readonly number[];
@@ -46,7 +45,8 @@ function toPathD(pts: readonly number[]): string {
 
 const INIT_D = toPathD(SHAPE_H.pts);
 
-export function HudLoader({ size = 20, className = "" }: { size?: number; className?: string }) {
+/** `fixe` : la même arche, sans mouvement. `halo` : la lueur, qui brouille le dessin dans une liste. */
+export function HudLoader({ size = 20, className = "", fixe = false, halo = true }: { size?: number; className?: string; fixe?: boolean; halo?: boolean }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const outerRef = useRef<SVGPathElement>(null);
   const hollowRef = useRef<SVGPathElement>(null);
@@ -54,7 +54,7 @@ export function HudLoader({ size = 20, className = "" }: { size?: number; classN
 
   useEffect(() => {
     const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) return;
+    if (reduced || fixe) return;
 
     let raf = 0;
     let clock = 0;
@@ -97,7 +97,7 @@ export function HudLoader({ size = 20, className = "" }: { size?: number; classN
         dotRef.current.setAttribute("r", dr.toFixed(1));
         dotRef.current.style.opacity = dop.toFixed(2);
       }
-      if (svgRef.current) {
+      if (halo && svgRef.current) {
         const g1 = (small ? 2.6 : 7.5) * (0.82 + 0.32 * breath);
         const g2 = (small ? 6.0 : 16.5) * (0.82 + 0.32 * breath);
         svgRef.current.style.filter = `drop-shadow(0 0 ${g1.toFixed(1)}px rgba(255, 178, 56, 0.72)) drop-shadow(0 0 ${g2.toFixed(1)}px rgba(255, 178, 56, 0.3))`;
@@ -108,13 +108,13 @@ export function HudLoader({ size = 20, className = "" }: { size?: number; classN
 
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [size]);
+  }, [size, fixe, halo]);
 
-  // Le réglage du logo commande : en inline, trait plein à bouts droits et fente à bouts carrés (Designer, 29/12).
-  const inline = useStore((s) => s.logo === "inline");
+  // L'animation reste en contour quel que soit le logo choisi : le logo fixe, lui, suit le réglage (demandé le 30/12).
   const small = size <= 28;
-  const outerW = inline ? 16 : small ? 15 : 13.5;
-  const hollowW = inline ? 5 : small ? 5.8 : 6.2;
+  const encre = "var(--signe)";
+  const outerW = small ? 15 : 13.5;
+  const hollowW = small ? 5.8 : 6.2;
 
   return (
     <svg
@@ -125,9 +125,9 @@ export function HudLoader({ size = 20, className = "" }: { size?: number; classN
       aria-hidden
       className={`shrink-0 overflow-visible ${className}`}
     >
-      <path ref={outerRef} d={INIT_D} fill="none" stroke="var(--accent)" strokeWidth={outerW} strokeLinecap={inline ? "butt" : "round"} strokeLinejoin="round" />
-      <path ref={hollowRef} d={INIT_D} fill="none" stroke="var(--bg)" strokeWidth={hollowW} strokeLinecap={inline ? "square" : "round"} strokeLinejoin="round" />
-      <circle ref={dotRef} cx={30} cy={17} r={small ? 6.6 : 6.2} fill="var(--accent)" />
+      <path ref={outerRef} d={INIT_D} fill="none" stroke={encre} strokeWidth={outerW} strokeLinecap="round" strokeLinejoin="round" />
+      <path ref={hollowRef} d={INIT_D} fill="none" stroke="var(--bg)" strokeWidth={hollowW} strokeLinecap="round" strokeLinejoin="round" />
+      <circle ref={dotRef} cx={30} cy={17} r={small ? 6.6 : 6.2} fill={encre} />
     </svg>
   );
 }

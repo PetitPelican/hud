@@ -2,6 +2,7 @@
 // mesures. Rien ici n'est nécessaire au quotidien : les noms techniques y restent.
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import type { HarnaisHookEntry, HarnaisRepetitionsReport } from "../../../../packages/protocol/src/index.ts";
+import { pluriel } from "../../../../packages/protocol/src/mots.ts";
 import { HOOK_KIND_VISUAL } from "../lib/harnaisVisuals.ts";
 import { ageLisible, dateMesure, lignesSante } from "../lib/sante.ts";
 import { useStore } from "../lib/store.ts";
@@ -12,21 +13,21 @@ import { AutorisationsActives } from "./Sheets.tsx";
 const EVENT_GROUPS: { event: string; title: string; color: string; desc: string }[] = [
   { event: "SessionStart", title: "Au démarrage de la session", color: "#f59e0b", desc: "S'exécute dès l'ouverture d'un agent." },
   { event: "UserPromptSubmit", title: "À chaque message envoyé", color: "#eab308", desc: "Prépare le contexte et rappelle les faits avant que le modèle réponde." },
-  { event: "PreToolUse", title: "Avant chaque action sensible (gardes bloquantes)", color: "#ef4444", desc: "Vérifie chaque commande, lecture ou écriture avant qu'elle ne passe." },
+  { event: "PreToolUse", title: "Avant une action sensible", color: "#ef4444", desc: "Vérifie chaque commande, lecture ou écriture avant qu'elle ne passe." },
   { event: "PostToolUse", title: "Après chaque action", color: "#38bdf8", desc: "Journalise les commits, surveille les secrets et mesure la mémoire utile." },
   { event: "Stop", title: "À la fin de chaque tour", color: "#10b981", desc: "Contrôle la todo, les preuves de test et les questions avant de te rendre la main." },
   { event: "PermissionDenied", title: "Sur refus automatique", color: "#f97316", desc: "Retient ce qui a été bloqué pour te le signaler clairement." },
   { event: "Notification", title: "Notifications & blocages", color: "#a78bfa", desc: "Alerte quand un agent attend ton feu vert." },
-  { event: "Script local", title: "Scripts locaux de projets (.claude/hooks/)", color: "#ec4899", desc: "Scripts Python/Shell propres à un dossier ou un agent précis." },
+  { event: "Script local", title: "Scripts de tes projets", color: "#ec4899", desc: "Scripts Python/Shell propres à un dossier ou un agent précis." },
 ];
 
-function pluriel(n: number, mot: string): string {
-  return `${n} ${mot}${n > 1 ? "s" : ""}`;
-}
+/** Les noms d'outils des crochets, en mots ; un nom inconnu reste tel quel. */
+const GESTES: Record<string, string> = { Bash: "Commande", PowerShell: "Commande", Edit: "Modification", MultiEdit: "Modification", NotebookEdit: "Modification", Write: "Écriture", Read: "Lecture" };
+const gestesDits = (matcher: string) => [...new Set(matcher.split("|").map((m) => GESTES[m] ?? m))].join(", ");
 
 function fmtK(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)} M`;
-  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1).replace(/\.0$/, "")} k`;
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(".", ",")} M`;
+  if (tokens >= 1000) return `${(tokens / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k`;
   return String(tokens);
 }
 
@@ -112,10 +113,10 @@ export function Automatismes() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {[
-              { id: "all" as const, label: `Tous (${hooks.length})` },
-              { id: "harnais" as const, label: `Harnais (${hooks.filter((h) => h.source === "harnais").length})` },
-              { id: "project" as const, label: `Scripts locaux (${hooks.filter((h) => h.source === "project").length})` },
-              { id: "user" as const, label: `Global PC (${hooks.filter((h) => h.source === "user").length})` },
+              { id: "all" as const, label: "Tous", n: hooks.length },
+              { id: "harnais" as const, label: "Fournis avec HUD", n: hooks.filter((h) => h.source === "harnais").length },
+              { id: "project" as const, label: "De tes projets", n: hooks.filter((h) => h.source === "project").length },
+              { id: "user" as const, label: "De cet ordinateur", n: hooks.filter((h) => h.source === "user").length },
             ].map((f) => (
               <button
                 key={f.id}
@@ -127,7 +128,7 @@ export function Automatismes() {
                     : "border border-line/70 bg-raised/50 text-muted hover:text-ink"
                 }`}
               >
-                {f.label}
+                {f.label} <span className="ml-1 tabular-nums">{f.n}</span>
               </button>
             ))}
           </div>
@@ -135,13 +136,13 @@ export function Automatismes() {
             type="search"
             value={hookQuery}
             onChange={(e) => setHookQuery(e.target.value)}
-            placeholder="Filtrer un hook ou script…"
+            placeholder="Chercher un automatisme"
             className="w-56 rounded-xl border border-line bg-raised px-3 py-1.5 text-xs placeholder:text-muted focus:border-muted/50 focus:outline-none"
           />
         </div>
 
         {filteredHooks.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted">Aucun hook ou script pour ce filtre.</p>
+          <p className="py-6 text-center text-sm text-muted">Aucun automatisme pour ce filtre.</p>
         ) : (
           <div className="space-y-5">
             {EVENT_GROUPS.map((grp) => {
@@ -154,9 +155,9 @@ export function Automatismes() {
                       <h3 className="text-meta font-medium text-muted">
                         {grp.title}
                       </h3>
-                      <span className="tabular-nums text-2xs text-muted">({items.length})</span>
+                      <span className="tabular-nums text-xs text-muted">{items.length}</span>
                     </div>
-                    <span className="text-2xs text-muted">{grp.desc}</span>
+                    <span className="text-xs text-muted">{grp.desc}</span>
                   </div>
 
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -176,21 +177,21 @@ export function Automatismes() {
                             </div>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                <span className="truncate text-xs font-medium text-ink">{h.name}</span>
-                                <span className={`shrink-0 text-2xs font-medium ${h.kind === "block" ? "text-bad" : "text-muted"}`}>{kv.label}</span>
+                                <span className="truncate text-[13px] font-medium text-ink">{h.name}</span>
+                                <span className="shrink-0 text-xs font-medium text-muted">{kv.label}</span>
                               </div>
-                              <p className="mt-1 text-2xs leading-relaxed text-muted">{h.summary}</p>
+                              <p className="mt-1 text-xs leading-relaxed text-muted">{h.summary}</p>
                             </div>
                           </div>
-                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-line/50 pt-2 text-2xs">
+                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-line/50 pt-2 text-xs">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {h.matcher && (
-                                <code className="rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-ink/85">
-                                  {h.matcher}
-                                </code>
+                                <span className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-ink/85">
+                                  {gestesDits(h.matcher)}
+                                </span>
                               )}
                               <span className="rounded-md border border-line/70 bg-surface/70 px-1.5 py-0.5 text-muted">
-                                {h.engines === "both" ? "Claude + Antigravity" : h.engines === "claude" ? "Claude" : "Antigravity"}
+                                {h.engines === "both" ? "Claude, Antigravity" : h.engines === "claude" ? "Claude" : "Antigravity"}
                               </span>
                               {h.source !== "harnais" && (
                                 <span className="rounded-md border border-transparent bg-sel px-1.5 py-0.5 text-accent-text">
@@ -202,7 +203,7 @@ export function Automatismes() {
                               <button
                                 type="button"
                                 onClick={() => void openDoc(`${h.name} (${h.scope})`, h.path!)}
-                                className="rounded-md border border-line bg-surface px-2 py-0.5 text-2xs text-ink hover:bg-hover"
+                                className="rounded-md border border-line bg-surface px-2 py-0.5 text-xs text-ink hover:bg-hover"
                               >
                                 Lire
                               </button>
@@ -302,7 +303,7 @@ export function GestesRepetes() {
                         <span className="text-xs font-medium text-ink">{it.target || "Geste"}</span>
                       </div>
                       <div className="text-2xs text-muted tabular-nums">
-                        {it.count} fois · {it.sessions} session(s) · ~{fmtK(it.estimatedTokens)} jetons
+                        {it.count} fois · {pluriel(it.sessions, "session")} · ~{fmtK(it.estimatedTokens)} jetons
                       </div>
                     </div>
                     <div className="font-mono text-2xs text-ink/80">{it.label}</div>
@@ -342,8 +343,8 @@ export function Mesures() {
   const agents = harnais?.agents ?? [];
   const chiffres: [string, string][] = [
     ["Agents trouvés", String(agents.length)],
-    ["Suivis par le paquet", String(agents.filter((a) => a.harnaisDeclared || a.hasMemory).length)],
-    ["Version en retard", String(agents.filter((a) => a.priseEnRetard || (a.upToDate === false && !a.versionPrise)).length)],
+    ["Suivis par HUD", String(agents.filter((a) => a.harnaisDeclared || a.hasMemory).length)],
+    ["À mettre à jour", String(agents.filter((a) => a.priseEnRetard || (a.upToDate === false && !a.versionPrise)).length)],
     ["Jetons épargnés par tour", fmtK(agents.reduce((t, a) => t + a.savedTokensEstimate, 0))],
   ];
   return (
@@ -398,7 +399,7 @@ export function Mesures() {
         {sante?.etat === "ok" && sante.mesure && (
           <div className="space-y-2.5">
             <div className="text-xs text-muted">
-              {pluriel(santeLignes.length, "agent")} mesuré{santeLignes.length > 1 ? "s" : ""} · {santeAlertes} en alerte · {sante.mesure.racine}
+              {pluriel(santeLignes.length, "agent mesuré", "agents mesurés")} · {santeAlertes} en alerte · {sante.mesure.racine}
             </div>
             <div className="overflow-x-auto rounded-xl border border-line bg-bg/40" style={{ colorScheme: "dark" }}>
               <table className="w-full min-w-[760px] border-collapse text-left text-xs">

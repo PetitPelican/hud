@@ -35,4 +35,32 @@ export type AideEchange = { de: "moi" | "aide"; texte: string };
 export type Prerequis = {
   python: { etat: "ok" | "absent" | "ancien" | "muet"; version: string | null };
   git: "ok" | "absent";
+  /** Le paquet harnais ; absent de la réponse d'un poste dont HUD est plus ancien. */
+  harnais?: EtatPaquet;
+};
+
+/** Le paquet harnais sur le poste. « ancien » : là, mais trop vieux pour HUD ; `raison` et `detail` accompagnent « echec ». */
+export type EtatPaquet = {
+  etat: "absent" | "ancien" | "en_cours" | "installe" | "echec";
+  version: string | null;
+  raison: string | null;
+  detail: string | null;
+};
+
+/** Ce que l'écran demande au service sur le CTO, le premier agent. */
+export type EtatCto = {
+  /** La conversation du CTO ; `null` : jamais créé, ou supprimée. */
+  sessionId: string | null;
+  /** `POST /api/cto` le créerait. */
+  creable: boolean;
+  /** Pourquoi il ne se crée pas, en clair ; `null` s'il est créable. */
+  raison: string | null;
+  /** Un agent existe, sans compter le CTO : ce que le premier lancement regarde. */
+  agentExiste: boolean;
+  /** Le harnais n'est pas posé chez lui : il reste en Manuel. Faux tant qu'il n'existe pas. */
+  gardesManquantes: boolean;
+  /** « pose » : déclaré et inscrit dans son dossier, pas encore vu chargé ; « en_place » : son agent l'a chargé. */
+  harnais: "absent" | "pose" | "en_place";
+  /** La pose lancée par HUD ; `raison` accompagne « echec ». */
+  pose: { etat: "repos" | "en_cours" | "echec"; raison: string | null };
 };

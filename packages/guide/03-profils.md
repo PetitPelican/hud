@@ -46,8 +46,8 @@ change-le : **Atelier**, **Agents**, l'agent, « Comment il travaille ».
 
 ## Changer de profil après coup
 
-Pas besoin de recréer l'agent. **HUD n'a pas encore d'écran pour ça** : demande-le à un autre
-agent, qui le fera avec le harnais (version 1.4.0 ou plus). Il te montre ce qui sera ajouté,
+Pas besoin de recréer l'agent. **HUD n'a pas encore d'écran pour ça** : demande-le au
+[CTO](18-le-cto.md), qui le fera avec le harnais (version 1.4.0 ou plus). Il te montre ce qui sera ajouté,
 retiré et gardé, puis l'applique. La mémoire et le travail de l'agent ne bougent pas.
 
 Ce qu'il faut savoir :

@@ -7,7 +7,7 @@ HUD tourne sur ton ordinateur, et par défaut lui seul peut l'ouvrir. L'ordinate
 
 | | Pour qui |
 |---|---|
-| **Remote Control de Claude** | le plus simple : continuer une conversation Claude depuis le site ou l'app mobile de Claude. Menu « … » de la conversation, « Activer Remote Control (Claude) ». |
+| **Accès à distance de Claude** | le plus simple : continuer une conversation Claude depuis le site ou l'app mobile de Claude. Menu « … » de la conversation, « Activer l'accès à distance (Claude) ». |
 | **HUD à distance** | tout HUD, avec tous tes agents. Il faut un tunnel ou un réseau privé : c'est un réglage technique. |
 
 Pour la seconde : **Réglages**, **Accès distant** dit ce qui est en place. Demande à un agent

@@ -80,13 +80,17 @@ function block(it: Item, agent: string): string | null {
       return it.questions
         .map((q, i) => {
           const a = r?.answers?.[i];
-          const said = a ? [...a.selected, ...(a.other ? [a.other] : [])].join(" · ") : !r ? "sans réponse" : r.outcome === "cancelled" ? "annulée" : "écartée";
+          const said = a ? [...a.selected, ...(a.other ? [a.other] : []), ...(a.attachments ?? []).map((p) => `(image jointe${p.name ? ` : ${p.name}` : ""})`)].join(" · ") : !r ? "sans réponse" : r.outcome === "cancelled" ? "annulée" : "écartée";
           return `- **${q.question}** ${said}`;
         })
         .join("\n");
     }
     case "error":
       return quote("Erreur : " + it.message);
+    case "harnais":
+      return `*(${{ en_cours: "Mise en place du harnais", pose: "Harnais posé", en_place: "Harnais en place", echec: "Le harnais n'a pas pu être mis en place" }[it.etat]})*`;
+    case "vidage":
+      return "---\n\n*Conversation vidée : l'agent ne garde rien de ce qui précède.*";
     case "refused":
       return quote(`Refusé par HUD : ${it.message} (${it.title})`);
     case "turn_end":

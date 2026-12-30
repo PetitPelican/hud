@@ -214,6 +214,13 @@ private func shown(_ blocks: [Block]) -> [String] { blocks.map { "\($0.title): "
     #expect(t.turnStart == 0)
 }
 
+@Test func leNombreEtSonMotSAccordent() {
+    #expect(Labels.pluriel(0, "section") == "0 section")
+    #expect(Labels.pluriel(1, "extension active", "extensions actives") == "1 extension active")
+    #expect(Labels.pluriel(3, "extension active", "extensions actives") == "3 extensions actives")
+    #expect(Labels.pluriel(2, "dépôt") == "2 dépôts")
+}
+
 @Test func leTravailDUnTourTientEnUneLigne() {
     func tool(_ kind: String, _ status: String = "completed") -> Tool { Tool(id: kind, title: kind, kind: kind, status: status) }
     #expect(Timeline.recap(thinking: true, tools: [tool("read"), tool("read"), tool("edit")]) == "Réflexion, 2 fichiers lus, 1 modifié")
@@ -367,6 +374,46 @@ private func shown(_ blocks: [Block]) -> [String] { blocks.map { "\($0.title): "
     #expect(pages.published(URL(string: "https://claude.ai/code/artifact/AbC")!) != nil)
     #expect(pages.published(URL(string: "https://claude.ai/artifact/autre")!) == nil)
     #expect(pages.published(URL(string: "https://exemple.fr/artifact/AbC")!) == nil)
+}
+
+@Test func laReponseAUneQuestionNeSeMontreQuUneFois() {
+    let question = ("question_request", #"{"requestId":"q","questions":[{"question":"Quelle couleur ?","multiSelect":false,"options":[{"label":"Bleu"}]}]}"#)
+    let reponse = ("question_resolved", #"{"requestId":"q","outcome":"answered","answers":[{"selected":["Bleu"]}]}"#)
+    let trace = Item.Content.answered([Answered(question: "Quelle couleur ?", answer: "Bleu")])
+    var t = Timeline()
+    t.apply(events([question, reponse, ("user_message", #"{"text":"Quelle couleur ? Bleu","repond":"q"}"#)]))
+    #expect(t.items.map(\.content) == [trace])
+    // Avec une image, elle seule s'ajoute.
+    var avec = Timeline()
+    avec.apply(events([question, reponse, ("user_message", #"{"text":"Quelle couleur ? Bleu","repond":"q","attachments":[{"id":"a.png"}]}"#)]))
+    #expect(avec.items.map(\.content) == [trace, .user("", attachments: ["a.png"])])
+    // La question n'est pas dans ce qu'on a chargé : le message reste.
+    var seul = Timeline()
+    seul.apply(events([("user_message", #"{"text":"Bleu","repond":"q"}"#)]))
+    #expect(seul.items.map(\.content) == [.user("Bleu", attachments: [])])
+}
+
+@Test func lesReperesDeHudSeLisentAuFil() {
+    var t = Timeline()
+    t.apply(events([
+        ("context_usage", #"{"used":50,"size":100}"#),
+        ("history", #"{"role":"notice","text":"<harnais-cto>Pose du harnais en cours.</harnais-cto>"}"#),
+        ("history", #"{"role":"notice","text":"<conversation-videe>Conversation vidée.</conversation-videe>"}"#),
+        ("history", #"{"role":"notice","text":"<harnais-cto>Harnais en place.</harnais-cto>"}"#),
+        ("history", #"{"role":"notice","text":"<system-reminder>rien</system-reminder>"}"#),
+    ]))
+    #expect(t.items.map(\.content) == [.mark("Harnais en place."), .mark("Conversation vidée.")])
+    #expect(t.context == nil)
+}
+
+@Test func unAvertissementEnRouteNeRetirePasLaDemande() {
+    var t = Timeline()
+    t.apply(events([
+        ("permission_request", #"{"requestId":"p","title":"Lancer","options":[]}"#),
+        ("error", #"{"message":"Conversation neuve","enCours":true}"#),
+    ]))
+    #expect(t.pending.count == 1)
+    #expect(t.items.map(\.content) == [.error("Conversation neuve")])
 }
 
 @Test func uneQuestionReponduHorsDeHudGardeSonTexte() {

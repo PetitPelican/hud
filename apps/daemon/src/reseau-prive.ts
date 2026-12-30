@@ -11,7 +11,7 @@ import { createServer } from "node:net";
 import { dirname, join, sep } from "node:path";
 import { tuerArbre } from "./arbre.ts";
 import { ecrirePrive } from "./atomique.ts";
-import { preparerPaquet, VERSION, type Avancee, type OptionsPaquet } from "./reseau-paquet.ts";
+import { preparerPaquet, VerificationEchouee, VERSION, type Avancee, type OptionsPaquet } from "./reseau-paquet.ts";
 import { lienDeConnexion, type EtatReseau } from "../../../packages/protocol/src/reseau.ts";
 
 /** De quoi lancer les deux programmes : l'exécutable, puis ce qui passe avant ses arguments (les essais s'en servent). */
@@ -174,7 +174,10 @@ export class ReseauPrive {
     this.courant = lancement;
     this.etatCourant = { phase: "verification" };
     const avant = this.arretEnCours ?? Promise.resolve();
-    this.travail = avant.then(() => this.demarrer(lancement)).catch((e) => this.echec(lancement, (e as Error).message));
+    this.travail = avant.then(() => this.demarrer(lancement)).catch((e) => {
+      if (e instanceof VerificationEchouee) console.error(`réseau privé : ${e.detail}`);
+      return this.echec(lancement, (e as Error).message);
+    });
     return this.etat();
   }
 

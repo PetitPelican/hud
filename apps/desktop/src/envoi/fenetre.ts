@@ -1,10 +1,9 @@
 // La fenêtre de l'envoi : une vraie fenêtre de Windows, dessinée par un script fixe. Ce qu'elle montre lui
-// arrive par son entrée standard ; ses clics reviennent par sa sortie. Le code de GitHub n'existe donc ni dans
-// une page, ni dans une adresse, ni dans un argument.
+// arrive par son entrée standard ; ses clics reviennent par sa sortie. Aucun secret n'y passe.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { iconesBureau } from "../plan.ts";
+import { APP_ID, iconesBureau } from "../plan.ts";
 import type { Ecran, Fenetre } from "./parcours.ts";
 
 /** Sans aucun geste pendant ce temps, la fenêtre se ferme : un envoi oublié ne reste pas ouvert. */
@@ -22,10 +21,9 @@ export function ouvrirFenetre(): Fenetre & { devant: () => void; fermer: () => v
   const assets = join(import.meta.dirname, "..", "..", "assets");
   // Toujours l'inline, dans la barre de titre comme dans l'écran (demandé le 29/12) : un seul logo par fenêtre.
   const icones = iconesBureau(assets, "inline", "win32", "");
-  const p = spawn(ps, ["-NoProfile", "-NoLogo", "-STA", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "fenetre.ps1"), "-Icone", icones.fenetre, "-Polices", join(assets, "polices")], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  const p = spawn(ps, ["-NoProfile", "-NoLogo", "-STA", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "fenetre.ps1"), "-Icone", icones.fenetre, "-Polices", join(assets, "polices"), "-Identite", APP_ID], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   const ferme = new AbortController();
   let n = 0;
-  let saisie = "";
   let attente: ((id: string) => void) | null = null;
   let minuteur: NodeJS.Timeout | undefined;
   // Les guillemets ne se séparent pas de leur mot en fin de ligne.
@@ -44,9 +42,6 @@ export function ouvrirFenetre(): Fenetre & { devant: () => void; fermer: () => v
     const lignes = reste.split("\n");
     reste = lignes.pop()!;
     for (const l of lignes) {
-      // Ce que porte le champ, envoyé juste avant le clic ; borné, et sans espace : c'est un identifiant.
-      const v = /^champ (\d+) (\S{0,200})\s*$/.exec(l);
-      if (v && Number(v[1]) === n) saisie = v[2]!;
       // « numéro d'écran » puis « bouton » : un clic parti d'un écran déjà remplacé ne compte pas.
       const m = /^clic (\d+) ([a-z]+)\s*$/.exec(l);
       if (!m || Number(m[1]) !== n) continue;
@@ -57,10 +52,8 @@ export function ouvrirFenetre(): Fenetre & { devant: () => void; fermer: () => v
   rearmer();
   return {
     signal: ferme.signal,
-    saisie: () => saisie,
     montrer: (e: Ecran) => {
       n++;
-      saisie = "";
       rearmer();
       const total = e.fichiers?.length ?? 0;
       dire({ n, ton: "neutre", etapes: [], fichiers: [], boutons: [], ...e, titre: entier(e.titre), texte: (e.texte ?? []).map(entier), faits: (e.faits ?? []).map(([l, v]) => [l, entier(v)]), ...(e.garde ? { garde: entier(e.garde) } : {}), voir: total > 1 ? `Voir les ${total} fichiers` : "Voir le fichier" });

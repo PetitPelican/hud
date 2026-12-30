@@ -38,7 +38,7 @@ export function normalizeHostUrl(raw: string): string {
   try {
     u = new URL(s);
   } catch {
-    throw new Error("adresse invalide (exemple : http://192.168.1.20:4400 ou https://mac-mini.tailnet.ts.net:4400)");
+    throw new Error("adresse invalide (exemple : http://192.168.1.20:4400 ou https://mac-mini.tailnet.ts.net)");
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") {
     throw new Error("l'adresse doit commencer par http:// ou https://");
@@ -141,6 +141,16 @@ export class HostStore {
     Object.assign(h, acces);
     if (reseauPrive === true) h.reseauPrive = true;
     else if (reseauPrive === false) delete h.reseauPrive;
+    this.writeAll(list);
+    return true;
+  }
+
+  /** La même machine à son adresse publiée : seul le port change, jamais l'hôte, à qui le jeton gardé est destiné. */
+  corrigerAdresse(id: string, url: string): boolean {
+    const list = this.lire();
+    const h = list.find((x) => x.id === id);
+    if (!h || new URL(url).protocol !== "https:" || new URL(url).hostname !== new URL(h.url).hostname) return false;
+    h.url = normalizeHostUrl(url);
     this.writeAll(list);
     return true;
   }

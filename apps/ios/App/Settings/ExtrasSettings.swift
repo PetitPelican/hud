@@ -19,18 +19,18 @@ struct ExtrasSettings: View {
     }
 
     var body: some View {
-        SettingsList(title: "Connecteurs et plug-ins", intro: plugins.map { all in
-            "\(all.count { $0.enabled }) plug-in(s) actif(s), \(connectors.count) connecteur(s)."
+        SettingsList(title: "Services branchés et extensions", intro: plugins.map { all in
+            Labels.pluriel(all.count { $0.enabled }, "extension active", "extensions actives") + ", " + Labels.pluriel(connectors.count, "service branché", "services branchés") + "."
         } ?? "Ce que tes agents peuvent appeler.") {
             if let plugins {
-                Section(caption: "Plug-ins") {
-                    if plugins.isEmpty { Text("Aucun plug-in détecté.").foregroundStyle(Color.muted) }
+                Section(caption: "Extensions") {
+                    if plugins.isEmpty { Text("Aucune extension détectée.").foregroundStyle(Color.muted) }
                     ForEach(plugins, id: \.key) { plugin in
                         SettingsToggle(name: plugin.name, hint: providerName(plugin.provider), isOn: Binding(get: { plugin.enabled }, set: { toggle(plugin, $0) }))
                             .disabled(toggling != nil)
                     }
                 }
-                Section(caption: "Connecteurs") {
+                Section(caption: "Services branchés") {
                     if connectors.isEmpty { Text("Aucun serveur MCP configuré.").foregroundStyle(Color.muted) }
                     ForEach(connectors) { c in
                         NavigationLink {
@@ -57,7 +57,7 @@ struct ExtrasSettings: View {
                 Section { SettingsRetry(message: error) { Task { await load() } } }
             } else {
                 Section {
-                    SettingsWaiting(text: "Lecture des plug-ins…")
+                    SettingsWaiting(text: "Lecture des extensions…")
                     SettingsWaiting(text: "Lecture des serveurs MCP…")
                 }
             }

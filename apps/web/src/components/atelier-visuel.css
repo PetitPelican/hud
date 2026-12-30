@@ -5,6 +5,7 @@
   --s1: #c26a00;
   --s2: #2f74e0;
   --s3: #0f8f7a;
+  --bande: rgba(37, 99, 235, 0.09);
   --av-l: 0.91;
   --av-c: 0.045;
   --avt-l: 0.4;
@@ -16,6 +17,7 @@
     --s1: #c97a00;
     --s2: #3b82f6;
     --s3: #12a18a;
+    --bande: rgba(96, 165, 250, 0.13);
     --av-l: 0.3;
     --av-c: 0.05;
     --avt-l: 0.87;
@@ -27,6 +29,7 @@
   --s1: #c97a00;
   --s2: #3b82f6;
   --s3: #12a18a;
+  --bande: rgba(96, 165, 250, 0.13);
   --av-l: 0.3;
   --av-c: 0.05;
   --avt-l: 0.87;
@@ -768,6 +771,9 @@
   font-size: 13px;
   color: var(--muted);
 }
+.atv-oc .bas button {
+  color: var(--ink);
+}
 .atv-avc {
   display: flex;
   flex-direction: column;
@@ -814,6 +820,7 @@
   position: relative;
   margin-top: 14px;
   padding: 16px;
+  container: atv-gr / inline-size;
 }
 .atv-gr svg.g {
   display: block;
@@ -821,40 +828,255 @@
   height: auto;
   overflow: visible;
 }
-.atv-gr text {
+/* Le liseré détache un texte du trait qu'il croise. */
+.atv-gr svg text {
   fill: var(--muted);
   font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--raised);
+  stroke-width: 5px;
+  stroke-linejoin: round;
 }
-.atv-gr text.n {
+.atv-gr svg text.n {
   fill: var(--ink);
   font-weight: 500;
+}
+.atv-gr circle.pt {
+  cursor: pointer;
+  outline: none;
+}
+.atv-gr circle.pt:focus-visible {
+  stroke: var(--live);
+  stroke-width: 2;
 }
 .atv-leg {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
-}
-.atv-leg button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 30px;
-  padding: 0 11px;
-  border-radius: 99px;
-  box-shadow: inset 0 0 0 1px var(--line);
+  gap: 8px 16px;
+  margin-top: 12px;
   font-size: 13px;
   color: var(--muted);
 }
-.atv-leg button[aria-pressed="true"] {
-  background: var(--sel);
-  color: var(--ink);
-  box-shadow: none;
+.atv-leg i,
+.atv-cl i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 50%;
 }
-.atv-leg i {
+
+/* les filtres communs des modèles */
+.atv-fi {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.atv-fi > [data-coches] {
+  background: var(--sel);
+  font-weight: 500;
+}
+.atv-tout,
+.atv-vers {
+  flex: none;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 99px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.atv-tout {
+  color: var(--muted);
+}
+.atv-vers {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.atv-tout:hover,
+.atv-vers:hover {
+  background: var(--hover);
+}
+.atv-ph {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+/* les équivalents : une ligne par modèle, un point par effort */
+.atv-eq {
+  margin-top: 12px;
+}
+.atv-eql {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) 218px;
+  gap: 16px;
+  align-items: center;
+  min-height: 36px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 9px;
+}
+li.atv-eql:hover {
+  background: var(--hover);
+}
+.atv-no {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atv-re {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.atv-re b {
+  font-weight: 500;
+}
+.atv-re .ec {
+  margin-left: auto;
+  color: var(--muted);
+}
+.atv-eql.pa .atv-no,
+.atv-eql.pa .atv-re {
+  color: var(--muted);
+  font-weight: 400;
+}
+.atv-tr {
+  position: relative;
+  height: 36px;
+}
+.atv-tr::before {
+  content: "";
+  position: absolute;
+  inset: 17.5px 0 auto;
+  height: 1px;
+  background: var(--line);
+}
+.atv-tr .bd {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--bande);
+}
+.atv-tr .l {
+  position: absolute;
+  top: 17px;
+  height: 2px;
+  opacity: 0.55;
+}
+.atv-tr button {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+}
+.atv-tr button.p {
+  z-index: 2;
+}
+.atv-tr button:focus-visible {
+  z-index: 3;
+  outline: 2px solid var(--live);
+}
+.atv-tr i {
+  display: block;
   width: 9px;
   height: 9px;
   border-radius: 50%;
+}
+.atv-tr .p i {
+  width: 13px;
+  height: 13px;
+  box-shadow:
+    0 0 0 2px var(--raised),
+    0 0 0 3.5px var(--ink);
+}
+.atv-eql.pa .l {
+  opacity: 0.2;
+}
+.atv-eql.pa .atv-tr i {
+  opacity: 0.38;
+}
+.atv-ax {
+  min-height: 22px;
+}
+.atv-ax .atv-tr {
+  height: 20px;
+}
+.atv-ax .atv-tr::before {
+  display: none;
+}
+.atv-ax .atv-tr span {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 12px;
+  color: var(--muted);
+}
+.atv-ax.bas {
+  display: none;
+}
+
+/* le classement */
+.atv-cl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.atv-cl td,
+.atv-cl th {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: 400;
+}
+.atv-cl th {
+  font-size: 12px;
+  color: var(--muted);
+}
+.atv-cl td:first-child {
+  overflow-wrap: anywhere;
+}
+.atv-cl td:nth-child(n + 3),
+.atv-cl th:nth-child(n + 3) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.atv-cl tr:last-child td {
+  border: 0;
+}
+@container atv-gr (width < 600px) {
+  .atv-eql {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 10px;
+    padding: 9px 8px 2px;
+  }
+  .atv-eql .atv-tr {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin: 0 6px;
+  }
+  .atv-ax {
+    display: none;
+  }
+  .atv-ax.bas {
+    display: grid;
+  }
+  .atv-cl td,
+  .atv-cl th {
+    padding: 9px 3px;
+  }
+  .atv-cl .vi {
+    display: none;
+  }
 }
 
 /* entretien */
@@ -1178,7 +1400,25 @@
     width: 140px;
   }
   .atv-gr {
-    padding: 12px 8px;
+    padding: 14px 12px;
+  }
+  .atv-mod .atv-seg button {
+    min-height: 38px;
+  }
+  .atv-fi {
+    gap: 8px 6px;
+  }
+  .atv-fi > [role="combobox"] {
+    flex: 1 1 auto;
+    height: 44px;
+  }
+  .atv-tout {
+    flex-basis: 100%;
+    min-height: 36px;
+    text-align: left;
+  }
+  .atv-vers {
+    min-height: 44px;
   }
   .atv-cad {
     flex-direction: column;

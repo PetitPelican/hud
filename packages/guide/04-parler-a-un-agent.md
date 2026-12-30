@@ -10,7 +10,11 @@
   [Les autorisations](05-autorisations.md)).
 
 S'il affirme que c'est fini, tu peux demander : « Comment l'as-tu vérifié ? » Le harnais le
-pousse à distinguer ce qui marche, ce qui ne marche pas et ce qu'il n'a pas vérifié.
+pousse à distinguer ce qui marche, ce qui ne marche pas et ce qu'il n'a pas vérifié. Vérifie
+aussi toi-même : ouvre la page, clique, relis les chiffres.
+
+S'il a mal compris, interromps-le tout de suite. Si tu l'as déjà corrigé deux fois pour rien,
+[vide sa conversation](07-longues-conversations.md) et explique mieux ta demande.
 
 ## Envoyer
 
@@ -55,6 +59,6 @@ attendent ton accord, sont en erreur, ont fini sans que tu aies lu, ou travaille
 
 ## Pendant qu'il travaille
 
-La barre de droite montre ce qui est en cours, les fichiers écrits, les modifications et ce
+La barre de droite montre ce qui est en cours, les fichiers modifiés et ce
 qui tourne en parallèle : sous-agents et commandes, que tu peux ouvrir. Un sous-agent en
 cours peut aussi être arrêté seul.

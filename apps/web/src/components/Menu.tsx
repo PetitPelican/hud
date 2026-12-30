@@ -46,7 +46,7 @@ export function Nom({ children, className = "flex-1" }: { children: ReactNode; c
 
 /** Le pictogramme d'une ligne : gris, de la couleur du texte au survol et au clavier ; rouge avec un geste qui détruit. */
 export const Icone = ({ nom, danger }: { nom?: keyof typeof M; danger?: boolean }) =>
-  nom ? <Trait d={M[nom]} plein={nom === "favorite"} trait={nom === "garder" ? 1.6 : undefined} className={danger ? "" : "text-muted group-hover/ligne:text-ink group-focus-visible/ligne:text-ink"} /> : <span aria-hidden className="w-4 shrink-0" />;
+  nom ? <Trait d={M[nom]} plein={nom === "favorite"} trait={nom === "epingler" ? 1.6 : undefined} className={danger ? "" : "text-muted group-hover/ligne:text-ink group-focus-visible/ligne:text-ink"} /> : <span aria-hidden className="w-4 shrink-0" />;
 
 /** Une ligne de menu : le pictogramme à 10 px du bord, le texte 10 px après. */
 export const LIGNE = "group/ligne flex w-full items-center gap-2.5 pl-2.5 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none";

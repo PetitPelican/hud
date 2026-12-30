@@ -21,11 +21,13 @@ const useEtroit = () =>
     () => window.matchMedia(ETROIT).matches,
   );
 
-type At = { left: number; bottom: number; maxHeight: number };
-const LARGEUR = 380;
+type At = { left: number; width: number; bottom: number; maxHeight: number };
+/** L'effort tient sur une ligne. */
+const LARGEUR = 460;
 const placer = (btn: HTMLElement): At => {
   const r = btn.getBoundingClientRect();
-  return { left: Math.max(8, Math.min(r.left, window.innerWidth - LARGEUR - 8)), bottom: window.innerHeight - r.top + 6, maxHeight: Math.max(220, Math.min(560, r.top - 16)) };
+  const width = Math.min(LARGEUR, window.innerWidth - 16);
+  return { left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), width, bottom: window.innerHeight - r.top + 6, maxHeight: Math.max(220, Math.min(560, r.top - 16)) };
 };
 
 /** L'effort que la session annonce, à choix : le menu le porte en bas, la barre n'a plus son bouton. */
@@ -177,7 +179,7 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
         tabIndex={-1}
         onKeyDown={clavier}
         style={etroit ? undefined : at}
-        className={`fixed z-50 flex flex-col overflow-hidden border border-line bg-raised text-ink shadow-xl outline-none ${etroit ? "inset-x-0 bottom-0 max-h-[82dvh] rounded-t-[20px] pb-[max(14px,env(safe-area-inset-bottom))]" : "w-[380px] rounded-[14px]"}`}
+        className={`fixed z-50 flex flex-col overflow-hidden border border-line bg-raised text-ink shadow-xl outline-none ${etroit ? "inset-x-0 bottom-0 max-h-[82dvh] rounded-t-[20px] pb-[max(14px,env(safe-area-inset-bottom))]" : "rounded-[14px]"}`}
       >
         {etroit && <span aria-hidden className="mx-auto mt-2 mb-1 h-1 w-9 shrink-0 rounded-full bg-line" />}
         <label className="flex h-[46px] shrink-0 items-center gap-2.5 border-b border-line px-3.5 text-muted focus-within:border-live">
@@ -270,7 +272,7 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
             <div
               role="radiogroup"
               aria-label="Effort"
-              className="flex min-w-0 flex-1 flex-wrap gap-0.5 rounded-[10px] border border-line bg-surface p-0.5"
+              className="flex min-w-0 flex-1 gap-0.5 max-[360px]:gap-0 rounded-[10px] border border-line bg-surface p-0.5"
               onKeyDown={(e) => {
                 const pas = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
                 if (!pas) return;
@@ -289,7 +291,7 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
                     aria-checked={coche}
                     title={c.id === "default" ? defaultEffortLabel(session.effortSeen) : costly(c) ? `${effortName(c)} : consomme beaucoup plus` : effortName(c)}
                     onClick={() => !coche && setOption(effort.id, c.id)}
-                    className={`h-[26px] flex-1 rounded-[7px] px-1.5 text-center whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-live max-md:h-9 ${coche ? "bg-sel font-medium text-ink" : "text-muted hover:text-ink"}`}
+                    className={`h-[26px] flex-1 rounded-[7px] px-1.5 text-center whitespace-nowrap max-[360px]:px-0.5 max-[360px]:text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-live max-md:h-9 ${coche ? "bg-sel font-medium text-ink" : "text-muted hover:text-ink"}`}
                   >
                     {c.id === "default" ? "Par défaut" : effortName(c)}
                   </button>

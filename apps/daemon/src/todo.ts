@@ -3,11 +3,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { TodoArchive, TodoGeste, TodoReponse, TodoVue } from "../../../packages/protocol/src/todo.ts";
+import type { TodoArchive, TodoDormante, TodoGeste, TodoReponse, TodoVue } from "../../../packages/protocol/src/todo.ts";
 import { findTodoPath, isInsideRoots, runHarnaisTool } from "./harnais.ts";
 import { lireTexte, reecrire } from "./todo-fichier.ts";
-import { appliquer, CHANGE, defaire, morceaux, Refus, texteDe, type Morceau } from "./todo-gestes.ts";
-import { decoupe, ligne, lireTodo, type Ligne } from "./todo-lecture.ts";
+import { appliquer, CHANGE, defaire, morceaux, oterDuSommeil, Refus, reveiller, texteDe, type Morceau } from "./todo-gestes.ts";
+import { decoupe, ligne, lireSommeil, lireTodo, type Ligne } from "./todo-lecture.ts";
 import type { NotesTodo } from "./todo-notes.ts";
 
 export type SessionTodo = { id: string; cwd: string; kind?: string; worktree?: { origin: string } | null };
@@ -33,6 +33,18 @@ export function cheminTodo(cwd: string): string | null {
 
 /** Fichier d'archives à côté de la todo, celui du paquet. */
 const archiveDe = (todo: string) => join(dirname(todo), "todo-fait.md");
+/** Ce que le paquet a endormi, à côté de la todo. */
+const sommeilDe = (todo: string) => join(dirname(todo), "todo-sommeil.md");
+
+function dormantes(todo: string): { sommeil?: TodoDormante[]; sommeilErreur?: string } {
+  try {
+    const sommeil = lireSommeil(lireTexte(sommeilDe(todo)) ?? "").dormants.map(({ cle, t, le, etapes }) => ({ cle, t, le, ...(etapes === undefined ? {} : { etapes }) }));
+    return sommeil.length ? { sommeil } : {};
+  } catch (e) {
+    // Le sommeil ne se lit pas : la todo reste montrée, et la raison se dit.
+    return { sommeilErreur: (e as Error).message };
+  }
+}
 
 /** Les morceaux entre deux textes dont l'un est l'autre moins ou plus des lignes (archivage du paquet). */
 function ecartsDeTexte(avant: string, apres: string): Morceau[] | null {
@@ -68,7 +80,7 @@ export class Todos {
   vue(s: SessionTodo): TodoVue {
     const p = this.chemin(s);
     if (!p) return { presente: false };
-    return { presente: true, lignes: lireTodo(lireTexte(p) ?? "").rangs.map((r) => r.vue) };
+    return { presente: true, lignes: lireTodo(lireTexte(p) ?? "").rangs.map((r) => r.vue), ...dormantes(p) };
   }
 
   private garder(a: Annulable): string {
@@ -83,6 +95,7 @@ export class Todos {
 
   async geste(s: SessionTodo, geste: TodoGeste): Promise<TodoReponse> {
     const chemin = this.exige(s);
+    if (geste.type === "reprendre") return this.reprendre(s, chemin, geste.cle);
     const fichiers: Fichier[] = [];
     // Retirer : d'abord aux archives, puis hors de la liste. Une coupure entre les deux double, ne perd rien.
     let archive: Fichier | null = null;
@@ -122,6 +135,52 @@ export class Todos {
       }
     } else this.deps.notes.ajouter(s.id, annule, fait.note);
     return { vue: this.vue(s), dit: fait.dit, annule, ...(fait.cle ? { cle: fait.cle } : {}) };
+  }
+
+  /**
+   * Remet un bloc endormi dans la todo. La todo d'abord, le sommeil ensuite : une coupure entre les deux double, ne
+   * perd rien, et le second essai reconnaît le bloc déjà revenu.
+   */
+  private reprendre(s: SessionTodo, chemin: string, cle: string): TodoReponse {
+    const dort = sommeilDe(chemin);
+    const lu = () => lireSommeil(lireTexte(dort) ?? "");
+    let titre = "";
+    const liste = reecrire(chemin, (texte) => {
+      // Relu à chaque essai : deux blocs identiques disent la même chose, le premier vaut pour l'un et l'autre.
+      const sommeil = lu();
+      const d = sommeil.dormants.find((x) => x.cle === cle);
+      if (!d) throw new Refus("Le sommeil vient de changer : rien n'a été modifié.");
+      titre = d.t;
+      const todo = lireTodo(texte);
+      const bloc = sommeil.todo.lignes.slice(d.i, d.j).map((l) => l.t);
+      const lignes = reveiller(todo, bloc, d.niveau);
+      return lignes ? { texte: texteDe(todo, lignes), rendu: morceaux(todo.lignes, lignes) } : { texte, rendu: [] };
+    });
+    let reste: ReturnType<typeof reecrire<Morceau[] | null>>;
+    try {
+      reste = reecrire(dort, (texte) => {
+        const sommeil = lireSommeil(texte);
+        const d = sommeil.dormants.find((x) => x.cle === cle);
+        if (!d) return { texte, rendu: null };
+        const lignes = oterDuSommeil(sommeil.todo, d.i, d.j);
+        return { texte: texteDe(sommeil.todo, lignes), rendu: morceaux(sommeil.todo.lignes, lignes) };
+      });
+    } catch (e) {
+      throw new Error(`La tâche est dans ta liste, mais reste aussi en sommeil (${(e as Error).message}). « Reprendre » à nouveau ne la doublera pas.`);
+    }
+    const note = `reprise du sommeil : « ${titre} »`;
+    // Annuler rend d'abord le bloc au sommeil, puis le retire de la liste : là aussi, une coupure double.
+    const fichiers: Fichier[] = [];
+    if (reste.rendu) fichiers.push({ chemin: dort, avant: reste.avant, apres: reste.apres, ms: reste.rendu });
+    if (liste.apres !== liste.avant) fichiers.push({ chemin, avant: liste.avant, apres: liste.apres, ms: liste.rendu });
+    const annule = fichiers.length ? this.garder({ session: s.id, fichiers, note }) : "";
+    if (liste.apres !== liste.avant) this.deps.notes.ajouter(s.id, annule, note);
+    const dit = !reste.rendu
+      ? "Reprise dans ta liste ; le sommeil avait changé entre-temps et n'a pas été touché"
+      : liste.apres === liste.avant
+        ? "Elle était déjà dans ta liste : retirée du sommeil"
+        : "Reprise à la suite";
+    return { vue: this.vue(s), dit, annule };
   }
 
   private archiver(chemin: string, parti: Ligne[], eol: string): Fichier {

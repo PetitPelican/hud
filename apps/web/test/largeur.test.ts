@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bornePanneau, LARGEUR_MIN, lisLargeur, RESTE_CONVERSATION, VAR_LARGEUR } from "../src/lib/largeur.ts";
+import { bornePanneau, LARGEUR_MIN, lisLargeur, RESTE_CONVERSATION, surPlusieursRangs, VAR_LARGEUR } from "../src/lib/largeur.ts";
 
 const src = join(import.meta.dirname, "..", "src");
 const lis = (rel: string): string => readFileSync(join(src, rel), "utf8");
@@ -45,4 +45,11 @@ test("une cellule de tableau ne coupe pas un mot pour se faire plus étroite", (
   // « anywhere », hérité du texte, laisse une colonne se réduire à une lettre : « Suje / t ».
   assert.match(bloc[1], /overflow-wrap:\s*break-word/);
   assert.match(bloc[1], /word-break:\s*normal/);
+});
+
+test("la ligne sous la saisie est étroite dès qu'un de ses boutons passe au rang du dessous", () => {
+  const b = (top: number, height = 28) => ({ getBoundingClientRect: () => ({ top, height, bottom: top + height }) });
+  assert.equal(surPlusieursRangs([b(10), b(10), b(12, 24)]), false);
+  assert.equal(surPlusieursRangs([b(10), b(40)]), true);
+  assert.equal(surPlusieursRangs([b(10), b(0, 0)]), false, "un bouton masqué ne compte pas");
 });

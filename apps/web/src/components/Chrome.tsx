@@ -5,11 +5,10 @@ import { PROVIDER } from "./Composer.tsx";
 import { Marque, NOM } from "./Marque.tsx";
 import { HudWord } from "./Logo.tsx";
 import { MoreMenu } from "./Menu.tsx";
-import { D, Garde, Trait } from "./Pictos.tsx";
+import { D, Trait } from "./Pictos.tsx";
 import { when } from "../lib/comfort.ts";
-import { ICONES_V } from "../lib/logo.ts";
 import { how } from "../lib/selection.ts";
-import { archivedRows, chatRows, compare, computeTree, foldRows, groupSessions, groupState, isDefault, pinnedRows, reorderIds, rowLabel, rowsState, sectionRows, sessionDot, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, sideWidth, type Row, type TreeMeta } from "../lib/groups.ts";
+import { archivedRows, chatRows, compare, computeTree, foldRows, groupSessions, groupState, isDefault, pinnedRows, reorderIds, rowLabel, rowsState, sectionRows, signeAgent, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN, sideWidth, type Row, type TreeMeta } from "../lib/groups.ts";
 import { attendHumain, avancer, avecVides, DOUBLE_CLIC_MS, etatsTenus, finTenue, MOTS, ordreSuivi, origine, repliSuivi, SUIVI_CLE, type Etat, type Suivi } from "../lib/a-suivre.ts";
 import { groupPages } from "../lib/pages.ts";
 import { RangementMenu } from "./Rangement.tsx";
@@ -19,10 +18,15 @@ import { DRAG_SECTION, DRAG_SESSION, dropPatch, swap, type Target } from "../lib
 import { railByDefault, usePick, useStore, type Tab } from "../lib/store.ts";
 import { ONGLETS_TRAVAIL } from "../lib/conversations.ts";
 import { EnTeteConversations, LigneConversations } from "./Conversations.tsx";
+import { pointPoste, type PointPoste } from "../lib/poste.ts";
+import { useReseau } from "../lib/reseauPrive.ts";
 import { useServices } from "../lib/services.ts";
 import { unread } from "../lib/seen.ts";
 import { useRelecture } from "../lib/relecture.ts";
 import { ActivityGlyph } from "./ActivityGlyph.tsx";
+import { PetitEcran } from "./aide/Cto.tsx";
+import { ligneCto } from "../lib/cto.ts";
+import { useGesteCalme } from "../lib/geste-calme.ts";
 import { UsageGauge } from "./Jauge.tsx";
 import { BoutonAide } from "./aide/BoutonAide.tsx";
 import { aide } from "../lib/aide-cibles.ts";
@@ -30,6 +34,7 @@ import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.
 import { useDepot } from "../lib/depot.ts";
 import type { GitState, SearchHit, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
+const POINT_POSTE: Record<PointPoste, string> = { eteint: "bg-muted", connexion: "bg-accent", ouverture: "bg-accent", echec: "bg-bad" };
 const STATUS: Record<string, string> = { running: "en cours", waiting_permission: "attend ton autorisation", waiting_question: "te pose une question", error: "erreur", closed: "fermée", idle: "" };
 
 const ACTION = "flex min-w-0 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm whitespace-nowrap hover:bg-hover";
@@ -131,7 +136,8 @@ class Glissement extends Component<{ cle: string; className: string; children: R
 }
 
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
-  const { sessions, projects, activeId, splitId, beside, unsplit, select, remove, set, connected, collapsed, toggleGroup, push, togglePush, tab, start, sections, toggleSection, seen, rangement, logo, picked, pickRow, clearPick, remoteHosts, activeHostId, switchHost, poste } = usePick("sessions", "projects", "activeId", "splitId", "beside", "unsplit", "select", "remove", "set", "connected", "collapsed", "toggleGroup", "push", "togglePush", "tab", "start", "sections", "toggleSection", "seen", "rangement", "logo", "picked", "pickRow", "clearPick", "remoteHosts", "activeHostId", "switchHost", "poste");
+  const phaseReseau = useReseau((r) => r.etat?.phase ?? null);
+  const { sessions, projects, activeId, splitId, beside, unsplit, select, remove, set, connected, collapsed, toggleGroup, tab, start, sections, toggleSection, seen, rangement, logo, picked, pickRow, clearPick, remoteHosts, activeHostId, switchHost, poste } = usePick("sessions", "projects", "activeId", "splitId", "beside", "unsplit", "select", "remove", "set", "connected", "collapsed", "toggleGroup", "tab", "start", "sections", "toggleSection", "seen", "rangement", "logo", "picked", "pickRow", "clearPick", "remoteHosts", "activeHostId", "switchHost", "poste");
   // Échap vide la sélection de plusieurs sessions.
   useEffect(() => {
     if (!picked.sel.length) return;
@@ -141,7 +147,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   }, [picked.sel.length, clearPick]);
   /** Les lignes dans l'ordre où la liste les montre : Maj prend tout ce qui est entre deux. */
   const order = () => Array.from(document.querySelectorAll<HTMLElement>("[data-sid]")).map((x) => x.dataset.sid!);
-  const pushTitle = push === "on" ? "Notifications activées sur cet appareil — toucher pour les couper" : push === "blocked" ? "Notifications refusées dans le navigateur" : "Être prévenu quand un agent a besoin de toi, écran fermé";
   const chat = tab === "chat";
   // Chaque onglet a ses sessions : le code, ou les conversations.
   const list = useMemo(() => Object.values(sessions).filter((s) => (s.kind === "chat") === chat), [sessions, chat]);
@@ -387,7 +392,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       />
       {/* Au téléphone : la liste est l'accueil, comme l'app Claude — un grand titre, deux boutons ronds. */}
       <div className="bar flex items-center justify-between px-3 pt-3 md:hidden">
-        <span title={connected ? "Relié au service" : "Service injoignable"} className={`ml-2 h-2.5 w-2.5 rounded-full ${connected ? "bg-ok" : "dot-live bg-bad"}`} />
+        <span title={connected ? "Relié au service" : "Service injoignable"} className={`ml-2 h-2.5 w-2.5 rounded-full ${connected ? "bg-ok" : "bg-bad"}`} />
         <div className="flex items-center rounded-full border border-line bg-raised shadow-sm">
           {/* La consommation, dès l'accueil : pas besoin d'ouvrir une session pour la voir. */}
           <UsageGauge />
@@ -433,7 +438,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </button>
           ))}
         </div>
-        {!poste && <UsageGauge className="-mr-1 shrink-0 hover:bg-hover" />}
+        {/* Un poste pas encore ouvert n'a pas de quota à montrer : l'anneau garde sa place, sinon toute la barre remonte. */}
+        <span className={`-mr-1 flex shrink-0 ${poste ? "invisible" : ""}`}>
+          <UsageGauge className="hover:bg-hover" />
+        </span>
       </div>
       {chat && <EnTeteConversations />}
       <div className="hidden min-w-0 overflow-hidden px-2 pb-2 md:block">
@@ -469,7 +477,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                     : "border border-transparent text-muted hover:text-ink"
                 }`}
               >
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${poste ? (poste.etat === "connexion" ? "bg-muted" : "bg-bad") : activeHostId ? "bg-accent" : primaryRemote ? "bg-muted/50" : "bg-muted/40"}`} />
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${poste ? POINT_POSTE[pointPoste(poste, phaseReseau)] : activeHostId ? "bg-accent" : primaryRemote ? "bg-muted/50" : "bg-muted/40"}`} />
                 <span className="truncate">{primaryRemote ? primaryRemote.name : "Remote"}</span>
               </button>
               <button
@@ -524,7 +532,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
       </div>
       {poste ? (
-        <div className="min-h-0 flex-1 max-md:hidden" />
+        // Pas la dernière liste connue : des agents grisés feraient croire à un état qu'on ne connaît pas.
+        <p className="min-h-0 flex-1 px-3.5 py-4 text-xs leading-[1.5] text-muted [overflow-wrap:anywhere] max-md:hidden">
+          {pointPoste(poste, phaseReseau) === "ouverture" ? "Lecture des agents…" : `Les agents de ${remoteHosts.find((h) => h.id === activeHostId)?.name ?? "ce poste"} s'afficheront ici une fois le poste relié.`}
+        </p>
       ) : tab === "pages" ? (
         <Pages />
       ) : tab === "atelier" ? (
@@ -569,8 +580,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <p className="px-3 py-6 text-sm text-muted">{chat ? "Aucune conversation pour l'instant. Une conversation ne touche à aucun projet : l'agent répond, et n'écrit que ses propres pages." : "Aucune session pour l'instant."}</p>
         )}
         {pinned.length > 0 && (
-          // Pas de titre : le double chevron le dit, et chacun porte à droite sa vraie section.
-          <section className="mb-3" aria-label="Gardés en haut">
+          // Chacun porte à droite sa vraie section.
+          <section className="mb-3" aria-label="Épinglés">
+            <h2 className="px-2.5 py-1.5 text-xs font-medium text-ink/80">Épinglés</h2>
             {pinned.map((r) => row(r, { section: r.s.kind === "chat" ? undefined : origine(r.s, sections, projects) }))}
           </section>
         )}
@@ -608,7 +620,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                   <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 {sec.collapsed && state !== "idle" ? (
-                  <span className={`ml-auto h-2 w-2 shrink-0 rounded-full ${state === "waiting" ? "bg-accent" : "dot-live bg-muted"}`} aria-label={state === "waiting" ? "une session t'attend" : "une session travaille"} />
+                  <span className={`ml-auto h-2 w-2 shrink-0 rounded-full ${state === "waiting" ? "bg-accent" : "bg-muted"}`} aria-label={state === "waiting" ? "une session t'attend" : "une session travaille"} />
                 ) : (
                   <span className="ml-auto text-2xs font-normal text-muted tabular-nums">{rows.length}</span>
                 )}
@@ -633,7 +645,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
                 </svg>
                 {/* Replié, le groupe dit quand même que quelqu'un y attend ou y travaille. */}
                 {closed && state !== "idle" ? (
-                  <span className={`ml-auto h-2 w-2 shrink-0 rounded-full ${state === "waiting" ? "bg-accent" : "dot-live bg-muted"}`} aria-label={state === "waiting" ? "une session t'attend" : "une session travaille"} />
+                  <span className={`ml-auto h-2 w-2 shrink-0 rounded-full ${state === "waiting" ? "bg-accent" : "bg-muted"}`} aria-label={state === "waiting" ? "une session t'attend" : "une session travaille"} />
                 ) : (
                   <span className="ml-auto text-2xs font-normal text-muted tabular-nums">{g.rows.length}</span>
                 )}
@@ -659,26 +671,24 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </Glissement>
       )}
       <LigneConversations icone={<TabIcon t="chat" size={16} />} />
-      <div className="hidden items-center gap-1 border-t border-line px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-meta text-muted md:flex">
-        {/* La ligne du compte, comme au pied de l'app Claude : le service, son état, et les réglages. */}
-        <button data-aide="reglages" className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover hover:text-ink" onClick={() => set({ sheet: "settings" })} title="Paramètres de HUD (Ctrl+,)" aria-label={`Paramètres de HUD — service ${poste ? "non relié" : connected ? "relié" : "injoignable"}`}>
-          {/* La marque quand le service répond ; une pastille rouge qui bat quand il ne répond plus. */}
-          {connected || poste ? <img src={`/logo/hud-${logo}-icone-petite.svg?v=${ICONES_V}`} alt="" width={24} height={24} className="h-6 w-6 shrink-0" /> : <span className="dot-live h-6 w-6 shrink-0 rounded-full bg-bad" aria-hidden />}
-          <span className="min-w-0 truncate text-ink">HUD</span>
-          <span className="shrink-0">· {poste ? (poste.etat === "connexion" ? "connexion" : "non relié") : connected ? "relié" : "injoignable"}</span>
-          <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden className="ml-auto shrink-0 text-muted">
-            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.9" />
-          </svg>
-        </button>
-        {push !== null && (
-          <button className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-hover hover:text-ink ${push === "on" ? "text-ink" : ""}`} onClick={() => void togglePush()} aria-pressed={push === "on"} aria-label={pushTitle} title={pushTitle}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-              <path d="M4 11.5h8l-1-1.6V7a3 3 0 0 0-6 0v2.9zM6.8 13.3a1.3 1.3 0 0 0 2.4 0" fill={push === "on" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-              {push !== "on" && <path d="M3 3l10 10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />}
-            </svg>
-          </button>
+      <div data-pied className="hidden border-t border-line px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-meta md:block">
+        {/* L'état du service ne se dit que quand il manque. */}
+        {!poste && !connected && (
+          <p role="status" className="flex items-center gap-2 px-2 pb-1.5 text-muted">
+            <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full bg-bad`} />
+            Service injoignable
+          </p>
         )}
+        <div className="flex items-center justify-between gap-1">
+          <button {...aide("reglages")} className="flex h-[34px] min-w-0 items-center gap-2 rounded-lg px-2 font-medium text-ink hover:bg-hover" onClick={() => set({ sheet: "settings" })} title="Réglages (Ctrl+,)">
+            <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden className="shrink-0 text-muted">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.9" />
+            </svg>
+            Réglages
+          </button>
+          <BoutonAide className="h-[34px] rounded-lg px-2 text-ink hover:bg-hover" />
+        </div>
       </div>
       {tab !== "pages" && tab !== "atelier" && <StartBar chat={chat} />}
       <TabBar />
@@ -901,28 +911,19 @@ function Glyph({ d, size = 16, plain = false }: { d: string; size?: number; plai
 
 /**
  * Pastille devant le nom d'un agent (façon Claude) :
+ * `fixe` : l'agent est ouvert, il bouge déjà dans son fil.
  * rien au repos déjà lu, gris animé en cours de travail, bleu terminé (non lu), orange en attente de question/autorisation, rouge en erreur.
  */
-function StatusDot({ s, fresh = false }: { s: SessionSummary; fresh?: boolean }) {
-  const kind = sessionDot(s, fresh);
-  const bgKind = s.tasks?.some((t) => t.kind !== "serve") ? "task" : s.tasks?.length ? "serve" : null;
-  if (bgKind && kind !== "waiting")
-    return (
-      <span className="flex shrink-0 items-center gap-1">
-        <ActivityGlyph kind={bgKind} />
-        {kind === "running" && <ActivityGlyph kind={s.doing ?? "think"} />}
-        {kind === "done" && <span className="h-2 w-2 rounded-full bg-live" role="img" aria-label="terminé, non lu" title="Terminé · pas encore lu" />}
-      </span>
-    );
-  if (!kind) return null;
-  if (kind === "waiting") {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-accent" role="img" aria-label={STATUS[s.status] || "attend une réponse"} title={STATUS[s.status] || "Attend une réponse"} />;
-  }
-  if (kind === "running") return <ActivityGlyph kind={s.doing ?? "think"} />;
-  if (kind === "done") {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-live" role="img" aria-label="terminé, non lu" title="Terminé · pas encore lu" />;
-  }
-  return <span className="h-2 w-2 shrink-0 rounded-full bg-bad" role="img" aria-label="erreur" title="Erreur" />;
+function StatusDot({ s, fresh = false, fixe = false }: { s: SessionSummary; fresh?: boolean; fixe?: boolean }) {
+  const signe = signeAgent(s, fresh);
+  const geste = useGesteCalme(s.doing ?? "think");
+  if (!signe) return null;
+  // Ce qui reste en fond pendant que l'agent travaille se lit au survol et au pied du fil, jamais en seconde animation.
+  const fond = s.tasks?.length && signe !== "task" && signe !== "serve" ? ` · ${s.tasks.length} en fond` : "";
+  if (signe === "running") return <ActivityGlyph kind={geste} suite={fond} fixe={fixe} halo={false} />;
+  if (signe === "task" || signe === "serve") return <ActivityGlyph kind={signe} fixe={fixe} />;
+  const [couleur, mots] = signe === "waiting" ? ["bg-accent", STATUS[s.status] || "attend une réponse"] : signe === "done" ? ["bg-live", "terminé, pas encore lu"] : ["bg-bad", "erreur"];
+  return <span className={`h-2 w-2 shrink-0 rounded-full ${couleur}`} role="img" aria-label={mots + fond} title={mots[0]!.toUpperCase() + mots.slice(1) + fond} />;
 }
 
 /** Micro-glyphe du moteur IA à droite de chaque agent. */
@@ -1083,11 +1084,12 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
   const [draftTitle, setDraftTitle] = useState(s.title);
   const statusBadges = useStore((st) => st.agentPrefs.statusBadges);
   const waiting = s.status === "waiting_permission" || s.status === "waiting_question";
-  const hasDot = sessionDot(s, fresh) !== null;
+  const hasDot = signeAgent(s, fresh) !== null;
   const said = statusBadges ? STATUS[s.status] : "";
   // Nommée par son titre (conversation, session rangée) : dessous, le dernier message plutôt que le titre redit.
   const named = s.kind === "chat" || label === s.title;
-  const sub = said || (named ? s.preview : s.title);
+  const ligne = s.cto ? ligneCto(s) : null;
+  const sub = said || (ligne ?? (named ? s.preview : s.title));
   const d = tree ? tree.depth : Math.min(depth, 4);
   const inFamily = Boolean(tree && (tree.depth > 0 || tree.hasChildren));
   const indentPx = inFamily ? d * TREE_STEP + TREE_GUTTER : d ? d * TREE_STEP + 9 : 0;
@@ -1161,17 +1163,18 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
             onMouseDown={(e) => e.shiftKey && e.preventDefault()}
             aria-current={active ? "true" : undefined}
             aria-pressed={picked || undefined}
-            className={`block w-full rounded-[inherit] px-2.5 text-left active:bg-sel max-md:min-h-11 max-md:px-3 max-md:py-2.5 md:min-h-[28px] md:py-[5px] ${suivi ? "" : "max-md:pr-12 md:pr-14"}`}
+            className={`block w-full rounded-[inherit] px-2.5 text-left active:bg-sel max-md:min-h-11 max-md:px-3 max-md:py-2.5 md:min-h-[28px] md:py-[5px] ${suivi ? "" : "md:pr-14"}`}
           >
             {suivi && (
               <span className="flex items-center gap-2.5">
                 <span className="grid w-3.5 shrink-0 place-items-center">
-                  {suivi.etat === "lu" ? <Trait d={D.ok} taille={12} className="text-muted" /> : <StatusDot s={s} fresh={suivi.etat === "fini"} />}
+                  {suivi.etat === "lu" ? <Trait d={D.ok} taille={12} className="text-muted" /> : <StatusDot s={s} fresh={suivi.etat === "fini"} fixe={active || side} />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
                     <span className="min-w-0 truncate text-[13px] leading-snug max-md:text-base">{label}</span>
-                    {s.pinned && <Garde />}
+                  {s.cto && <PetitEcran />}
+                    {s.pinned && <span className="sr-only">, épinglé</span>}
                   </span>
                   <span className="flex items-baseline gap-2 text-[11px] leading-tight max-md:text-sm">
                     <span className={`shrink-0 ${MOTS[suivi.etat].ton}`}>{MOTS[suivi.etat].texte}</span>
@@ -1183,10 +1186,11 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
             )}
             {!suivi && (
               <span className="flex items-center gap-2">
-                <StatusDot s={s} fresh={fresh} />
+                <StatusDot s={s} fresh={fresh} fixe={active || side} />
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <span className="min-w-0 truncate text-[13px] leading-snug max-md:text-base">{label}</span>
-                  {s.pinned && <Garde />}
+                  {s.cto && <PetitEcran />}
+                  {s.pinned && <span className="sr-only">, épinglé</span>}
                   {section && <span className={`ml-auto max-w-[50%] shrink-0 truncate pl-2 text-[11px] text-muted max-md:text-sm md:group-focus-within:invisible md:group-hover:invisible ${active ? "md:invisible" : ""}`}>{section}</span>}
                 </span>
               </span>
@@ -1194,15 +1198,15 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
             {/* Sous le nom : ce que la session attend ; sinon son aperçu si présent et non vide. */}
             {!suivi && (meta || waiting) && sub && (
               <>
-                <span className={`hidden truncate text-[11px] leading-tight md:block ${hasDot ? "pl-4" : ""} ${waiting ? "font-medium text-accent-text" : "text-muted/80"}`}>{sub}</span>
-                <span className={`block truncate text-sm md:hidden ${hasDot ? "pl-4" : ""} ${waiting ? "font-medium text-accent-text" : "text-muted"}`}>{said || s.preview || (named ? "" : s.title)}</span>
+                <span className={`hidden truncate text-[11px] leading-tight md:block ${hasDot ? "pl-4" : ""} ${waiting ? "font-medium text-accent-text" : "text-muted"}`}>{sub}</span>
+                <span className={`block truncate text-sm md:hidden ${hasDot ? "pl-4" : ""} ${waiting ? "font-medium text-accent-text" : "text-muted"}`}>{said || ligne || s.preview || (named ? "" : s.title)}</span>
               </>
             )}
           </button>
           <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 max-md:right-4">
             {!suivi && <StateIcon s={s} />}
           </span>
-          {/* Le « … » de l'app Claude, sur la ligne survolée ou ouverte : renommer, à côté, garder en haut, archiver, supprimer. */}
+          {/* Le « … » de l'app Claude, sur la ligne survolée ou ouverte : renommer, à côté, épingler, archiver, supprimer. */}
           <span className={`absolute inset-y-0 ${suivi ? "right-1.5" : "right-7"} hidden items-center md:group-focus-within:flex md:group-hover:flex md:has-[[aria-expanded=true]]:flex ${active ? "md:flex" : ""}`}>
             <MoreMenu
               label={`Actions sur ${label} — ${s.title}`}
@@ -1212,7 +1216,7 @@ function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFamilyHove
                 ...(s.kind === "chat" ? [] : [{ label: "Réglages de l'agent…", icone: "reglages" as const, run: () => useStore.getState().set({ sheet: "agent", reglagesAgent: { cwd: s.cwd, partie: null } }) }]),
                 ...(s.kind === "chat" ? [] : [entreeRedemarrer(s, label)]),
                 ...(onBeside ? [{ label: side ? "Fermer la vue à côté" : "Ouvrir à côté", icone: side ? ("fermer" as const) : ("acote" as const), run: onBeside }] : []),
-                { label: s.pinned ? "Ne plus garder en haut" : "Garder en haut", icone: "garder", run: () => void useStore.getState().pin(s.id, !s.pinned) },
+                { label: s.pinned ? "Désépingler" : "Épingler", icone: "epingler", run: () => void useStore.getState().pin(s.id, !s.pinned) },
                 // Une seule entrée « Déplacer vers › » avec sous-menu des sections + création inline.
                 ...(s.kind === "chat"
                   ? []
@@ -1292,7 +1296,7 @@ export function GitPanel({ sessionId, tick }: { sessionId: string; tick: number 
     useDepot.setState({ vise: null });
   }, [vise, files, state]);
   return (
-    <aside aria-label="Modifications" className={`relative flex h-full w-full flex-col border-l border-line bg-bg pt-[env(safe-area-inset-top)] lg:shrink-0 ${LARGEUR_PANNEAU}`}>
+    <aside aria-label="Fichiers modifiés" className={`relative flex h-full w-full flex-col border-l border-line bg-bg pt-[env(safe-area-inset-top)] lg:shrink-0 ${LARGEUR_PANNEAU}`}>
       <PoigneePanneau />
       <RightPanelBar active="diff" onClose={() => useStore.getState().set({ panel: null })} />
       {state && state !== "loading" && state.repo && (
@@ -1347,15 +1351,15 @@ export function Palette({ onClose }: { onClose: () => void }) {
   useEffect(() => input.current?.focus(), []);
   const items = useMemo(() => {
     const all: { label: string; hint: string; run: () => void }[] = [
-      { label: "Nouvelle session", hint: "code", run: () => start(false) },
-      { label: "Nouvelle conversation", hint: "sans projet", run: () => start(true) },
+      { label: "Nouvelle session", hint: "Code", run: () => start(false) },
+      { label: "Nouvelle conversation", hint: "Sans projet", run: () => start(true) },
     ];
-    for (const s of Object.values(sessions).sort((a, b) => b.updatedAt - a.updatedAt)) all.push({ label: s.title, hint: (s.kind === "chat" ? "conversation · " : "") + PROVIDER[s.provider].name, run: () => select(s.id) });
-    for (const p of providers.filter((x) => x.available)) all.push({ label: `Nouvelle session avec ${p.name}`, hint: "fournisseur", run: () => (set({ draftProvider: p.id }), start(false)) });
-    for (const p of projects) all.push({ label: `Ouvrir dans ${p.name}`, hint: "dossier", run: () => (set({ draftCwd: p.path }), start(false)) });
+    for (const s of Object.values(sessions).sort((a, b) => b.updatedAt - a.updatedAt)) all.push({ label: s.title, hint: (s.kind === "chat" ? "Conversation · " : "") + PROVIDER[s.provider].name, run: () => select(s.id) });
+    for (const p of providers.filter((x) => x.available)) all.push({ label: `Nouvelle session avec ${p.name}`, hint: "Fournisseur", run: () => (set({ draftProvider: p.id }), start(false)) });
+    for (const p of projects) all.push({ label: `Ouvrir dans ${p.name}`, hint: "Dossier", run: () => (set({ draftCwd: p.path }), start(false)) });
     const n = q.trim().toLowerCase();
     const named = n ? all.filter((x) => (x.label + " " + x.hint).toLowerCase().includes(n)) : all;
-    const said = hits.filter((h) => sessions[h.sessionId]).map((h) => ({ label: h.excerpt, hint: `${h.role === "user" ? "toi" : "l'agent"} · ${sessions[h.sessionId]!.title}`, run: () => select(h.sessionId) }));
+    const said = hits.filter((h) => sessions[h.sessionId]).map((h) => ({ label: h.excerpt, hint: `${h.role === "user" ? "Toi" : "L'agent"} · ${sessions[h.sessionId]!.title}`, run: () => select(h.sessionId) }));
     return [...named, ...said];
   }, [q, hits, sessions, projects, providers, select, set, start]);
   useEffect(() => setI(0), [q]);
@@ -1380,12 +1384,13 @@ export function Palette({ onClose }: { onClose: () => void }) {
           aria-label="Chercher"
           className="w-full border-b border-line bg-transparent px-4 py-3 outline-none placeholder:text-muted"
         />
-        <ul className="max-h-80 overflow-x-hidden overflow-y-auto p-1.5">
+        {/* Huit lignes entières de 36 px et la marge : jamais une ligne coupée au bas de la liste. */}
+        <ul className="max-h-[calc(8*2.25rem+0.75rem)] snap-y scroll-py-1.5 overflow-x-hidden overflow-y-auto p-1.5">
           {items.length === 0 && !partiel && <li className="px-3 py-3 text-sm text-muted">Rien ne correspond.</li>}
           {partiel && <li className="px-3 py-2 text-xs text-muted">HUD range encore les anciennes sessions : la recherche sera complète dans un instant.</li>}
           {items.map((x, k) => (
-            <li key={k}>
-              <button onClick={() => run(k)} onMouseEnter={() => setI(k)} className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm ${k === i ? "bg-surface" : ""}`}>
+            <li key={k} className="snap-start">
+              <button onClick={() => run(k)} onMouseEnter={() => setI(k)} className={`flex h-9 w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm ${k === i ? "bg-surface" : ""}`}>
                 <span className="truncate">{x.label}</span>
                 <span className="max-w-[45%] shrink-0 truncate text-xs text-muted">{x.hint}</span>
               </button>

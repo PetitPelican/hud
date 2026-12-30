@@ -11,7 +11,8 @@ import { after, before, test } from "node:test";
 import { fichierPort } from "../src/config.ts";
 import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
-import { HostStore } from "../src/hosts.ts";
+import { HostStore, type RemoteHostSecret } from "../src/hosts.ts";
+import { causeDe, ConnexionsDistantes } from "../src/relais-distant.ts";
 import { AccesReseau, ErreurReseau, fetchParMandataire } from "../src/reseau-acces.ts";
 import type { ReseauPrive, Passage } from "../src/reseau-prive.ts";
 import { buildServer } from "../src/server.ts";
@@ -357,4 +358,53 @@ test("le fil d'un poste qui ne répond jamais se ferme avec sa cause, en direct 
     s.closeAllConnections();
     s.close();
   }
+});
+
+// ── l'adresse tapée avec le port local, alors que le réseau publie HUD sans port ────────
+
+/** Un poste qui ne répond qu'à `publiee` ; tout ce qui part est noté avec ce qu'il porte. */
+class AccesFeint extends AccesReseau {
+  demandes: { url: string; jeton: boolean }[] = [];
+  publiee: string;
+  nom: string;
+  constructor(publiee: string, nom = "agent-cockpit") {
+    super(fauxReseau);
+    this.publiee = publiee;
+    this.nom = nom;
+  }
+  protected override async joindre(_h: RemoteHostSecret, url: string, init: RequestInit): Promise<Response> {
+    this.demandes.push({ url, jeton: JSON.stringify([init.headers, init.body]).includes(LABAS) });
+    if (new URL(url).origin !== this.publiee) throw new Error("connexion refusée");
+    if (url.endsWith("/api/health")) return Response.json({ ok: true, name: this.nom });
+    if (url.endsWith("/api/login")) return Response.json({}, { headers: { "set-cookie": "cockpit_token=appareil; Path=/" } });
+    return Response.json({ sessions: [] });
+  }
+}
+
+test("l'adresse avec le port local se corrige seule vers l'adresse publiée, et reste corrigée", async () => {
+  enLigne = true;
+  const hosts = new HostStore(mkdtempSync(join(racine, "adresse-")));
+  const { id } = hosts.add({ name: "Mac", url: `https://${NOM}:4400`, token: LABAS, reseauPrive: true });
+  const acces = new AccesFeint(`https://${NOM}`);
+  const c = new ConnexionsDistantes(acces, (i, u) => hosts.corrigerAdresse(i, u));
+  const h = hosts.get(id)!;
+  const reponses = await Promise.all([c.demander(h, "/api/bootstrap", { delai: 1000 }), c.demander({ ...h }, "/api/projects", { delai: 1000 })]);
+  assert.ok(reponses.every((r) => r.status === 200));
+  assert.equal(hosts.get(id)!.url, `https://${NOM}`);
+  // La recherche de l'adresse ne porte pas le jeton, et la connexion ouverte sert encore ensuite.
+  assert.deepEqual(acces.demandes.filter((d) => d.url.endsWith("/api/health")), [{ url: `https://${NOM}/api/health`, jeton: false }]);
+  await c.demander(hosts.get(id)!, "/api/bootstrap", { delai: 1000 });
+  assert.equal(acces.demandes.filter((d) => d.url === `https://${NOM}/api/login`).length, 1);
+});
+
+test("sans HUD à l'adresse publiée, rien ne change et le jeton n'y part pas", async () => {
+  enLigne = true;
+  const hosts = new HostStore(mkdtempSync(join(racine, "adresse-")));
+  const { id } = hosts.add({ name: "Mac", url: `https://${NOM}:4400`, token: LABAS, reseauPrive: true });
+  const acces = new AccesFeint(`https://${NOM}`, "autre chose");
+  const c = new ConnexionsDistantes(acces, (i, u) => hosts.corrigerAdresse(i, u));
+  await assert.rejects(c.demander(hosts.get(id)!, "/api/bootstrap", { delai: 1000 }), (e: Error) => causeDe(e) === "non-publie");
+  assert.equal(hosts.get(id)!.url, `https://${NOM}:4400`);
+  assert.ok(acces.demandes.every((d) => !d.jeton || d.url.startsWith(`https://${NOM}:4400/`)));
+  assert.equal(hosts.corrigerAdresse(id, "https://ailleurs.essai.ts.net"), false);
 });

@@ -17,3 +17,18 @@ export function noticeTag(text: string): string | null {
   if (!WRAPPED.test(text) && !TOOLING_NOTICE.test(text)) return null;
   return /^\s*<([a-z][a-z0-9-]*)/.exec(text)?.[1] ?? null;
 }
+
+/** La balise du repère laissé au fil quand la conversation d'un agent est vidée. */
+export const BALISE_VIDEE = "conversation-videe";
+
+/** La balise de la carte « harnais » du fil du CTO : l'écran n'en montre qu'une, à l'état du dernier événement. */
+export const BALISE_HARNAIS_CTO = "harnais-cto";
+
+/**
+ * « /clear » (ou ses synonymes « /reset » et « /new ») écrit seul : HUD vide lui-même la conversation. Chez Claude,
+ * une commande de ce nom offerte par l'agent est celle de l'humain (le relais retire la sienne de la liste) : elle part.
+ */
+export function estVider(text: string, provider: string, commands: { name: string }[]): boolean {
+  const nom = /^\/(clear|reset|new)$/.exec(text.trim())?.[1];
+  return Boolean(nom) && !(provider === "claude" && commands.some((c) => c.name === nom));
+}

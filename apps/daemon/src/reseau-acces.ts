@@ -125,13 +125,34 @@ export class AccesReseau {
     // Un poste en ligne qui tarde sur une demande, HUD déjà ouvert : lent, pas « non publié ».
     if (enLigne && !ouverture && (e.name === "TimeoutError" || e.name === "AbortError")) return e;
     const cause: CauseReseau = enLigne ? "non-publie" : "hors-ligne";
-    return new ErreurReseau(cause, MESSAGES[cause]);
+    return new ErreurReseau(cause, `${MESSAGES[cause]} (${e.message})`);
+  }
+
+  protected async joindre(h: RemoteHostSecret, url: string, init: RequestInit): Promise<Response> {
+    const port = await this.mandataire(h);
+    return port === null ? fetch(url, init) : fetchParMandataire(port, url, init);
+  }
+
+  /**
+   * Tailscale publie HUD en HTTPS sans port, mais on tape volontiers le port local (`:4400`). Si HUD répond à la même
+   * machine, à cette adresse-là, elle est rendue. La question part sans jeton ni accès.
+   */
+  async adressePubliee(h: RemoteHostSecret): Promise<string | null> {
+    const u = new URL(h.url);
+    const url = `https://${u.hostname}`;
+    if (!h.reseauPrive || !u.hostname.endsWith(".ts.net") || u.origin === url) return null;
+    try {
+      const r = await this.joindre(h, `${url}/api/health`, { redirect: "manual", signal: AbortSignal.timeout(5000) });
+      const dit = r.ok ? ((await r.json()) as { name?: unknown } | null) : null;
+      return dit?.name === "agent-cockpit" ? url : null;
+    } catch {
+      return null; // rien n'y répond : la cause d'origine reste la bonne
+    }
   }
 
   async fetch(h: RemoteHostSecret, url: string, init: RequestInit): Promise<Response> {
-    const port = await this.mandataire(h);
     try {
-      return port === null ? await fetch(url, init) : await fetchParMandataire(port, url, init);
+      return await this.joindre(h, url, init);
     } catch (e) {
       throw await this.expliquer(h, e as Error, url === `${h.url}/api/login`);
     }

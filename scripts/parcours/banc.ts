@@ -29,6 +29,45 @@ function navigateur(): string {
   return vu;
 }
 
+/**
+ * Ferme le navigateur que le banc a lancé, attend sa fin, puis supprime son profil. Un arrêt forcé rendait la main avant
+ * que Windows ait lâché les fichiers, et la suppression échouait en EPERM : on lui demande de se fermer (`Browser.close`),
+ * et on n'arrête de force que ce processus-là s'il n'obéit pas, ce qui se dit.
+ */
+async function eteindre(processus: ChildProcess, profil: string): Promise<void> {
+  const fini = () => processus.exitCode !== null || processus.signalCode !== null || !processus.pid;
+  let refus: Error | undefined;
+  try {
+    const [port, chemin] = readFileSync(join(profil, "DevToolsActivePort"), "utf8").split("\n") as [string, string];
+    const fil = new WebSocket(`ws://127.0.0.1:${port.trim()}${chemin.trim()}`);
+    await new Promise<void>((ok, non) => (fil.addEventListener("open", () => ok()), fil.addEventListener("error", () => non(new Error("le navigateur ne répond pas à sa fermeture")))));
+    fil.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+    await attendre("la fin du navigateur", fini, 20_000);
+  } catch (e) {
+    refus = e as Error;
+  }
+  if (!fini()) {
+    if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(processus.pid), "/T", "/F"]);
+    else processus.kill("SIGKILL");
+    // Poste saturé : Windows a mis plus de 40 s à finir un navigateur déjà arrêté (30/12).
+    await attendre("la fin du navigateur arrêté de force", fini, 90_000);
+  }
+  await supprimer(profil);
+  if (refus) throw new Error(`le navigateur ne s'est pas fermé de lui-même : ${refus.message}`, { cause: refus });
+}
+
+/** Ses sous-processus finissent juste après lui : tant que Windows tient un fichier, on patiente ; passé le délai, l'erreur sort. */
+async function supprimer(dossier: string, ms = 20_000): Promise<void> {
+  for (const fin = Date.now() + ms; ; await pause(100)) {
+    try {
+      return rmSync(dossier, { recursive: true, force: true });
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? "";
+      if (!["EPERM", "EBUSY", "ENOTEMPTY"].includes(code) || Date.now() > fin) throw e;
+    }
+  }
+}
+
 /** Attend qu'une chose devienne vraie et la rend ; l'échec dit ce qui manquait. */
 export async function attendre<T>(quoi: string, lire: () => Promise<T> | T, ms = 15_000): Promise<NonNullable<T>> {
   for (const fin = Date.now() + ms; ; await pause(100)) {
@@ -137,20 +176,17 @@ export class Page {
       await p.cdp("Runtime.enable");
       return p;
     } catch (e) {
-      Page.eteindre(processus, profil);
+      // L'échec d'ouverture reste la cause ; celui de la fermeture s'y ajoute.
+      await eteindre(processus, profil).catch((f: Error) => {
+        throw new AggregateError([e, f], `${(e as Error).message}\n  puis : ${f.message}`);
+      });
       throw e;
     }
   }
 
-  private static eteindre(processus: ChildProcess, profil: string): void {
-    if (process.platform === "win32" && processus.pid) spawnSync("taskkill", ["/PID", String(processus.pid), "/T", "/F"]);
-    else processus.kill("SIGKILL");
-    rmSync(profil, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-  }
-
-  fermer(): void {
+  async fermer(): Promise<void> {
     this.fil.close();
-    Page.eteindre(this.processus, this.profil);
+    await eteindre(this.processus, this.profil);
   }
 
   async cdp(method: string, params: object = {}): Promise<NonNullable<Reponse["result"]>> {
@@ -268,6 +304,7 @@ export class Page {
 /** Joue un parcours dans une page neuve : ni erreur de script, ni débordement à la fin ; l'échec laisse sa capture. */
 export async function jouer(hud: Hud, nom: string, taille: Taille, fait: (p: Page) => Promise<void>, connecte = true, dejaVu = true): Promise<void> {
   const p = await Page.ouvrir();
+  let echec: Error | undefined;
   try {
     await p.taille(taille);
     if (connecte) await p.connecter(hud);
@@ -280,10 +317,14 @@ export async function jouer(hud: Hud, nom: string, taille: Taille, fait: (p: Pag
     if (p.erreurs.length) throw new Error("erreurs de script : " + p.erreurs.join(" · "));
   } catch (e) {
     const vu = await p.capture(nom).catch((c: Error) => `capture impossible (${c.message})`);
-    throw new Error(`${(e as Error).message}\n  capture : ${vu}${p.erreurs.length ? `\n  erreurs de script : ${p.erreurs.join(" · ")}` : ""}`, { cause: e });
-  } finally {
-    p.fermer();
+    echec = new Error(`${(e as Error).message}\n  capture : ${vu}${p.erreurs.length ? `\n  erreurs de script : ${p.erreurs.join(" · ")}` : ""}`, { cause: e });
   }
+  // Une fermeture ratée ne cache jamais l'erreur du parcours : les deux sont dites.
+  await p.fermer().catch((f: Error) => {
+    if (!echec) throw f;
+    throw new AggregateError([echec, f], `${echec.message}\n  puis : ${f.message}`);
+  });
+  if (echec) throw echec;
 }
 
 /** Une session neuve dans ce dossier, créée comme le fait l'écran ; rend son adresse. */

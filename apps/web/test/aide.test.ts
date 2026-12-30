@@ -30,7 +30,7 @@ test("l'heure du retour ne se dit que si le relevé la donne", () => {
   assert.match(retourForfait(pleine(new Date(2026, 11, 31, 9, 5).getTime()), M)!, /31 à 9 h 05$/);
   assert.equal(retourForfait(pleine(null), M), null);
   assert.equal(retourForfait(null, M), null);
-  assert.equal(phrasesBlocage("epuise", null, null).texte, "L'aide reviendra en même temps que tes agents. Le guide reste ouvert.");
+  assert.equal(phrasesBlocage("epuise", null, null).texte, "Le guide répondra de nouveau en même temps que tes agents. Ses pages restent ouvertes.");
   assert.match(phrasesBlocage("epuise", null, "à 16 h 40").texte, /^Il se recharge à 16 h 40\. /);
   assert.match(phrasesBlocage("modele", "antigravity", null).texte, /avec Antigravity\./);
 });

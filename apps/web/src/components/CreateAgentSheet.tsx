@@ -11,6 +11,7 @@ import { toolVisual } from "../lib/harnaisVisuals.ts";
 import { commandeDeBase, partagerOutils } from "../lib/commandes.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import { aUnAgent } from "../lib/aide-logique.ts";
+import { useCrees } from "../lib/cto.ts";
 import { PrerequisPoste } from "./aide/PrerequisPoste.tsx";
 import { useAide } from "../lib/aide.ts";
 import { cleanFolderName, DEFAULT_TRIPTYQUE, membresEquipe, workflowsDe } from "../lib/creation.ts";
@@ -68,8 +69,8 @@ function fmtK(tokens: number): string {
 /** Bascule pleine : ambre quand elle est active (une surface, pas un filet sur un bord). */
 function Bascule({ on }: { on: boolean }) {
   return (
-    <span aria-hidden className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${on ? "bg-accent" : "bg-raised"}`}>
-      <span className={`absolute top-0.5 h-3 w-3 rounded-full transition-all ${on ? "left-3.5 bg-accent-ink" : "left-0.5 bg-muted"}`} />
+    <span aria-hidden className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${on ? "bg-accent" : "bg-muted/45"}`}>
+      <span className={`absolute top-0.5 h-3 w-3 rounded-full transition-all bg-white ${on ? "left-3.5" : "left-0.5"}`} />
     </span>
   );
 }
@@ -280,6 +281,8 @@ export function CreateAgentSheet() {
     const first = res.createdAgents[0];
     const openTarget = first ? { cwd: first.cwd, title: first.name } : { cwd: res.cwd, title: name.trim() };
     const openErr = await openAgentSession(openTarget.cwd, provider, openTarget.title, propose?.premier_message);
+    const ouverte = useStore.getState().activeId;
+    if (!openErr && propose?.origine && ouverte) useCrees.getState().noter(propose.origine, ouverte);
     setBusy(false);
     if (openErr) {
       set({ notice: `Créé dans ${res.cwd}, mais ouverture impossible : ${openErr}`, sheet: null });
@@ -349,6 +352,15 @@ export function CreateAgentSheet() {
   // Tant que le poste n'est pas lu, on ne dit pas le paquet introuvable.
   const gardes = gardesDe(provider, !harnais || harnais.version !== null);
   const canNext1 = Boolean(cleanFolderName(name) && effectiveParentDir);
+  // « Suivant » gris dit pourquoi.
+  const raisonGrise =
+    step !== 1 || canNext1
+      ? null
+      : !cleanFolderName(name)
+        ? "Donne-lui un nom pour continuer."
+        : mode === "team_member"
+          ? "Choisis une équipe pour continuer."
+          : "Choisis un dossier pour continuer.";
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-[3px] md:items-center md:p-6" onMouseDown={close}>
@@ -363,10 +375,10 @@ export function CreateAgentSheet() {
           <div>
             <h2 className="text-base font-semibold">Créer un agent ou une équipe</h2>
             <p className="mt-0.5 text-xs text-muted">
-              Crée automatiquement le dossier neuf, la mémoire structurée, les consignes et le budget d'outils. {gardes.phrase}
+              Un nom suffit. HUD prépare son dossier, sa mémoire et ses protections.{!gardes.entieres && ` ${gardes.phrase}`}
             </p>
           </div>
-          <button type="button" onClick={close} aria-label="Fermer" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
+          <button type="button" onClick={close} aria-label="Fermer" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
@@ -381,16 +393,16 @@ export function CreateAgentSheet() {
         {/* Barre d'étapes visuelle */}
         <div className="grid shrink-0 grid-cols-3 gap-2 border-b border-line/70 bg-bg/50 px-5 py-2.5 text-xs">
           {[
-            { n: 1 as const, label: "1. Forme & dossier" },
-            { n: 2 as const, label: mode === "team_project" ? "2. Équipe & rôles" : "2. Fiche métier" },
-            { n: 3 as const, label: "3. Outils & budget" },
+            { n: 1 as const, label: "1. Agent" },
+            { n: 2 as const, label: mode === "team_project" ? "2. Équipe & rôles" : "2. Métier" },
+            { n: 3 as const, label: "3. Outils" },
           ].map((s) => (
             <button
               key={s.n}
               type="button"
               disabled={s.n > 1 && !canNext1}
               onClick={() => setStep(s.n)}
-              className={`flex items-center justify-center gap-2 rounded-lg py-1.5 font-medium transition-colors disabled:opacity-40 ${
+              className={`flex items-center justify-center gap-2 rounded-lg py-1.5 font-medium transition-colors disabled:opacity-40 pointer-coarse:min-h-11 ${
                 step === s.n ? "bg-sel text-ink" : step > s.n ? "text-accent-text hover:bg-hover" : "text-muted hover:text-ink"
               }`}
             >
@@ -408,8 +420,7 @@ export function CreateAgentSheet() {
                   {
                     id: "solo" as const,
                     title: "Agent seul",
-                    badge: "Autonome",
-                    desc: "Un nouveau dossier, une mission précise (ex. Veille, Comptable, Rapports BI).",
+                    desc: "Une mission précise, comme une veille ou une comptabilité.",
                     svg: (
                       <svg width="36" height="28" viewBox="0 0 36 28" aria-hidden>
                         <circle cx="18" cy="14" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
@@ -420,8 +431,7 @@ export function CreateAgentSheet() {
                   {
                     id: "team_project" as const,
                     title: "Équipe projet",
-                    badge: "PO · QA · OPS",
-                    desc: "Un nouveau projet avec 3 agents qui se contrôlent et partagent la mémoire.",
+                    desc: "Trois agents sur un projet, qui se relisent entre eux.",
                     svg: (
                       <svg width="36" height="28" viewBox="0 0 36 28" aria-hidden>
                         <circle cx="18" cy="6" r="3" fill="currentColor" />
@@ -435,8 +445,7 @@ export function CreateAgentSheet() {
                   {
                     id: "team_member" as const,
                     title: "Ajouter à une équipe",
-                    badge: "Renfort",
-                    desc: "Ajoute un nouvel agent isolé dans un projet déjà organisé en équipe.",
+                    desc: "Un agent de plus dans une équipe qui existe.",
                     svg: (
                       <svg width="36" height="28" viewBox="0 0 36 28" aria-hidden>
                         <circle cx="12" cy="14" r="4" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.5" />
@@ -455,12 +464,7 @@ export function CreateAgentSheet() {
                         active ? "border-transparent bg-sel" : "border-line bg-raised/60 hover:bg-hover"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={active ? "text-accent-text" : "text-muted"}>{c.svg}</span>
-                        <span className={`rounded-full px-2 py-0.5 text-2xs font-medium ${active ? "bg-accent/20 text-accent-text" : "border border-line bg-surface text-muted"}`}>
-                          {c.badge}
-                        </span>
-                      </div>
+                      <span className={active ? "text-accent-text" : "text-muted"}>{c.svg}</span>
                       <div className="mt-3 text-sm font-medium text-ink">{c.title}</div>
                       <p className="mt-1 text-xs leading-relaxed text-muted">{c.desc}</p>
                     </button>
@@ -484,7 +488,7 @@ export function CreateAgentSheet() {
                 </label>
 
                 <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted">Moteur IA au démarrage</span>
+                  <span className="text-xs font-medium text-muted">Moteur</span>
                   <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-line bg-raised p-1">
                     {(["claude", "antigravity", "opencode"] as ProviderId[]).map((pid) => {
                       const avail = providers.find((p) => p.id === pid)?.available ?? true;
@@ -494,7 +498,7 @@ export function CreateAgentSheet() {
                           type="button"
                           disabled={!avail}
                           onClick={() => setProvider(pid)}
-                          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium disabled:opacity-40 ${
+                          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium disabled:opacity-40 pointer-coarse:min-h-11 ${
                             provider === pid ? "bg-sel text-ink" : "text-muted hover:text-ink"
                           }`}
                         >
@@ -549,14 +553,14 @@ export function CreateAgentSheet() {
                           setLocationKind("root");
                           setSubFolder("");
                         }}
-                        className={`rounded-md px-2.5 py-1 font-medium ${locationKind === "root" ? "bg-sel text-ink" : "text-muted hover:text-ink"}`}
+                        className={`min-h-6 rounded-md px-2.5 py-1 font-medium pointer-coarse:min-h-11 ${locationKind === "root" ? "bg-sel text-ink" : "text-muted hover:text-ink"}`}
                       >
                         Nouveau dossier à la racine
                       </button>
                       <button
                         type="button"
                         onClick={() => setLocationKind("existing")}
-                        className={`rounded-md px-2.5 py-1 font-medium ${locationKind === "existing" ? "bg-sel text-ink" : "text-muted hover:text-ink"}`}
+                        className={`min-h-6 rounded-md px-2.5 py-1 font-medium pointer-coarse:min-h-11 ${locationKind === "existing" ? "bg-sel text-ink" : "text-muted hover:text-ink"}`}
                       >
                         Dans un dossier existant
                       </button>
@@ -566,13 +570,13 @@ export function CreateAgentSheet() {
 
                 {mode !== "team_member" && locationKind === "root" ? (
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <span className="text-2xs text-muted">Racine de l'atelier</span>
                       <div className="truncate rounded-xl border border-line bg-raised px-3 py-2 font-mono text-xs text-ink">
                         {atelierRoot || "Chargement…"}
                       </div>
                     </div>
-                    <label className="block space-y-1">
+                    <label className="block min-w-0 space-y-1">
                       <span className="text-2xs text-muted">Sous-dossier intermédiaire (facultatif)</span>
                       <input
                         value={subFolder}
@@ -950,36 +954,42 @@ export function CreateAgentSheet() {
 
         {/* Pied de page */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-5 py-3.5">
-          <div>
+          <div className={step > 1 ? "shrink-0" : "min-w-0"}>
+            {raisonGrise && (
+              <p id="raison-suivant" role="status" className="text-xs text-muted">
+                {raisonGrise}
+              </p>
+            )}
             {step > 1 && (
               <button
                 type="button"
                 onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
-                className="rounded-lg border border-line bg-raised px-3.5 py-2 text-xs text-muted hover:text-ink"
+                className="rounded-lg border border-line bg-raised px-3.5 py-2 text-xs whitespace-nowrap text-muted hover:text-ink pointer-coarse:min-h-11"
               >
                 ← Retour
               </button>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={close} className="rounded-lg px-3 py-2 text-xs text-muted hover:text-ink">
+          <div className={`flex items-center gap-2 ${step > 1 ? "min-w-0" : "shrink-0"}`}>
+            <button type="button" onClick={close} className="rounded-lg px-3 py-2 text-xs text-muted hover:text-ink pointer-coarse:min-h-11">
               Annuler
             </button>
             {step < 3 ? (
               <button
                 type="button"
                 disabled={step === 1 && !canNext1}
+                aria-describedby={raisonGrise ? "raison-suivant" : undefined}
                 onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-                className="hud-btn-neon rounded-lg px-4 py-2 text-xs font-medium"
+                className="hud-btn-neon rounded-lg px-4 py-2 text-xs font-medium pointer-coarse:min-h-11"
               >
-                Suivant →
+                Suivant
               </button>
             ) : (
               <button
                 type="button"
                 disabled={busy || !preview?.ok}
                 onClick={() => void submit()}
-                className="hud-btn-neon rounded-lg px-4 py-2 text-xs font-medium"
+                className="hud-btn-neon rounded-lg px-4 py-2 text-xs font-medium pointer-coarse:min-h-11"
               >
                 {busy ? "Création…" : mode === "team_project" ? "Créer l'équipe et ouvrir" : "Créer l'agent et ouvrir"}
               </button>

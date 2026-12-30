@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { direPoste, PUBLIER } from "../lib/poste.ts";
 import { usePick, useStore } from "../lib/store.ts";
+import { adressePrivee, lireReseau, passerParReseau, useReseau } from "../lib/reseauPrive.ts";
+import { OuverturePoste, PosteReseau } from "./PosteReseau.tsx";
 
-const PLEIN = "h-9 rounded-full bg-ink px-4 text-sm font-medium text-bg hover:opacity-90 disabled:opacity-40 max-md:h-12 max-md:w-full max-md:text-base";
-const CADRE = "h-9 rounded-full border border-line px-4 text-sm font-medium hover:bg-hover max-md:h-12 max-md:w-full max-md:text-base";
+export const PLEIN = "h-9 rounded-full bg-ink px-4 text-sm font-medium text-bg hover:opacity-90 disabled:opacity-40 max-md:h-12 max-md:w-full max-md:text-base";
+export const CADRE = "h-9 rounded-full border border-line px-4 text-sm font-medium hover:bg-hover max-md:h-12 max-md:w-full max-md:text-base";
 
 const Boutons = ({ children }: { children?: ReactNode }) => (
   <div className="mt-5 flex gap-2 max-md:flex-col md:flex-wrap">
@@ -16,15 +18,38 @@ const Boutons = ({ children }: { children?: ReactNode }) => (
   </div>
 );
 
+const Cadre = ({ children }: { children: ReactNode }) => (
+  <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto p-6">
+    <div className="w-full max-w-[400px] min-w-0">{children}</div>
+  </div>
+);
+
+/** L'état du poste : son dessin, un titre, une phrase, ce qui s'y ajoute, puis les gestes. */
+export const PagePoste = ({ titre, texte, children, boutons }: { titre: string; texte: string; children?: ReactNode; boutons?: ReactNode }) => (
+  <Cadre>
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden className="text-muted">
+      <path d="M4.5 4.5h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15V6a1.5 1.5 0 0 1 1.5-1.5zM9 20h6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+    <div role="status">
+      <h1 className="mt-4 text-[17px] leading-6 font-semibold [overflow-wrap:anywhere] max-md:text-xl">{titre}</h1>
+      <p className="mt-1.5 text-sm leading-[21px] text-muted [overflow-wrap:anywhere] max-md:text-base max-md:leading-6">{texte}</p>
+    </div>
+    {children}
+    {boutons && <div className="mt-5 flex gap-2 max-md:flex-col md:flex-wrap">{boutons}</div>}
+  </Cadre>
+);
+
 export function PosteDistant() {
   const { poste, remoteHosts, activeHostId, sheet, boot, switchHost, changerAcces, set } = usePick("poste", "remoteHosts", "activeHostId", "sheet", "boot", "switchHost", "changerAcces", "set");
   const hote = remoteHosts.find((h) => h.id === activeHostId);
   const nom = hote?.name ?? "Le poste distant";
+  const reseau = useReseau((s) => s.etat);
   const [jeton, setJeton] = useState("");
   const [refuse, setRefuse] = useState(false);
   const [occupe, setOccupe] = useState(false);
   // Une connexion d'un instant ne se dit pas.
   const [dire, setDire] = useState(false);
+  const rouvert = useRef(false);
   const plein = useRef<HTMLButtonElement | null>(null);
   // Le bouton reçoit la main tout seul : son anneau ne se montre qu'à qui se sert du clavier.
   const [clavier, setClavier] = useState(false);
@@ -41,6 +66,10 @@ export function PosteDistant() {
     return () => clearTimeout(t);
   }, [attend]);
   // Entrée fait le geste du bouton plein.
+  // De quoi reconnaître un réseau privé éteint derrière un poste qui ne répond pas.
+  useEffect(() => {
+    if (cause === "injoignable") void lireReseau();
+  }, [cause]);
   useEffect(() => plein.current?.focus({ preventScroll: true }), [cause]);
   useEffect(() => {
     if (sheet) return; // une fenêtre ouverte garde son Échap
@@ -52,12 +81,9 @@ export function PosteDistant() {
     return () => window.removeEventListener("keydown", k);
   }, [sheet, switchHost]);
 
-  const cadre = (children: ReactNode) => (
-    <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto p-6">
-      <div className="w-full max-w-[368px] min-w-0">{children}</div>
-    </div>
-  );
+  const cadre = (children: ReactNode) => <Cadre>{children}</Cadre>;
   if (!poste || !activeHostId) return null;
+  if (poste.etat === "connexion" && rouvert.current) return <OuverturePoste nom={nom} />;
   if (poste.etat === "connexion")
     return cadre(
       dire && (
@@ -71,6 +97,10 @@ export function PosteDistant() {
       ),
     );
 
+  // Une adresse du réseau privé qui ne répond pas, ce réseau éteint : la cause est là, même si le poste n'est pas réglé pour y passer.
+  const horsReglage = poste.cause === "injoignable" && hote !== undefined && !hote.reseauPrive && adressePrivee(hote.url) && reseau?.plateforme === "windows" && reseau.phase !== "installe";
+  const reseauEteint = poste.cause === "reseau-eteint" || horsReglage;
+  if (reseauEteint) return <PosteReseau nom={nom} avant={horsReglage ? () => passerParReseau(activeHostId, true) : undefined} rouvert={rouvert} />;
   const { titre, texte } = direPoste(poste.cause, nom, poste.detail);
   const connecter = async (e: FormEvent) => {
     e.preventDefault();
@@ -124,15 +154,6 @@ export function PosteDistant() {
               <button ref={plein} type="button" onClick={() => set({ sheet: "settings_remote", modifierPoste: activeHostId })} className={`${PLEIN} ${clavier ? "" : "sans-contour"}`}>
                 Modifier ce poste
               </button>
-            ) : poste.cause === "reseau-eteint" ? (
-              <>
-                <button ref={plein} type="button" onClick={() => set({ sheet: "settings_remote" })} className={`${PLEIN} ${clavier ? "" : "sans-contour"}`}>
-                  Allumer le réseau privé
-                </button>
-                <button type="button" onClick={() => void boot()} className={CADRE}>
-                  Réessayer
-                </button>
-              </>
             ) : (
               <button ref={plein} type="button" onClick={() => void boot()} className={`${PLEIN} ${clavier ? "" : "sans-contour"}`}>
                 Réessayer

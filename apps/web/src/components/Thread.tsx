@@ -1,7 +1,7 @@
 // Le fil de conversation : messages, réflexion repliée, et — le point clé — les
 // appels d'outils regroupés en une ligne discrète qu'on déplie pour le détail.
 import { lignesDiff } from "../lib/demande.ts";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
@@ -13,18 +13,25 @@ import { avance, type Ecriture } from "../lib/stream.ts";
 import { commandFamily } from "../lib/term.ts";
 import { Tasks } from "./Composer.tsx";
 import { ActivityGlyph, VERB } from "./ActivityGlyph.tsx";
+import { useGesteCalme } from "../lib/geste-calme.ts";
 import { HudLoader } from "./HudLoader.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { IconeAuteur, libelleAuteur } from "./Auteur.tsx";
 import type { Attachment, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { noticeLabel, thinkingSeconds, type From, type Item, type PlanDoc } from "../lib/timeline.ts";
-import { decoupeErreur, memeRangee, nomLangage, rangees, type Rangee } from "../lib/fil.ts";
+import { decoupeErreur, memeRangee, nomLangage, rangees, suitLeBas, type Livrable, type Rangee } from "../lib/fil.ts";
+import { aJuger } from "../lib/avis.ts";
 import { dureeCourte } from "../lib/parallele.ts";
 import { LigneGestes } from "./Gestes.tsx";
 import { Ligne } from "./Ligne.tsx";
+import { EnvoiAvis, Montres, useMontres } from "./Avis.tsx";
 import { CarteLivrable } from "./Livrable.tsx";
 import { LigneLancement } from "./Parallele.tsx";
+import { CarteHarnais, PropositionCto } from "./aide/Cto.tsx";
+import { InstallerDansLeFil } from "./aide/CarteInstaller.tsx";
+import { porteProposition, sansBloc } from "../lib/cto.ts";
 import { D, M, Trait } from "./Pictos.tsx";
+import { pluriel } from "../../../../packages/protocol/src/mots.ts";
 
 /** La session dont ce fil est le fil, et s'il est montré à côté (où l'on regarde sans agir). */
 const Where = createContext<{ id: string | null; side: boolean }>({ id: null, side: false });
@@ -237,7 +244,7 @@ function SmoothMd({ text, streaming }: { text: string; streaming: boolean }) {
   const { shown, revealing } = useSmoothText(text, streaming);
   const live = streaming || revealing;
   return (
-    <div className={live ? "stream-live" : undefined}>
+    <div>
       <Md text={shown} live={live} />
     </div>
   );
@@ -269,7 +276,7 @@ function Thinking({ it }: { it: Extract<Item, { kind: "thinking" }> }) {
     <div className="text-sm text-muted">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:text-ink">
         <HudLoader size={16} />
-        <span className="shimmer-text">Réflexion · {secs} s</span>
+        <span>Réflexion · {secs} s</span>
         <Caret open={open} />
       </button>
       {open && <div className="mt-1.5">{texte}</div>}
@@ -298,19 +305,49 @@ export function DiffView({ oldText, newText }: { oldText: string | null; newText
 /** Une question passée, en une ligne par question : ce qui a été demandé, ce qui a été répondu. */
 function Answered({ it }: { it: Extract<Item, { kind: "question" }> }) {
   const r = it.resolved;
-  if (!r) return null; // encore ouverte : sa carte est au-dessus de la barre de saisie
+  if (!r || it.ailleurs) return null; // encore ouverte : sa carte est au-dessus de la barre de saisie
+  const lu = it.envoi?.texte;
   return (
     <div className="ep">
       {it.questions.map((q, i) => {
         const a = r.answers?.[i];
         const said = a ? [...a.selected, ...(a.other ? [a.other] : [])].join(" · ") : r.outcome === "cancelled" ? "annulée" : "écartée";
         return (
-          <Ligne key={i} d={REPONSE} renvoi>
-            {q.header ?? q.question} <span className={`ml-1 ${a ? "font-medium text-ink" : "italic"}`}>{said}</span>
-          </Ligne>
+          <Fragment key={i}>
+            {/* Partie dans un message (image, réponse tardive) : ce que l'agent a lu se déplie ici, sans bulle à côté. */}
+            <Ligne d={REPONSE} renvoi {...(i === 0 && lu ? { detail: <p className="m-0 pl-6 text-sm whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{lu}</p> } : {})}>
+              {q.header ?? q.question} <span className={`ml-1 ${a ? "font-medium text-ink" : "italic"}`}>{said}</span>
+            </Ligne>
+            {a?.attachments && (
+              <div className="py-1 pl-6">
+                <Attachments list={a.attachments} start vignette />
+              </div>
+            )}
+          </Fragment>
         );
       })}
+      {it.envoi?.etat === "perdu" && <PasPartie requestId={it.requestId} />}
     </div>
+  );
+}
+
+/** Sa réponse n'a pas atteint l'agent : la même repart d'un geste, images comprises. */
+function PasPartie({ requestId }: { requestId: string }) {
+  const { id } = useContext(Where);
+  const [busy, setBusy] = useState(false);
+  const renvoyer = async () => {
+    if (!id || busy) return;
+    setBusy(true);
+    await useStore.getState().renvoyerReponse(id, requestId);
+    setBusy(false);
+  };
+  return (
+    <p role="status" className="m-0 flex flex-wrap items-center gap-x-3 pl-6 text-[13px] text-ink">
+      Ta réponse n'est pas partie.
+      <button type="button" disabled={busy} onClick={() => void renvoyer()} className="inline-flex min-h-8 items-center rounded-md font-medium underline underline-offset-4 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-45 doigt:min-h-11">
+        Renvoyer
+      </button>
+    </p>
   );
 }
 
@@ -420,8 +457,8 @@ function FinReponse({ texte, durationMs }: { texte: string; durationMs: number |
   );
 }
 
-function Erreur({ message }: { message: string }) {
-  const e = decoupeErreur(message);
+function Erreur({ message, enCours }: { message: string; enCours?: boolean }) {
+  const e = decoupeErreur(message, enCours);
   return (
     <div role="alert" className="flex gap-3 rounded-[14px] border border-line bg-raised px-4 py-3.5 text-[14px] leading-5 max-md:text-[15px]">
       <Trait d={GLYPH_FIN} className="mt-0.5 text-bad" />
@@ -489,6 +526,15 @@ function LotBubble({ blocs }: { blocs: NonNullable<Extract<Item, { kind: "user" 
   );
 }
 
+/** L'envoi groupé se pose sous la dernière carte montrée de la réponse. */
+function SuiteAvis({ liste, sid }: { liste: Livrable[]; sid: string | null }) {
+  const tous = useContext(Montres);
+  const ici = liste.map((l) => tous.get(l.cle)).find((m) => m && liste.some((l) => l.montre === m.montre));
+  if (!sid || !ici) return null;
+  const derniere = aJuger(tous.values(), ici.reponse).at(-1);
+  return derniere && liste.some((l) => l.montre === derniere.montre) ? <EnvoiAvis sid={sid} reponse={ici.reponse} /> : null;
+}
+
 function Lancement({ id, title }: { id: string; title: string }) {
   const { id: sid, side } = useContext(Where);
   return <LigneLancement id={id} titre={title} sid={sid} cote={side} />;
@@ -499,8 +545,23 @@ const Row = memo(function Row({ it, streaming = false }: { it: Rangee; streaming
   const transcriptView = useStore((s) => s.agentPrefs.transcriptView);
   const { id, side } = useContext(Where);
   const cwd = useStore((s) => (id ? s.sessions[id]?.cwd : undefined));
+  const provider = useStore((s) => (id ? s.sessions[id]?.provider : undefined)) ?? "claude";
+  const cto = useStore((s) => Boolean(id && s.sessions[id]?.cto));
   if (transcriptView === "focus" && (it.kind === "thinking" || it.kind === "notice" || it.kind === "gestes")) return null;
   switch (it.kind) {
+    case "harnais":
+      return <CarteHarnais it={it} provider={provider} side={side} />;
+    case "vidage":
+      // Visible aussi en lecture resserrée : c'est la frontière de ce que l'agent sait.
+      return (
+        <div role="separator" data-vidage className="flex items-center gap-3 py-2 text-2xs text-muted">
+          <span className="h-px flex-1 bg-line" aria-hidden />
+          <span className="shrink-0 text-center">
+            <span className="font-medium text-ink">Conversation vidée</span> · l'agent ne garde rien de ce qui précède
+          </span>
+          <span className="h-px flex-1 bg-line" aria-hidden />
+        </div>
+      );
     case "gestes":
       return (
         <div className="ep">
@@ -521,16 +582,23 @@ const Row = memo(function Row({ it, streaming = false }: { it: Rangee; streaming
           {it.liste.map((l) => (
             <CarteLivrable key={l.cle} l={l} sid={id} />
           ))}
+          <SuiteAvis liste={it.liste} sid={id} />
         </div>
       );
     case "fin":
-      return <FinReponse texte={it.texte} durationMs={it.durationMs} />;
+      if (!cto || !porteProposition(it.texte)) return <FinReponse texte={it.texte} durationMs={it.durationMs} />;
+      return (
+        <div>
+          <FinReponse texte={sansBloc(it.texte)} durationMs={it.durationMs} />
+          {!side && <PropositionCto cle={`${id} ${it.key}`} texte={it.texte} />}
+        </div>
+      );
     case "user":
       // Écrit par une autre session : une ligne à gauche, qui dit qui parle.
       if (it.from) return <FromCard it={it} from={it.from} />;
       return <UserBubble it={it} />;
     case "assistant":
-      return <SmoothMd text={it.text} streaming={streaming} />;
+      return <SmoothMd text={cto ? sansBloc(it.text) : it.text} streaming={streaming} />;
     case "notice":
       return <NoticeLine it={it} />;
     case "plan":
@@ -564,7 +632,7 @@ const Row = memo(function Row({ it, streaming = false }: { it: Rangee; streaming
         </div>
       );
     case "error":
-      return <Erreur message={it.message} />;
+      return <Erreur message={it.message} enCours={it.enCours} />;
     case "refused":
       return (
         <div className="ep">
@@ -628,6 +696,11 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
   }, [tl.items, tl.running, sessionId, autoOpenFiles, side]);
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const dernierHaut = useRef(0);
+  const allerEnBas = (el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    dernierHaut.current = el.scrollTop;
+  };
   const anchorHeight = useRef<number | null>(null);
   const [visible, setVisible] = useState(PAGE);
   useEffect(() => {
@@ -639,6 +712,7 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
   const cwd = useStore((s) => (sessionId ? s.sessions[sessionId]?.cwd : undefined));
   const reflexionSeule = transcriptView === "reasoning" || transcriptView === "detailed";
   const shown = useMemo(() => rangees(tl.items, { cwd, reflexionSeule, running: tl.running }), [tl.items, cwd, reflexionSeule, tl.running]);
+  const montres = useMontres(side ? null : sessionId, tl.items, tl.queued);
   const hiddenCount = Math.max(0, shown.length - visible);
   const slice = hiddenCount > 0 ? shown.slice(hiddenCount) : shown;
   const loadMore = () => {
@@ -654,7 +728,7 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
       el.scrollTop = Math.max(0, el.scrollHeight - anchorHeight.current);
       anchorHeight.current = null;
     } else if (stick.current) {
-      el.scrollTop = el.scrollHeight;
+      allerEnBas(el);
     }
   }, [tl, visible]);
   // Le fil grandit aussi sans événement : une image qui finit de se charger, un bloc qui se déplie, la saisie
@@ -665,25 +739,32 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
     const content = inner.current;
     if (!el || !content || typeof ResizeObserver === "undefined") return;
     const follow = new ResizeObserver(() => {
-      if (stick.current && anchorHeight.current === null) el.scrollTop = el.scrollHeight;
+      if (stick.current && anchorHeight.current === null) allerEnBas(el);
     });
     follow.observe(content);
     follow.observe(el);
     return () => follow.disconnect();
   }, []);
+  // Chez le CTO, à la fin d'un tour, tant qu'aucune pose n'est partie : jamais pendant qu'il travaille ou attend un accord.
+  const chezCto = useStore((s) => Boolean(sessionId && !s.activeHostId && s.sessions[sessionId]?.cto && s.sessions[sessionId]?.status === "idle"));
+  const provider = useStore((s) => (sessionId ? s.sessions[sessionId]?.provider : undefined)) ?? "claude";
+  const installer = chezCto && !side && !isLoading && !tl.running && !tl.pending.length && !tl.asks.length && !tl.queued.length && !tl.items.some((it) => it.kind === "harnais");
   const last = tl.items[tl.items.length - 1];
   // Tant que l'agent travaille, quelque chose bouge en bas du fil : ce témoin s'effaçait dès son premier mot, et une
   // longue commande ne laissait rien voir (demandé le 28/12). Seules sa réflexion en cours (elle a le sien) et une
   // demande qui attend l'humain le remplacent.
+  const geste = useGesteCalme(doing);
   const waiting = tl.running && tl.pending.length === 0 && tl.asks.every((a) => a.deferred !== undefined) && !(last?.kind === "thinking" && last.endedAt === null);
   const fait = last?.kind === "assistant" ? "Écrit…" : last?.kind === "tools" && last.tools.some((t) => t.status === "pending" || t.status === "in_progress") ? "Travaille…" : "Réfléchit…";
   return (
     <Where.Provider value={where}>
+      <Montres.Provider value={montres}>
       <div
         ref={box}
         onScroll={(e) => {
           const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          stick.current = suitLeBas(stick.current, dernierHaut.current, el);
+          dernierHaut.current = el.scrollTop;
           if (hiddenCount > 0 && el.scrollTop < 120) loadMore();
         }}
         data-fil
@@ -716,15 +797,17 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
           {/* La liste de tâches de l'agent, sous son dernier message. */}
           {tl.plan && <Tasks plan={tl.plan} />}
           {(waiting || (busy && !tl.running && tl.pending.length === 0 && tl.asks.length === 0)) && (
-            <div className="flex items-center gap-2.5 pt-1 text-sm" role="status" aria-label="L'agent travaille">
-              <ActivityGlyph kind={doing ?? "think"} size={20} />
-              <span className="shimmer-text">{doing ? `${VERB[doing]}…` : fait}</span>
+            <div className="flex items-center gap-2.5 pt-1 text-sm text-muted" role="status" aria-label="L'agent travaille">
+              <ActivityGlyph kind={geste ?? "think"} size={20} />
+              <span>{geste ? `${VERB[geste]}…` : fait}</span>
             </div>
           )}
-          {tasks?.length ? <TasksLine tasks={tasks} /> : null}
+          {tasks?.length ? <TasksLine tasks={tasks} fixe={tl.running || busy || waiting} /> : null}
           {sessionId && <Waiting sessionId={sessionId} />}
+          {installer && <InstallerDansLeFil provider={provider} />}
         </div>
       </div>
+      </Montres.Provider>
     </Where.Provider>
   );
 }
@@ -751,8 +834,8 @@ function Waiting({ sessionId }: { sessionId: string }) {
       {shown.map((e) => (
         <div key={e.clientId} className="flex items-center gap-2.5 border-t border-line/70 py-1.5 pl-3.5 pr-2">
           <span className="min-w-0 flex-1">
-            <span className="line-clamp-2">{e.text || `${e.images?.length ?? 0} image(s)`}</span>
-            {e.refused && <span className="block text-xs text-accent">Refusé : {e.refused}</span>}
+            <span className="line-clamp-2">{e.text || pluriel(e.images?.length ?? 0, "image")}</span>
+            {e.refused && <span className="block text-xs text-accent-text">Refusé : {e.refused}</span>}
           </span>
           {e.refused && <button onClick={() => retryEnvoi(e.clientId)} className="text-xs font-medium hover:text-ink">Renvoyer</button>}
           <button onClick={() => dropEnvoi(e.clientId)} aria-label="Retirer" className="px-2 text-muted hover:text-ink">✕</button>
@@ -762,8 +845,8 @@ function Waiting({ sessionId }: { sessionId: string }) {
   );
 }
 
-/** Le programme que l'agent a laissé tourner : une ligne sous le fil, qui se déplie sur son nom et sa durée. */
-function TasksLine({ tasks }: { tasks: NonNullable<SessionSummary["tasks"]> }) {
+/** Le programme que l'agent a laissé tourner : une ligne sous le fil, qui se déplie sur son nom et sa durée. Immobile quand l'agent travaille : une seule animation. */
+function TasksLine({ tasks, fixe }: { tasks: NonNullable<SessionSummary["tasks"]>; fixe: boolean }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -784,7 +867,7 @@ function TasksLine({ tasks }: { tasks: NonNullable<SessionSummary["tasks"]> }) {
   return (
     <div className="pt-1 text-sm text-muted">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2.5 hover:text-ink">
-        <ActivityGlyph kind={onlyServe ? "serve" : "task"} size={20} />
+        <ActivityGlyph kind={onlyServe ? "serve" : "task"} size={20} fixe={fixe} />
         <span>{label}</span>
         <Caret open={open} />
       </button>
@@ -826,7 +909,7 @@ export function Beside({ session }: { session: SessionSummary }) {
       <Thread sessionId={session.id} side />
       <div className="shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <button onClick={() => select(session.id)} className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-3xl border px-4 py-2 text-sm ${state.call ? "border-transparent bg-sel font-medium text-accent-text" : "border-line bg-raised text-muted hover:text-ink"}`}>
-          {(state.call || tl.running) && <span className={`h-2 w-2 rounded-full ${state.call ? "bg-accent" : "dot-live bg-live"}`} aria-hidden />}
+          {(state.call || tl.running) && <span className={`h-2 w-2 rounded-full ${state.call ? "bg-accent" : "bg-live"}`} aria-hidden />}
           {state.text}
         </button>
       </div>

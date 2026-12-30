@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { useAide } from "../../lib/aide.ts";
 import { cleanFolderName, demandeCreation, membresEquipe, prefixeEquipe } from "../../lib/creation.ts";
 import { useServices } from "../../lib/services.ts";
-import { usePick } from "../../lib/store.ts";
+import { useCrees } from "../../lib/cto.ts";
+import { usePick, useStore } from "../../lib/store.ts";
 import type { ProviderId } from "../../../../../packages/protocol/src/index.ts";
 import { Select } from "../Select.tsx";
 import { PrerequisPoste } from "./PrerequisPoste.tsx";
@@ -79,6 +80,8 @@ export function FeuilleCreation() {
       : await openAgentSession(premier?.cwd ?? r.cwd, provider, premier?.name ?? p.nom, feuille.premier_message);
     setOccupe(false);
     if (rate) return setErreur(`Créé dans ${r.cwd}, mais ouverture impossible : ${rate}`);
+    const ouverte = useStore.getState().activeId;
+    if (feuille.origine && ouverte) useCrees.getState().noter(feuille.origine, ouverte);
     useAide.setState({ feuille: null });
     useAide.getState().finir();
   };

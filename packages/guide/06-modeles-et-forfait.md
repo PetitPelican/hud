@@ -26,8 +26,10 @@ signale le niveau qui « consomme beaucoup plus ».
 
 ## Comparer les modèles
 
-**Atelier**, **Modèles** : un classement et un comparateur par qualité, coût par tâche,
-vitesse et tarif. Il demande une clé gratuite du site Artificial Analysis : HUD donne le
+**Atelier**, **Modèles** : trois vues par qualité, coût par tâche, vitesse et tarif.
+**Courbes** relie les efforts de chaque modèle, **Équivalents** dit quel autre modèle vaut
+le même, et à quel effort, **Classement** les range. Les filtres par fournisseur, gamme et
+modèle valent pour les trois. Il demande une clé gratuite du site Artificial Analysis : HUD donne le
 lien pour l'obtenir. Ces notes sont une moyenne ; ton propre travail reste le meilleur juge.
 
 ## Le forfait

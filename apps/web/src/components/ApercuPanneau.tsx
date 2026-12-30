@@ -5,9 +5,11 @@ import { Md } from "./Thread.tsx";
 import { AllerAFichier } from "./AllerAFichier.tsx";
 import { ApercuMenu, POINTS, type Entree } from "./ApercuMenu.tsx";
 import { Icone, LIGNE } from "./Menu.tsx";
+import { EnvoiAvis, useAvis, useMontres } from "./Avis.tsx";
 import { copier, MenuFichier } from "./MenuFichier.tsx";
 import { D, M, Trait } from "./Pictos.tsx";
 import { joindreFichier } from "../lib/brouillons.ts";
+import { cleFichier } from "../lib/fil.ts";
 import { fileSize, looksLike, type FileView } from "../lib/files.ts";
 import { adresseFenetre } from "../lib/liens.ts";
 import { bornePanneau, lisLargeur } from "../lib/largeur.ts";
@@ -143,7 +145,7 @@ const action = "grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-hov
 /** `seul` : la conversation est masquée, le panneau prend la place qui reste. */
 export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; tick: number; seul: boolean }) {
   const { openFiles, activeFile, centerLayout, setCenterLayout, openFile, closeFile, closeAllFiles, file, revealFile, openInEditor, panel, set, sessions } = usePick("openFiles", "activeFile", "centerLayout", "setCenterLayout", "openFile", "closeFile", "closeAllFiles", "file", "revealFile", "openInEditor", "panel", "set", "sessions");
-  const { items } = useFilCalme(sessionId);
+  const { items, queued } = useFilCalme(sessionId);
   const [lu, setLu] = useState<{ pour: string; r: State } | null>(null);
   const [source, setSource] = useState(false);
   const [turn, setTurn] = useState(0);
@@ -252,6 +254,10 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [ctxMenu, aller, set, setCenterLayout, closeAllFiles]);
+
+  const montres = useMontres(sessionId, items, queued);
+  const montre = activeFile ? montres.get(cleFichier(activeFile, cwd)) : null;
+  const avis = useAvis(montre, sessionId, montres);
 
   if (!activeFile || openFiles.length === 0) return null;
 
@@ -541,6 +547,14 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
           </div>
         )}
       </div>
+      {/* Les mêmes boutons que sur la carte, une fois regardé. */}
+      {avis && (avis.gestes || avis.mot) && (
+        <footer className="@container flex shrink-0 flex-col gap-2 border-t border-line px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] doigt:[&_form_button]:flex-1">
+          <div className="flex">{avis.mot ?? avis.gestes}</div>
+          {/* Au téléphone l'aperçu couvre le fil : la ligne d'envoi vient ici, et l'envoi ramène au fil. */}
+          {montre && sessionId && <EnvoiAvis sid={sessionId} reponse={montre.reponse} apercu={{ tous: montres, parti: closeAllFiles }} />}
+        </footer>
+      )}
     </aside>
   );
 }

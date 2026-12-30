@@ -5,6 +5,7 @@ import { direPoste, lireCause } from "../lib/poste.ts";
 import { aide } from "../lib/aide-cibles.ts";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePick, useStore, type AntigravityImportItem, type GitRepoEntry, type ImportPreview, type Theme } from "../lib/store.ts";
+import { BoutonAide } from "./aide/BoutonAide.tsx";
 import { Select } from "./Select.tsx";
 import { LOGOS, type Logo } from "../lib/logo.ts";
 import { PROVIDER } from "./Composer.tsx";
@@ -12,9 +13,12 @@ import { Comptes } from "./Comptes.tsx";
 import { ReseauPrive } from "./ReseauPrive.tsx";
 import { adressePrivee, passerParReseau, useReseau } from "../lib/reseauPrive.ts";
 import { Marque, NOM } from "./Marque.tsx";
+import { D, Trait } from "./Pictos.tsx";
 import { modeLabel } from "../lib/reglages.ts";
+import { environment, pushHint, pushObstacle } from "../lib/push.ts";
 import { ageReleve, nomLimite, paceWarning, RELEVE_FRAIS_MS, resetText } from "../lib/usage.ts";
 import type { AccountState, ExtrasInfo, ImportReport, OutputStyle, ProviderId, RemoteState, TranscriptView, Usage, UsageLimit } from "../../../../packages/protocol/src/index.ts";
+import { pluriel } from "../../../../packages/protocol/src/mots.ts";
 
 export function Sheet({ title, onClose, actions, maxWidth = "md:max-w-md", children }: { title: string; onClose: () => void; actions?: ReactNode; maxWidth?: string; children: ReactNode }) {
   useEffect(() => {
@@ -32,13 +36,13 @@ export function Sheet({ title, onClose, actions, maxWidth = "md:max-w-md", child
       >
         <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line md:hidden" aria-hidden />
         <div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
-          <button onClick={onClose} aria-label="Fermer" className="grid h-11 w-11 place-items-center rounded-full bg-raised text-ink">
-            <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden>
+          <h2 className="min-w-0 flex-1 truncate text-base font-semibold tracking-tight">{title}</h2>
+          {actions}
+          <button onClick={onClose} aria-label="Fermer" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
           </button>
-          <h2 className="flex-1 text-center text-lg font-semibold">{title}</h2>
-          <div className="flex min-w-11 justify-end">{actions}</div>
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]">{children}</div>
       </div>
@@ -101,7 +105,7 @@ function UsageDrawerList({ u, now, defaultOpen = true }: { u: Usage; now: number
                   <span className="mt-0.5 h-3.5 w-3 shrink-0 rounded-bl-md border-b border-l border-muted/40" aria-hidden />
                   <div className="min-w-0">
                     <div className="truncate text-xs text-ink/90">{nomLimite(l)}</div>
-                    {r && <div className="truncate text-[10px] text-muted">{r}</div>}
+                    {r && <div className="truncate text-2xs text-muted">{r}</div>}
                   </div>
                 </div>
                 <div className="order-last col-span-2 h-1.5 min-w-0 overflow-hidden @xl:order-none @xl:col-span-1 rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p)} aria-label={nomLimite(l)}>
@@ -143,23 +147,11 @@ function ProviderUsageBlock({
           {u?.plan && <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-2xs text-muted">{u.plan}</span>}
         </div>
         {profiles.length > 1 && (
-          <div className="flex flex-wrap items-center gap-1">
-            {profiles.map((p) => {
-              const on = p.id === activeId;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => !on && void activateAccountProfile(p.id)}
-                  className={`rounded-md border px-2 py-0.5 text-2xs transition-colors ${
-                    on ? "border-transparent bg-sel text-accent-text" : "border-line bg-surface text-muted hover:text-ink"
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px]">
+            <Trait d={D.ok} trait={2.1} className="shrink-0 text-live" />
+            <span className="min-w-0 truncate text-muted">{profiles.find((p) => p.id === activeId)?.label}</span>
+            <span className="shrink-0">· Compte utilisé</span>
+          </span>
         )}
       </div>
       {!u && <p className="px-1 py-2 text-sm text-muted">Relevé en cours…</p>}
@@ -180,8 +172,8 @@ function ProviderUsageBlock({
           const pu = accountProfiles?.usages[p.id] ?? null;
           return (
             <div key={p.id} className="space-y-1.5 rounded-xl border border-line/70 bg-bg/50 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-xs font-medium text-ink/85">{p.label}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-xs font-medium text-ink/85">{p.label}</span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -190,16 +182,16 @@ function ProviderUsageBlock({
                       setProbing(p.id);
                       void probeAccountProfileUsage(p.id).finally(() => setProbing(null));
                     }}
-                    className="rounded-md border border-line bg-raised px-2 py-0.5 text-2xs text-muted hover:text-ink disabled:opacity-50"
+                    className="min-h-6 rounded-md border border-line bg-raised px-2 py-0.5 text-2xs text-muted hover:text-ink disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:px-3"
                   >
                     {probing === p.id ? "Relevé…" : "Relever"}
                   </button>
                   <button
                     type="button"
                     onClick={() => void activateAccountProfile(p.id)}
-                    className="hud-btn-neon rounded-md px-2 py-0.5 text-2xs font-medium"
+                    className="hud-btn-neon min-h-6 rounded-md px-2 py-0.5 text-2xs font-medium pointer-coarse:min-h-11 pointer-coarse:px-3"
                   >
-                    Utiliser
+                    Utiliser ce compte
                   </button>
                 </div>
               </div>
@@ -236,7 +228,7 @@ export function UsageSheet() {
       maxWidth="md:max-w-4xl"
       onClose={() => set({ sheet: null })}
       actions={
-        <button onClick={() => void refresh()} disabled={busy} aria-label="Relever de nouveau" title="Relever de nouveau" className="grid h-10 w-10 place-items-center rounded-full bg-raised text-ink hover:bg-hover disabled:opacity-50">
+        <button onClick={() => void refresh()} disabled={busy} aria-label="Relever de nouveau" title="Relever de nouveau" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink disabled:opacity-50 pointer-coarse:h-11 pointer-coarse:w-11">
           <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden className={busy ? "animate-spin" : ""}>
             <path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -252,7 +244,7 @@ export function UsageSheet() {
           <ProviderUsageBlock provider="opencode" title="OpenCode" u={ocU} now={now} />
         </div>
       </div>
-      <button type="button" onClick={() => set({ sheet: "settings_comptes" })} className={BUTTON + " self-start"}>
+      <button type="button" onClick={() => set({ sheet: "settings_comptes" })} className={BUTTON + " self-start pointer-coarse:min-h-11"}>
         Gérer les comptes
       </button>
     </Sheet>
@@ -302,18 +294,10 @@ export function Toggle({ on, onChange, label, disabled = false }: { on: boolean;
       aria-label={label}
       disabled={disabled}
       onClick={onChange}
-      className={`relative h-7 w-12 shrink-0 rounded-full border transition-all disabled:opacity-40 ${
-        on
-          ? "border-transparent bg-sel"
-          : "border-line bg-bg/80"
-      }`}
+      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40 ${on ? "bg-accent" : "bg-muted/45"}`}
     >
       <span
-        className={`absolute top-0.5 h-5.5 w-5.5 rounded-full transition-all ${
-          on
-            ? "left-[1.4rem] bg-accent"
-            : "left-0.5 bg-muted/80"
-        }`}
+        className={`absolute top-[3px] h-5.5 w-5.5 rounded-full bg-white shadow transition-[left] ${on ? "left-[23px]" : "left-[3px]"}`}
       />
     </button>
   );
@@ -568,7 +552,7 @@ function RemoteSettingsTab() {
     <>
       <ReseauPrive adresse={state?.hud.tailscale.dnsName ?? null} />
 
-      <Section title="Postes HUD distants (Remote Control complet)">
+      <Section title="Autres postes">
         <div className="space-y-3 px-4 py-3">
           <p className="text-xs leading-relaxed text-muted">
             Pilote un autre HUD (un autre poste Mac ou PC, par le réseau local ou un tunnel) directement depuis cette fenêtre, sans ouvrir deux applications. Le jeton reste chiffré côté disque local.
@@ -777,14 +761,14 @@ function RemoteSettingsTab() {
         )}
       </Section>
 
-      <Section title="Remote Control · Antigravity">
+      <Section title="Accès à distance · Antigravity">
         {!state ? (
           <p className="px-4 py-3 text-sm text-muted">Interrogation d'Antigravity…</p>
         ) : !state.antigravity.available ? (
           <p className="px-4 py-3 text-sm text-muted">{state.antigravity.statusText}</p>
         ) : (
           <>
-            <Row label="Service Remote Control" hint={state.antigravity.statusText}>
+            <Row label="Service d'accès à distance" hint={state.antigravity.statusText}>
               <span className={`rounded-md px-2 py-0.5 text-2xs font-medium ${state.antigravity.running ? " text-ok" : "bg-surface text-muted"}`}>
                 {state.antigravity.running ? "Actif" : "Arrêté"}
               </span>
@@ -800,7 +784,7 @@ function RemoteSettingsTab() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Nom de cette machine (optionnel)"
-                aria-label="Nom d'instance Antigravity Remote Control"
+                aria-label="Nom d'instance Antigravity pour l'accès à distance"
                 className="min-w-[11rem] flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm placeholder:text-muted"
               />
               {state.antigravity.running ? (
@@ -827,7 +811,7 @@ function RemoteSettingsTab() {
         )}
       </Section>
 
-      <Section title="Remote Control · Claude">
+      <Section title="Accès à distance · Claude">
         {!state ? (
           <p className="px-4 py-3 text-sm text-muted">Lecture des réglages Claude…</p>
         ) : (
@@ -836,10 +820,10 @@ function RemoteSettingsTab() {
               label="Activer au démarrage des sessions"
               hint="Enregistre remoteControlAtStartup dans tes réglages Claude : chaque nouvelle session ouvre son lien claude.ai/code & mobile."
             >
-              <Toggle label="Activer Remote Control Claude au démarrage" on={state.claude.autoEnable} disabled={busy || !state.claude.available} onChange={() => void toggleClaude()} />
+              <Toggle label="Activer l'accès à distance Claude au démarrage" on={state.claude.autoEnable} disabled={busy || !state.claude.available} onChange={() => void toggleClaude()} />
             </Row>
             <p className="px-4 py-2.5 text-xs leading-relaxed text-muted">
-              Dans n'importe quelle session Claude ouverte, tu peux aussi activer ou couper le contrôle à distance à la demande depuis le menu « … » en haut de la conversation (ou avec <code className="font-mono">/remote-control</code>).
+              Dans n'importe quelle session Claude ouverte, tu peux aussi activer ou couper l'accès à distance à la demande depuis le menu « … » en haut de la conversation (ou avec <code className="font-mono">/remote-control</code>).
             </p>
           </>
         )}
@@ -861,10 +845,10 @@ export function AutorisationsActives() {
   }, [cwd, loadExtras]);
   if (!extras?.permissions || (extras.permissions.allowCount === 0 && extras.permissions.denyCount === 0)) return null;
   return (
-    <Section title="Règles d'autorisation actives (lecture seule)">
+    <Section title="Règles d'autorisation">
       <Row
-        label={`${extras.permissions.allowCount} règle(s) autorisée(s) · ${extras.permissions.denyCount} règle(s) bloquée(s)`}
-        hint="Lues depuis tes réglages Claude (aucune variable d'environnement ni secret lu)"
+        label={`${pluriel(extras.permissions.allowCount, "autorisée")}, ${pluriel(extras.permissions.denyCount, "bloquée")}`}
+        hint="Lues dans les réglages de Claude, sans aucun secret."
       >
         <button type="button" onClick={() => setShowPerms((v) => !v)} className={BUTTON}>
           {showPerms ? "Masquer" : "Voir"}
@@ -874,7 +858,7 @@ export function AutorisationsActives() {
         <div className="space-y-2 px-4 py-3 text-xs">
           {extras.permissions.deny.length > 0 && (
             <div>
-              <div className="mb-1 font-medium text-bad">Refusées ({extras.permissions.denyCount})</div>
+              <div className="mb-1 font-medium text-bad">Refusées <span className="tabular-nums">{extras.permissions.denyCount}</span></div>
               <div className="flex flex-wrap gap-1.5">
                 {extras.permissions.deny.map((r) => (
                   <code key={r} className="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
@@ -886,7 +870,7 @@ export function AutorisationsActives() {
           )}
           {extras.permissions.allow.length > 0 && (
             <div>
-              <div className="mb-1 font-medium text-ok">Autorisées ({extras.permissions.allowCount})</div>
+              <div className="mb-1 font-medium text-ok">Autorisées <span className="tabular-nums">{extras.permissions.allowCount}</span></div>
               <div className="flex flex-wrap gap-1.5">
                 {extras.permissions.allow.map((r) => (
                   <code key={r} className="rounded bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
@@ -907,8 +891,8 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl + K", "Ouvrir la palette et rechercher dans les conversations"],
   ["Ctrl + U", "Joindre des fichiers ou des photos au message"],
   ["Ctrl + ,", "Ouvrir ou fermer les réglages"],
-  ["Ctrl + J", "Afficher les modifications git ou les détails"],
-  ["Ctrl + `", "Ouvrir ou fermer le terminal de la session"],
+  ["Ctrl + J", "Afficher les fichiers modifiés ou les détails"],
+  ["Ctrl + ²", "Ouvrir ou fermer le terminal de la session"],
   ["Alt + ↑ / ↓", "Passer à la session précédente ou suivante"],
   ["Ctrl + Maj + M", "Changer d'agent par défaut (Claude / Antigravity)"],
   ["Échap", "Fermer une fenêtre ou un menu"],
@@ -921,7 +905,7 @@ const FORGE_LABELS: Record<GitRepoEntry["forge"], string> = {
   bitbucket: "Bitbucket",
   azure: "Azure DevOps",
   other: "Git distant",
-  local: "Local seul",
+  local: "Sur ce poste seulement",
 };
 
 export function GitReposSettingsTab() {
@@ -976,11 +960,11 @@ export function GitReposSettingsTab() {
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Filtrer par dépôt, remote, branche ou agent…"
+              placeholder="Chercher un dépôt ou un agent"
               aria-label="Filtrer les dépôts Git"
               className="min-w-[12rem] flex-1 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-muted/50"
             />
-            <button type="button" onClick={refresh} disabled={busy} className={BUTTON}>
+            <button type="button" onClick={refresh} disabled={busy} className={BUTTON + " pointer-coarse:min-h-11"}>
               {busy ? "Scan…" : "Actualiser"}
             </button>
           </div>
@@ -988,22 +972,22 @@ export function GitReposSettingsTab() {
             <button
               type="button"
               onClick={() => setForge("all")}
-              className={`rounded-md border px-2 py-0.5 text-2xs transition-colors ${
-                forge === "all" ? "border-transparent bg-sel text-accent-text" : "border-line bg-bg/60 text-muted hover:text-ink"
+              className={`min-h-6 rounded-md border px-2 py-0.5 text-2xs transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3 ${
+                forge === "all" ? "border-transparent bg-sel text-ink" : "border-line bg-bg/60 text-muted hover:text-ink"
               }`}
             >
-              Tous ({repos?.length ?? 0})
+              Tous <span className="ml-1 tabular-nums">{repos?.length ?? 0}</span>
             </button>
             {forgesPresent.map((f) => (
               <button
                 key={f}
                 type="button"
                 onClick={() => setForge(f)}
-                className={`rounded-md border px-2 py-0.5 text-2xs transition-colors ${
-                  forge === f ? "border-transparent bg-sel text-accent-text" : "border-line bg-bg/60 text-muted hover:text-ink"
+                className={`min-h-6 rounded-md border px-2 py-0.5 text-2xs transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3 ${
+                  forge === f ? "border-transparent bg-sel text-ink" : "border-line bg-bg/60 text-muted hover:text-ink"
                 }`}
               >
-                {FORGE_LABELS[f]} ({(repos ?? []).filter((r) => r.forge === f).length})
+                {FORGE_LABELS[f]} <span className="ml-1 tabular-nums">{(repos ?? []).filter((r) => r.forge === f).length}</span>
               </button>
             ))}
           </div>
@@ -1029,7 +1013,7 @@ export function GitReposSettingsTab() {
                 )}
               </div>
               <span className={`shrink-0 rounded-md px-2 py-0.5 text-2xs ${r.dirty > 0 ? "bg-accent/15 text-accent-text" : " text-ok"}`}>
-                {r.dirty > 0 ? `${r.dirty} modif${r.dirty > 1 ? "s" : ""}` : "Propre"}
+                {r.dirty > 0 ? pluriel(r.dirty, "modification") : "Tout est enregistré"}
               </span>
             </div>
 
@@ -1047,7 +1031,7 @@ export function GitReposSettingsTab() {
                     <button
                       type="button"
                       onClick={() => void navigator.clipboard?.writeText(rem.url).then(() => set({ notice: "Adresse Git copiée" }))}
-                      className="shrink-0 text-muted hover:text-ink"
+                      className="min-h-6 min-w-10 shrink-0 text-muted hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                     >
                       Copier
                     </button>
@@ -1059,7 +1043,7 @@ export function GitReposSettingsTab() {
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               <span className="text-2xs text-muted">Agents :</span>
               {r.agents.length === 0 ? (
-                <span className="text-2xs italic text-muted/70">Aucune session liée</span>
+                <span className="text-2xs text-muted">aucun</span>
               ) : (
                 r.agents.map((a) => (
                   <button
@@ -1069,8 +1053,8 @@ export function GitReposSettingsTab() {
                       set({ sheet: null });
                       select(a.id);
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-2xs transition-colors hover:border-muted/50 hover:text-ink ${
-                      a.archived ? "border-line/50 bg-bg/40 text-muted/70" : "border-line bg-surface text-ink/90"
+                    className={`inline-flex min-h-6 items-center gap-1.5 rounded-md border px-2 py-0.5 text-2xs transition-colors hover:border-muted/50 hover:text-ink pointer-coarse:min-h-11 ${
+                      a.archived ? "border-line/50 bg-bg/40 text-muted" : "border-line bg-surface text-ink/90"
                     }`}
                     title={`${a.title} (${NOM[a.provider]})${a.archived ? " · archivé" : ""}`}
                   >
@@ -1095,7 +1079,7 @@ const SETTINGS_TABS: { id: SettingsTab; cible?: ReturnType<typeof aide>; label: 
   { id: "appearance", label: "Apparence", hint: "Thème, densité, logo" },
   { id: "shortcuts", cible: aide("reglages-raccourcis"), label: "Raccourcis", hint: "Navigation clavier" },
   { id: "system", cible: aide("reglages-systeme"), label: "Système", hint: "Service et notifications" },
-  { id: "remote", cible: aide("reglages-distance"), label: "Accès distant", hint: "Remote Control et réseau" },
+  { id: "remote", cible: aide("reglages-distance"), label: "Accès distant", hint: "Autres postes et téléphone" },
   { id: "liste", label: "Liste", hint: "Sections de la liste" },
 ];
 
@@ -1111,7 +1095,7 @@ function HudVersion() {
       .catch(() => {});
   }, []);
   return (
-    <span className="truncate text-2xs text-muted">
+    <span className="truncate text-2xs text-muted max-md:whitespace-normal">
       Version {__HUD_VERSION__}
       {service && service !== __HUD_VERSION__ ? ` · service ${service}, à relancer` : ""}
     </span>
@@ -1147,7 +1131,7 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3 md:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             {choisi && (
-              <button type="button" onClick={() => setChoisi(null)} aria-label="Retour aux réglages" className="-ml-1 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-accent-text md:hidden">
+              <button type="button" onClick={() => setChoisi(null)} aria-label="Retour aux réglages" className="-ml-1 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-accent-text pointer-coarse:h-11 pointer-coarse:w-11 md:hidden">
                 <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden>
                   <path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -1158,9 +1142,12 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
               {choisi && <span className="md:hidden">{SETTINGS_TABS.find((t) => t.id === choisi)?.label}</span>}
             </h2>
             <span className="hidden rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted md:inline">Ctrl+,</span>
-            <HudVersion />
+            <span className="contents max-md:hidden">
+              <HudVersion />
+            </span>
           </div>
-          <button onClick={() => set({ sheet: null })} aria-label="Fermer" className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
+          <BoutonAide seul className="ml-auto h-11 w-11 justify-center rounded-lg text-ink md:hidden" />
+          <button onClick={() => set({ sheet: null })} aria-label="Fermer" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
@@ -1199,7 +1186,7 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
             {/* Pour qui cherche l'ancien emplacement : retirable dans quelques versions (Designer). */}
             <p className="px-1 pt-3.5 text-[13px] leading-relaxed text-muted md:mt-auto md:px-3 md:pt-3 md:text-2xs">
               Agents, outils et sauvegarde{"\u00a0:"}{" "}
-              <button type="button" onClick={() => set({ sheet: null, tab: "atelier" })} className="text-accent-text hover:underline">
+              <button type="button" onClick={() => set({ sheet: null, tab: "atelier" })} className="inline-flex min-h-6 items-center text-accent-text hover:underline pointer-coarse:min-h-11">
                 dans l'Atelier
               </button>
               .
@@ -1257,22 +1244,35 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
             {tab === "system" && (
               <>
                 <Section title="Notifications">
-                  <Row label="Sur cet appareil" hint={push === "blocked" ? "Refusées dans le navigateur" : push === "unsupported" || push === null ? "Pas possible ici" : "Quand un agent a besoin de toi, écran fermé"}>
+                  <Row label="Sur cet appareil" hint={pushHint(push, pushObstacle(environment()))}>
                     <Toggle label="Notifications sur cet appareil" on={push === "on"} disabled={push === "blocked" || push === "unsupported" || push === null} onChange={() => void togglePush()} />
                   </Row>
                 </Section>
                 <Section title="Service et machine">
                   <Row label={machine ?? "Machine du service"} hint={connected ? "Relié en temps réel" : "Injoignable : reconnexion automatique"}>
-                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${connected ? "bg-ok" : "dot-live bg-bad"}`} aria-hidden />
+                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${connected ? "bg-ok" : "bg-bad"}`} aria-hidden />
                   </Row>
                   <Row
                     label="État des sessions"
-                    hint={activeCount === 0 ? `${sessionList.length} session(s) actives, toutes au repos` : `${activeCount} session(s) au travail ou en attente sur ${sessionList.length}`}
+                    hint={activeCount === 0 ? `${pluriel(sessionList.length, "session active", "sessions actives")}, ${sessionList.length > 1 ? "toutes " : ""}au repos` : `${pluriel(activeCount, "agent")} au travail ou en attente, sur ${sessionList.length}`}
                   >
                     <span className={`rounded-md px-2 py-0.5 text-2xs font-medium ${activeCount === 0 ? " text-ok" : "bg-accent/15 text-accent-text"}`}>
                       {activeCount === 0 ? "Au repos" : `${activeCount} en cours`}
                     </span>
                   </Row>
+                  <button type="button" data-revoir-accueil onClick={() => set({ sheet: "accueil" })} className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-hover">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base">Revoir la page d'accueil</span>
+                      <span className="block text-sm text-muted">Ce qu'il te faut, ce qui est installé.</span>
+                    </span>
+                    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-muted">
+                      <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                  {/* Au téléphone, l'en-tête garde son titre entier : la version se lit ici. */}
+                  <div className="px-4 py-2.5 md:hidden">
+                    <HudVersion />
+                  </div>
                   <button data-logout onClick={() => void logout()} className="block min-h-12 w-full px-4 py-2.5 text-left text-sm font-medium text-bad hover:bg-hover">
                     Se déconnecter de cet appareil
                   </button>
@@ -1377,7 +1377,7 @@ export function ImportSheet() {
             <h2 className="text-base font-semibold tracking-tight">Importer des sessions</h2>
             <p className="text-xs text-muted">Récupère tes conversations existantes dans HUD sans toucher aux applications d'origine.</p>
           </div>
-          <button onClick={() => set({ sheet: null })} aria-label="Fermer" className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
+          <button onClick={() => set({ sheet: null })} aria-label="Fermer" className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
               <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
@@ -1415,7 +1415,7 @@ export function ImportSheet() {
                     {claudeLook.cliSessions ? ` · dont ${claudeLook.cliSessions} session${claudeLook.cliSessions > 1 ? "s" : ""} CLI (terminal / tmux)` : ""}.
                   </p>
                   <p className="text-xs leading-relaxed text-muted">
-                    Reprend le rangement exact de l'app Claude Desktop (sections, sessions gardées en haut, sessions actives). Leur historique est relu directement depuis le disque en arrière-plan.
+                    Reprend le rangement exact de l'app Claude Desktop (sections, sessions épinglées, sessions actives). Leur historique est relu directement depuis le disque en arrière-plan.
                   </p>
                   <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-ink/85">
                     <input
@@ -1635,11 +1635,11 @@ export function DefautsAgents() {
         />
       </Row>
       <Row
-        label="Ouvrir automatiquement les fichiers écrits"
+        label="Ouvrir automatiquement les fichiers modifiés"
         hint="Afficher dans le panneau latéral une page ou un document dès que l'agent l'écrit"
       >
         <Toggle
-          label="Ouvrir automatiquement les fichiers écrits"
+          label="Ouvrir automatiquement les fichiers modifiés"
           on={agentPrefs.autoOpenFiles}
           onChange={() => void saveAgentPrefs({ autoOpenFiles: !agentPrefs.autoOpenFiles })}
         />
@@ -1659,7 +1659,7 @@ export function DefautsAgents() {
       </Row>
       <Row
         label="Archiver les sessions inactives"
-        hint="Archive automatiquement les sessions au repos, sauf celles gardées en haut, après la durée choisie"
+        hint="Archive automatiquement les sessions au repos, sauf les épinglées, après la durée choisie"
       >
         <Select
           aria-label="Archiver les sessions inactives"

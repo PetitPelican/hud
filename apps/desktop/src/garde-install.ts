@@ -4,6 +4,7 @@
 // par une réinstallation ; ce contrôle bloque désormais en dur, sauf `--force`.
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { pluriel } from "../../../packages/protocol/src/mots.ts";
 
 export type SessionActive = {
   id: string;
@@ -115,7 +116,7 @@ export async function verifierRepos(opts: {
     ok: false,
     actives,
     message:
-      `installation refusée : ${actives.length} session(s) HUD ne sont pas au repos :\n${detail}\n\n` +
+      `installation refusée : ${pluriel(actives.length, "session")} HUD ${actives.length > 1 ? "ne sont pas" : "n'est pas"} au repos :\n${detail}\n\n` +
       `Termine ou réponds à ces sessions avant de réinstaller HUD (ou passe --force avec l'accord explicite de l'humain).`,
   };
 }

@@ -197,7 +197,7 @@ export function PlusMenu({
         aria-label="Ajouter du contexte ou une action"
         aria-haspopup="menu"
         aria-expanded={Boolean(at)}
-        title="Ajouter fichiers, dossier, @ mention, commandes, connecteurs… (Ctrl+U pour fichiers)"
+        title="Ajouter fichiers, dossier, @ mention, commandes, services branchés… (Ctrl+U pour fichiers)"
         className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink hover:bg-hover ${at ? "bg-hover" : ""}`}
       >
         <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden className={`transition-transform ${at ? "rotate-45" : ""}`}>
@@ -280,7 +280,7 @@ export function PlusMenu({
                   <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.35" />
                   <path d="M6.4 11.2 9.6 4.8" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
                 </svg>
-                <span className="min-w-0 flex-1 truncate">Commandes slash</span>
+                <span className="min-w-0 flex-1 truncate">Commandes</span>
                 {session.commands.length > 0 && <span className="shrink-0 text-2xs text-muted tabular-nums">{session.commands.length}</span>}
                 <Chevron />
               </button>
@@ -301,7 +301,7 @@ export function PlusMenu({
                 <rect x="9" y="9" width="4.8" height="4.8" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
                 <path d="M7 4.6h2.2a2.2 2.2 0 0 1 2.2 2.2V9M4.6 7v2.2a2.2 2.2 0 0 0 2.2 2.2H9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
               </svg>
-              <span className="min-w-0 flex-1 truncate">Connecteurs</span>
+              <span className="min-w-0 flex-1 truncate">Services branchés</span>
               {totalConnectors !== null && <span className="shrink-0 text-2xs text-muted tabular-nums">{totalConnectors}</span>}
               <Chevron />
             </button>
@@ -317,7 +317,7 @@ export function PlusMenu({
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-muted">
                 <path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <span className="min-w-0 flex-1 truncate">Plug-ins</span>
+              <span className="min-w-0 flex-1 truncate">Extensions</span>
               {totalPlugins !== null && <span className="shrink-0 text-2xs text-muted tabular-nums">{totalPlugins}</span>}
               <Chevron />
             </button>
@@ -448,13 +448,13 @@ export function PlusMenu({
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Rechercher un connecteur…"
-                    aria-label="Rechercher un connecteur"
+                    placeholder="Rechercher un service branché…"
+                    aria-label="Rechercher un service branché"
                     className="mb-1.5 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
                   />
                   <div className="min-h-0 overflow-x-hidden overflow-y-auto">
                     {!extras ? (
-                      <p className="px-2.5 py-2 text-xs text-muted">Lecture des connecteurs…</p>
+                      <p className="px-2.5 py-2 text-xs text-muted">Lecture des services branchés…</p>
                     ) : activeConnectors.length === 0 ? (
                       <p className="px-2.5 py-2 text-xs text-muted">Aucun serveur MCP configuré.</p>
                     ) : (
@@ -463,7 +463,7 @@ export function PlusMenu({
                           key={c.provider + c.scope + c.name}
                           type="button"
                           onClick={() => {
-                            onInsertText(`Utilise le connecteur MCP ${c.name} : `);
+                            onInsertText(`Utilise le service branché ${c.name} : `);
                             close();
                           }}
                           className={ROW + " py-1.5"}
@@ -497,7 +497,7 @@ export function PlusMenu({
                       }}
                       className={ROW + " py-1.5 text-xs text-muted"}
                     >
-                      <span className="flex-1">Gérer les connecteurs</span>
+                      <span className="flex-1">Gérer les services branchés</span>
                       <span aria-hidden>↗</span>
                     </button>
                   </div>
@@ -509,15 +509,15 @@ export function PlusMenu({
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Rechercher des plug-ins…"
-                    aria-label="Rechercher des plug-ins"
+                    placeholder="Rechercher des extensions…"
+                    aria-label="Rechercher des extensions"
                     className="mb-1.5 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:border-muted/50 focus:outline-none"
                   />
                   <div className="min-h-0 overflow-x-hidden overflow-y-auto">
                     {!extras ? (
-                      <p className="px-2.5 py-2 text-xs text-muted">Lecture des plug-ins…</p>
+                      <p className="px-2.5 py-2 text-xs text-muted">Lecture des extensions…</p>
                     ) : activePlugins.length === 0 ? (
-                      <p className="px-2.5 py-2 text-xs text-muted">Aucun plug-in détecté.</p>
+                      <p className="px-2.5 py-2 text-xs text-muted">Aucune extension détectée.</p>
                     ) : (
                       activePlugins.map((p) => (
                         <div key={p.provider + p.id} className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-hover">
@@ -535,7 +535,7 @@ export function PlusMenu({
                             aria-label={`Activer ${p.name}`}
                             disabled={busyPlug === p.id}
                             onClick={() => void flipPlugin(p.id, !p.enabled)}
-                            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ${p.enabled ? "bg-live" : "bg-line"}`}
+                            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ${p.enabled ? "bg-accent" : "bg-muted/45"}`}
                           >
                             <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[left] ${p.enabled ? "left-[1.125rem]" : "left-0.5"}`} />
                           </button>
@@ -553,7 +553,7 @@ export function PlusMenu({
                       }}
                       className={ROW + " py-1.5 text-xs text-muted"}
                     >
-                      <span className="flex-1">Gérer les plug-ins</span>
+                      <span className="flex-1">Gérer les extensions</span>
                       <span aria-hidden>↗</span>
                     </button>
                   </div>

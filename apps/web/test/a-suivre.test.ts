@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { attendHumain, avancer, avecVides, etatsTenus, finTenue, ordreSuivi, origine, repliSuivi, SOURIS_CALME_MS, TENUE_MAX_MS, TRAVAIL_MS, type Etat, type Suivi } from "../src/lib/a-suivre.ts";
-import type { Seen } from "../src/lib/seen.ts";
+import { signeAgent } from "../src/lib/groups.ts";
+import { see, type Seen } from "../src/lib/seen.ts";
 import type { SessionSummary } from "../../../packages/protocol/src/index.ts";
 
 const s = (id: string, status: SessionSummary["status"], patch: Partial<SessionSummary> = {}): SessionSummary =>
@@ -107,4 +108,18 @@ test("la souris sur la liste la retient le temps d'un clic, jamais assez pour ca
 test("la pastille compte ceux qui attendent l'humain, jamais ceux qui travaillent", () => {
   const etats: Etat[] = ["question", "accord", "erreur", "fini", "travail", "travail"];
   assert.deepEqual(etats.map(attendHumain), [true, true, true, true, false, false]);
+});
+
+test("un compactage lancé par HUD ne fait ni monter l'agent, ni redevenir « à relire »", () => {
+  const compacte = s("c", "running", { compactage: true });
+  const lu: Seen = { c: "idle" };
+  assert.deepEqual(pas(null, [compacte], lu).suivi.etats, {});
+  assert.deepEqual(pas(vide, [compacte], lu, [], T + 60_000).suivi, vide);
+  assert.equal(see(lu, [compacte], []), lu, "il n'est pas vu au travail");
+  assert.deepEqual(pas(vide, [s("c", "idle")], see(lu, [s("c", "idle")], [])).suivi.etats, {}, "fini : rien de neuf");
+  // Un travail pas encore lu le reste pendant ce ménage ; un vrai tour, lui, monte.
+  const neuf: Seen = { c: "new" };
+  assert.deepEqual(pas(vide, [compacte], see(neuf, [compacte], [])).suivi.etats, { c: "fini" });
+  assert.deepEqual(pas(null, [s("c", "running")], lu).suivi.etats, { c: "travail" });
+  assert.equal(signeAgent(compacte, false), null);
 });

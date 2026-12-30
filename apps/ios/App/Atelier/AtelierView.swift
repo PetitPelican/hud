@@ -189,7 +189,7 @@ struct AtelierHome: View {
                 AgentsSettings()
             }
 
-            row(symbol: "puzzlepiece.extension", title: "Connecteurs et plug-ins", subtitle: "Extensions branchées aux agents") {
+            row(symbol: "puzzlepiece.extension", title: "Services branchés et extensions", subtitle: "Ce que tes agents peuvent utiliser") {
                 EmptyView()
             } destination: {
                 ExtrasSettings()

@@ -1,7 +1,7 @@
 // Un poste distant qui ne s'ouvre pas : la cause, et ses mots.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { direPoste, lireCause } from "../src/lib/poste.ts";
+import { direPoste, direReseau, lireCause, pointPoste } from "../src/lib/poste.ts";
 
 test("la cause vient du code du service ; un code inconnu n'est pas deviné", () => {
   assert.equal(lireCause("acces"), "acces");
@@ -19,8 +19,28 @@ test("chaque cause nomme le poste et dit quoi faire", () => {
 
 test("les trois causes du réseau privé disent le geste qui les règle", () => {
   for (const c of ["reseau-eteint", "hors-ligne", "non-publie"] as const) assert.equal(lireCause(c), c);
-  assert.match(direPoste("reseau-eteint", "Bureau").texte, /allume-le dans Réglages, Accès distant/);
+  assert.match(direPoste("reseau-eteint", "Bureau").texte, /Bureau se joint par ce réseau/);
   assert.match(direPoste("hors-ligne", "Bureau").titre, /Bureau est hors ligne/);
   assert.match(direPoste("hors-ligne", "Bureau").texte, /Allume ce poste/);
   assert.match(direPoste("non-publie", "Bureau").texte, /tailscale serve --bg 4400/);
+});
+
+test("réseau privé : le titre dit l'état du moment, et chaque état son geste", () => {
+  const dire = (phase: string, plus = {}) => direReseau({ plateforme: "windows", portHud: 4400, phase, ...plus } as Parameters<typeof direReseau>[0], "Bureau");
+  assert.deepEqual([dire("eteint").titre, dire("eteint").geste], ["Bureau est sur ton réseau privé", "relier"]);
+  assert.match(dire("telechargement", { progres: 0.839 }).texte, /83\u00a0%/);
+  for (const p of ["telechargement", "verification", "demarrage", "lien", "approbation"]) assert.equal(dire(p).geste, "annuler", p);
+  assert.deepEqual([dire("erreur", { message: "signature refusée" }).texte, dire("erreur").geste], ["Signature refusée.", "reessayer"]);
+  assert.equal(dire("relie").titre, "Réseau privé relié");
+});
+
+test("le point du poste : gris éteint, ambre en connexion, rouge après un échec seulement", () => {
+  const eteint = { etat: "refus", cause: "reseau-eteint", detail: "" } as const;
+  assert.equal(pointPoste(eteint, null), "eteint");
+  assert.equal(pointPoste(eteint, "eteint"), "eteint");
+  assert.equal(pointPoste(eteint, "lien"), "connexion");
+  assert.equal(pointPoste(eteint, "relie"), "echec");
+  assert.equal(pointPoste(eteint, "erreur"), "echec");
+  assert.equal(pointPoste({ etat: "refus", cause: "injoignable", detail: "" }, "relie"), "echec");
+  assert.equal(pointPoste({ etat: "connexion" }, null), "ouverture");
 });

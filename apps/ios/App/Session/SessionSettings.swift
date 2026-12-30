@@ -186,7 +186,7 @@ struct SessionRemoteView: View {
     @State private var sending = false
 
     var body: some View {
-        CompactSheet(title: "Remote Control", horizontalPadding: 16) {
+        CompactSheet(title: "Accès à distance", horizontalPadding: 16) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Rend cette session pilotable depuis l'app Claude. La demande part à l'agent comme un message.")
                     .font(.subheadline)

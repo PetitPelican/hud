@@ -50,7 +50,7 @@ export function ouvrirPage(entree: Entree, agent?: Parameters<ReturnType<typeof 
 /** Le retour à la page d'où l'on vient : au-dessus du titre sur PC, dans la barre au téléphone. */
 export function Retour({ vers, nom, onClick, className = "" }: { vers: Entree; nom?: string; onClick?: () => void; className?: string }) {
   return (
-    <button type="button" onClick={onClick ?? (() => ouvrirPage(vers))} className={`-ml-1 inline-flex min-w-0 items-center gap-1 text-[13px] text-muted hover:text-ink max-md:min-h-11 max-md:text-[15px] max-md:text-accent-text ${className}`}>
+    <button type="button" onClick={onClick ?? (() => ouvrirPage(vers))} className={`-ml-1 inline-flex min-h-6 min-w-0 items-center gap-1 text-[13px] text-muted hover:text-ink max-md:min-h-11 max-md:text-[15px] max-md:text-accent-text ${className}`}>
       <Chevron retour />
       <span className="truncate">{nom ?? PAGES[vers].titre}</span>
     </button>

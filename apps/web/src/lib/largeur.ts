@@ -23,3 +23,9 @@ export function lisLargeur(gardee: string | null): number | null {
   const n = Number(gardee);
   return Number.isFinite(n) && n >= LARGEUR_MIN ? Math.round(n) : null;
 }
+
+/** Des éléments d'une rangée qui passe à la ligne : vrai quand l'un commence sous la fin d'un autre. Un élément masqué ne compte pas. */
+export function surPlusieursRangs(elements: Iterable<{ getBoundingClientRect: () => { top: number; bottom: number; height: number } }>): boolean {
+  const boites = Array.from(elements, (e) => e.getBoundingClientRect()).filter((b) => b.height > 0);
+  return boites.length > 1 && Math.max(...boites.map((b) => b.top)) >= Math.min(...boites.map((b) => b.bottom));
+}

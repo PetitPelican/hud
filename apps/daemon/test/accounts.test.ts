@@ -1,6 +1,6 @@
 // Les comptes des agents : l'état et la connexion, depuis l'écran, sans terminal.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -13,8 +13,8 @@ const FAKE = join(import.meta.dirname, "fake-agent.mjs");
 const dir = mkdtempSync(join(tmpdir(), "cockpit-comptes-"));
 /** Une connexion laissée en attente par un essai qui échoue garderait son faux agent, et ce processus, vivants. */
 const ouverts: Accounts[] = [];
-after(() => {
-  for (const a of ouverts) a.close();
+after(async () => {
+  await Promise.all(ouverts.map((a) => a.close()));
   rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 let n = 0;
@@ -235,6 +235,27 @@ test("OpenCode : se déconnecter ne touche qu'à lui, jamais au compte Claude", 
   assert.equal(s.connected, false);
   assert.equal(existsSync(f), false);
   assert.equal(existsSync(claude), true, "le compte Claude reste connecté");
+});
+
+test("fermé pendant un relevé : ce qu'il a lancé est arrêté quand il rend la main, et plus rien ne part", async () => {
+  const la = mkdtempSync(join(tmpdir(), "cockpit-releve-"));
+  // Sourd : ni réponse, ni fin quand son entrée se ferme.
+  const sourd = (nom: string) => () => ({
+    ok: true as const,
+    cmd: { command: process.execPath, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(join(la, nom))}, String(process.pid)); setInterval(() => {}, 1000)`, "--"], env: { ...process.env } },
+  });
+  const dossier = join(la, "comptes");
+  const a = new Accounts({ claude: absent, antigravity: sourd("agy"), opencode: sourd("opencode"), dir: dossier });
+  ouverts.push(a);
+  const releve = a.list();
+  await until(async () => ["agy", "opencode"].every((f) => existsSync(join(la, f)) && readFileSync(join(la, f), "utf8") !== ""));
+  const pids = ["agy", "opencode"].map((f) => Number(readFileSync(join(la, f), "utf8")));
+  await a.close();
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  rmSync(la, { recursive: true });
+  assert.deepEqual((await releve).map((s) => s.connected), [null, null, null]);
+  assert.equal((await a.check("antigravity")).connected, null);
+  assert.equal(existsSync(la), false);
 });
 
 test("par le service : jeton exigé, agent inconnu refusé, code transmis", async () => {

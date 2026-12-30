@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { couleurContexte, fenetre, partContexte, vueContexte } from "../src/lib/contexte.ts";
+import { couleurContexte, fenetre, lireReleve, partContexte, vueContexte } from "../src/lib/contexte.ts";
 import type { ContextBreakdown, ContextCategory } from "../../../packages/protocol/src/index.ts";
 
 const cat = (id: string, tokens: number, role: ContextCategory["role"] = "used"): ContextCategory => ({ id, label: id, tokens, percent: 0, role });
@@ -48,4 +48,15 @@ test("la couleur va du jaune à l'orange puis au rouge", () => {
   assert.equal(couleurContexte(50), "color-mix(in oklab, var(--ctx-orange) 50%, var(--ctx-jaune))");
   assert.equal(couleurContexte(65), "color-mix(in oklab, var(--ctx-rouge) 0%, var(--ctx-orange))");
   assert.equal(couleurContexte(95), "color-mix(in oklab, var(--ctx-rouge) 100%, var(--ctx-orange))");
+});
+
+test("un relevé mal formé se dit, sans nom de champ, au lieu d'arriver à l'écran", () => {
+  assert.deepEqual(lireReleve(releve), releve);
+  assert.throws(() => lireReleve({ ...releve, categories: undefined }), /^Error: Une partie du relevé n'a pas pu être lue\.$/);
+  assert.throws(() => lireReleve({ error: "panne" }), /n'a pas pu être lue/);
+});
+
+test("sans volume en direct, le relevé détaillé donne le même chiffre à l'anneau, au Suivi et au panneau", () => {
+  assert.equal(vueContexte(releve, null, null).pct, 35);
+  assert.equal(vueContexte(null, null, null).pct, null);
 });

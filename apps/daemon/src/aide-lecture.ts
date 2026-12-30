@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Proposition } from "../../../packages/protocol/src/aide.ts";
+import { ordonnerGuide } from "../../../packages/protocol/src/guide.ts";
 
 /** Embarqué avec le service : le même chemin depuis le dépôt et depuis l'application construite. */
 export const DOSSIER_GUIDE = join(import.meta.dirname, "..", "..", "..", "packages", "guide");
@@ -17,9 +18,8 @@ export function lireGuide(dossier: string = DOSSIER_GUIDE): Guide {
   const brut = lire(join("aide", "agent.md"));
   const coupe = brut.indexOf("\n---\n");
   if (coupe < 0) throw new Error("le rôle de l'aide n'a pas sa ligne « --- »");
-  const pages = readdirSync(dossier)
-    .filter((f) => /^\d\d-.*\.md$/.test(f))
-    .sort()
+  const fichiers = readdirSync(dossier).filter((f) => /^\d\d-.*\.md$/.test(f));
+  const pages = ordonnerGuide(lire("README.md"), fichiers)
     .map((f) => {
       const texte = lire(f).trim();
       const titre = /^# (.+)$/m.exec(texte)?.[1]?.trim();
@@ -157,6 +157,6 @@ export function lireReponse(brut: string, guide: Guide, profils: string[]): { te
     return "";
   });
   texte = texte.replace(/\n{3,}/g, "\n\n").trim();
-  if (!texte && blocs && !proposition) texte = "La proposition d'agent n'a pas pu être lue. Demande à l'aide de la redonner.";
+  if (!texte && blocs && !proposition) texte = "La proposition d'agent n'a pas pu être lue. Demande-la de nouveau.";
   return { texte, proposition, guide: page, montrer };
 }

@@ -413,6 +413,11 @@ export class Store {
     return Number(this.db.prepare("UPDATE sessions SET effort_seen = ? WHERE id = ? AND effort_seen IS NOT ?").run(effort, id, effort).changes) > 0;
   }
 
+  /** Rend sa date à une session que HUD a fait bouger de lui-même : elle ne remonte pas dans la liste. */
+  remettreDate(id: string, at: number): void {
+    this.db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(at, id);
+  }
+
   /** Lue jusqu'au dernier événement, sans toucher `updated_at`. Rend vrai s'il y avait du nouveau à noter. */
   setReadSeq(id: string): boolean {
     return Number(this.db.prepare("UPDATE sessions SET read_seq = last_seq WHERE id = ? AND read_seq IS NOT last_seq").run(id).changes) > 0;
@@ -567,7 +572,7 @@ export class Store {
   sawClientId(sessionId: string, clientId: string): boolean {
     return Boolean(
       this.db
-        .prepare("SELECT 1 FROM events WHERE session_id = ? AND type IN ('user_message', 'message_queued') AND json_extract(payload, '$.clientId') = ? LIMIT 1")
+        .prepare("SELECT 1 FROM events WHERE session_id = ? AND type IN ('user_message', 'message_queued', 'history') AND json_extract(payload, '$.clientId') = ? LIMIT 1")
         .get(sessionId, clientId),
     );
   }
@@ -583,6 +588,33 @@ export class Store {
       else open.delete(p.requestId);
     }
     return [...open].map(([requestId, questions]) => ({ requestId, questions }));
+  }
+
+  /** Une question répondue et sa réponse, telles que gardées ; `null` si elle n'a pas de réponse. `partie` : l'agent l'a reçue. */
+  reponse(sessionId: string, requestId: string): { questions: unknown; answers: unknown; partie: boolean } | null {
+    let questions: unknown = null;
+    let answers: unknown = null;
+    let partie = false;
+    const lignes = this.db
+      .prepare("SELECT type, payload FROM events WHERE session_id = ? AND ((type IN ('question_request', 'question_resolved') AND instr(payload, ?)) OR type = 'user_message' OR (type = 'turn_complete' AND instr(payload, 'cancelled_unsent'))) ORDER BY seq")
+      .all(sessionId, requestId) as { type: string; payload: string }[];
+    let dernier: unknown;
+    for (const r of lignes) {
+      const p = JSON.parse(r.payload);
+      if (r.type === "user_message") {
+        dernier = p.repond;
+        if (p.repond === requestId) partie = true;
+        continue;
+      }
+      if (r.type === "turn_complete") {
+        if (dernier === requestId) partie = false; // interrompue avant le départ : l'agent ne l'a pas lue
+        continue;
+      }
+      if (p.requestId !== requestId) continue;
+      if (r.type === "question_request") questions = p.questions;
+      else answers = p.outcome === "answered" ? (p.answers ?? null) : null;
+    }
+    return questions && answers ? { questions, answers, partie } : null;
   }
 
   /** Les demandes d'autorisation d'une session qui attendent encore. */
@@ -632,8 +664,9 @@ export class Store {
 
   /** Ce qui a arrêté la session, si la dernière chose qu'elle a dite ou reçue est une erreur. */
   halted(sessionId: string): "error" | "limit" | undefined {
+    // Une conversation vidée n'est plus arrêtée par ce qui la précède.
     const last = this.db
-      .prepare("SELECT type, payload FROM events WHERE session_id = ? AND type IN ('user_message', 'assistant_text_delta', 'tool_use_start', 'error') ORDER BY seq DESC LIMIT 1")
+      .prepare("SELECT type, payload FROM events WHERE session_id = ? AND (type IN ('user_message', 'assistant_text_delta', 'tool_use_start', 'error') OR (type = 'history' AND json_extract(payload, '$.videe') = 1)) AND json_extract(payload, '$.enCours') IS NULL ORDER BY seq DESC LIMIT 1")
       .get(sessionId) as { type: string; payload: string } | undefined;
     if (last?.type !== "error") return undefined;
     const msg = String(JSON.parse(last.payload).message ?? "");
@@ -679,16 +712,16 @@ export class Store {
    * l'ordre du dernier réarrangement, et si elle était en pause. Relue au démarrage (audit du CTO, 22/12).
    * `ancienUnParUn` : la file était sous l'ancien interrupteur « un par tour » ; ses messages sont rendus décochés.
    */
-  queueState(sessionId: string): { items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown; info?: true; muet?: true; answer?: true; seul?: true }[]; paused: boolean; ancienUnParUn: boolean } {
+  queueState(sessionId: string): { items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown; info?: true; muet?: true; answer?: true; repond?: string; seul?: true }[]; paused: boolean; ancienUnParUn: boolean } {
     const rows = this.db
       .prepare("SELECT type, payload FROM events WHERE session_id = ? AND type IN ('message_queued', 'message_unqueued', 'queue_updated') ORDER BY seq")
       .all(sessionId) as { type: string; payload: string }[];
-    let items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown; info?: true; muet?: true; answer?: true; seul?: true }[] = [];
+    let items: { queueId: string; text: string; attachments?: unknown[]; from?: unknown; info?: true; muet?: true; answer?: true; repond?: string; seul?: true }[] = [];
     let paused = false;
     let ancienUnParUn = false;
     for (const r of rows) {
       const p = JSON.parse(r.payload);
-      if (r.type === "message_queued") items.push({ queueId: p.queueId, text: p.text ?? "", ...(p.attachments ? { attachments: p.attachments } : {}), ...(p.from ? { from: p.from } : {}), ...(p.info === true ? { info: true as const } : {}), ...(p.muet === true ? { muet: true as const } : {}), ...(p.answer === true ? { answer: true as const } : {}) });
+      if (r.type === "message_queued") items.push({ queueId: p.queueId, text: p.text ?? "", ...(p.attachments ? { attachments: p.attachments } : {}), ...(p.from ? { from: p.from } : {}), ...(p.info === true ? { info: true as const } : {}), ...(p.muet === true ? { muet: true as const } : {}), ...(p.answer === true ? { answer: true as const } : {}), ...(typeof p.repond === "string" ? { repond: p.repond } : {}) });
       else if (r.type === "message_unqueued") items = items.filter((i) => i.queueId !== p.queueId);
       else {
         paused = Boolean(p.paused);
@@ -734,6 +767,26 @@ export class Store {
       .all() as { id: string; provider: ProviderId }[];
     this.db.prepare("UPDATE sessions SET status = 'idle' WHERE status IN ('running', 'waiting_permission')").run();
     return coupees;
+  }
+
+  /** Le rang du dernier repère « conversation vidée » ; 0 : jamais vidée. */
+  dernierVidage(id: string): number {
+    const r = this.db.prepare("SELECT seq FROM events WHERE session_id = ? AND type = 'history' AND json_extract(payload, '$.videe') = 1 ORDER BY seq DESC LIMIT 1").get(id) as { seq: number } | undefined;
+    return r ? Number(r.seq) : 0;
+  }
+
+  /** Quelque chose s'est-il dit après ce rang ? Les avis du service n'en sont pas. */
+  aParleDepuis(id: string, seq: number): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM events WHERE session_id = ? AND seq > ? AND (type IN ('user_message', 'assistant_text_delta') OR (type = 'history' AND json_extract(payload, '$.role') != 'notice')) LIMIT 1")
+        .get(id, seq),
+    );
+  }
+
+  /** L'agent a-t-il répondu ou agi après ce rang ? Sans cela, son moteur n'a peut-être rien gardé de sa conversation. */
+  aReponduDepuis(id: string, seq: number): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM events WHERE session_id = ? AND seq > ? AND type IN ('assistant_text_delta', 'tool_use_start', 'turn_complete') LIMIT 1").get(id, seq));
   }
 
   /** L'agent a-t-il mené un tour jusqu'à sa fin ? Un départ interrompu ou un tour coupé par un arrêt n'en est pas un. */

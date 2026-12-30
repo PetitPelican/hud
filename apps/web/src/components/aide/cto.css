@@ -1,0 +1,63 @@
+/* « Avant de commencer » et le CTO de départ (maquettes de Designer). Jetons de HUD seulement. */
+@layer components {
+.av { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 16px 28px 32px; }
+.av::before, .av::after { content: ""; flex: 1; }
+.av-co, .av-pied { width: 100%; max-width: 940px; margin: 0 auto; }
+.av h1 { font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -.02em; }
+.av h2 { font-size: 15px; line-height: 21px; font-weight: 600; }
+.av ul, .av ol { list-style: none; padding: 0; }
+.av b { display: block; font-weight: 500; }
+.av-deux { display: grid; grid-template-columns: 471fr 421fr; gap: 48px; margin-top: 36px; }
+.av-li { margin-top: 12px !important; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
+.av-li li { display: flex; align-items: center; gap: 16px; padding: 13px 16px; } .av-li li + li { border-top: 1px solid var(--line); }
+.av-li li > div { flex: 1; min-width: 0; } .av-li b { font-size: 15px; line-height: 21px; }
+.av-li .d { flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); } .av-li .d svg { color: var(--ok); }
+.av .av-li a { text-decoration: underline; text-underline-offset: 3px; } .av-li a:hover { color: var(--ink); }
+.av-ha { margin-top: 14px !important; display: grid; gap: 21px; font-size: 16px; line-height: 23px; }
+.av-ha li { display: flex; gap: 0; } .av-ha i { flex: none; width: 26px; font-style: normal; font-weight: 500; color: var(--accent-text); }
+.av-pr { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
+.av-pr ul { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 12px; }
+.av-pr small { font-size: 14px; line-height: 21px; }
+.av-pied { display: flex; align-items: center; gap: 20px; margin-top: 28px; }
+.av .av-pied button { flex: none; height: 40px; padding: 0 20px; border-radius: 20px; background: var(--ink); color: var(--bg); font-weight: 500; } .av .av-pied button:hover { opacity: .9; }
+.av-ph { color: var(--muted); } .av-tel { display: none; }
+@media (max-width: 1100px) and (min-width: 768px) { .av-deux { gap: 36px; margin-top: 24px; } .av-ha { gap: 17px; } .av-pr { margin-top: 22px; padding-top: 20px; } .av-pied { margin-top: 22px; } }
+@media (max-width: 767px) {
+ .av { padding: 0; overflow: hidden; } .av::before, .av::after { display: none; }
+ .av-co { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 28px; }
+ .av h1 { font-size: 26px; line-height: 32px; } .av-deux { grid-template-columns: minmax(0, 1fr); gap: 36px; margin-top: 24px; }
+ .av-li li { padding: 12px 14px; gap: 12px; } .av-li a { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; }
+ .av-tel { display: block; margin-top: 12px !important; } .av-ord { display: none; }
+ .av-pr { margin-top: 36px; padding-top: 0; border: 0; } .av-pr ul { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+ .av-pied { margin: 0; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); } .av .av-pied button { width: 100%; height: 48px; border-radius: 24px; text-align: center; }
+}
+/* L'accueil dans la conversation du CTO */
+.ct-co { flex: 1; min-height: 0; overflow-y: auto; display: flex; padding: 24px 16px; }
+.ct-in { width: 100%; max-width: 600px; margin: auto; }
+.ct-in > h2 { font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
+.ct-in > .ch { margin-top: 8px; max-width: 56ch; font-size: 16px; line-height: 25px; color: var(--muted); }
+.ct-in > h3 { margin-top: 28px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.ct-de { margin-top: 8px !important; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); overflow: hidden; }
+.ct-de li + li { border-top: 1px solid var(--line); }
+.ad .ct-de button { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 12px 16px; font-size: 15px; line-height: 22px; } .ad .ct-de button:hover { background: var(--hover); } .ad .ct-de button:focus-visible { outline-offset: -2px; border-radius: 13px; }
+.ct-de i { flex: none; width: 26px; font-style: normal; font-weight: 500; color: var(--accent-text); } .ct-de button > span { flex: 1; min-width: 0; } .ct-de .f { color: var(--muted); }
+.ct-de em { flex: none; margin-left: 16px; font-style: normal; font-size: 13px; color: var(--muted); } .ct-de .ok, .ct-ca .ok { color: var(--ok); } .ct-ca .ko { color: var(--bad); }
+.ct-av { display: flex; gap: 10px; margin-top: 14px !important; max-width: 52ch; color: var(--muted); } .ct-av svg { margin-top: 3px; color: var(--accent-text); }
+.ct-ha { margin-top: 20px; }
+/* La carte du harnais, dans le fil */
+.ct-ca { display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); } .ct-ca > svg, .ct-ca > span { flex: none; margin-top: 3px; color: var(--muted); }
+.ct-ca > div { flex: 1; min-width: 0; } .ct-ca b { display: block; font-size: 15px; line-height: 21px; font-weight: 500; } .ct-ca p { max-width: 64ch; color: var(--muted); text-wrap: pretty; } .ct-ca p.ad-rate { margin-top: 6px; color: var(--bad); } .ct-ca p.ct-cause { margin-top: 6px; color: var(--ink); overflow-wrap: anywhere; }
+.ct-ca > .ct-g { flex: none; display: flex; align-items: center; gap: 8px; }
+.ct-ca .tourne { animation: ct-tour 1s linear infinite; } @keyframes ct-tour { to { transform: rotate(360deg); } }
+@media (max-width: 767px) { .ct-in > h2 { font-size: 24px; line-height: 32px; } .ct-de .e { display: none; } .ct-ca { flex-wrap: wrap; } .ct-ca:has(.ct-g) { padding-bottom: 10px; } .ct-ca > .ct-g { width: 100%; flex-direction: column-reverse; align-items: stretch; gap: 4px; } .ct-g .ad-cr { width: 100%; } .ct-ca > div:not(.ct-g) { flex-basis: calc(100% - 40px); } }
+/* « Installer le harnais » (forme de Designer) */
+@media (max-width: 1100px) and (min-width: 768px) { .av-li li { padding-block: 10px; } .av { padding-block: 12px 20px; } }
+.av .hb-i { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; font-weight: 500; color: var(--ink); background: var(--bg); } .av .hb-i:hover { background: var(--hover); }
+.av-li .d .tourne { color: var(--muted); animation: ct-tour 1s linear infinite; }
+.ad .hb-x { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -13px; padding: 0; }
+.ct-ca p.hb-m { margin-top: 6px; color: var(--ink); } .ad .hb-m a { text-decoration: underline; text-underline-offset: 3px; } .hb-n { white-space: nowrap; }
+.ct-ca > .ct-g { align-self: center; } .ct-in > .hb-h { margin-top: 20px; } .hb-f { margin-top: 20px; }
+.hb-e { margin-top: 24px; font-size: 15px; line-height: 22px; } .hb-s { margin-top: 14px; padding-left: 4px; font-size: 14px; line-height: 21px; color: var(--muted); }
+@media (max-width: 767px) { .av .hb-i { height: 44px; } .ct-g .ad-pl { width: 100%; } .ct-ca:has(.ct-g) { padding-bottom: 16px; } .ct-ca > .ct-g { align-self: auto; margin-top: 2px; } .ad .hb-m a { display: inline-flex; align-items: center; min-height: 44px; margin: -11px 0; } }
+@media (prefers-reduced-motion: reduce) { .ct-ca .tourne, .av-li .d .tourne { animation: none; } }
+}

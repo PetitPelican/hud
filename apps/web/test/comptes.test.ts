@@ -66,12 +66,12 @@ test("les jauges sans relevé, sans fenêtre nommée, et au bout", () => {
   assert.equal(epuise(null, T), false);
 });
 
-test("« Gérer les connecteurs » et « Gérer les plug-ins » mènent aux outils, qui les montrent, pas à une page qui ne les a plus", () => {
+test("« Gérer les services branchés » et « Gérer les extensions » mènent aux outils, qui les montrent, pas à une page qui ne les a plus", () => {
   const src = lire("components/PlusMenu.tsx");
   assert.doesNotMatch(src, /sheet: "settings"/);
   assert.equal([...src.matchAll(/atelierEntree: "outils"/g)].length, 2);
   // Chacun ouvre sa sorte : la page range les outils en trois onglets.
-  assert.match(src, /montrer\("services"\)[\s\S]*Gérer les connecteurs[\s\S]*montrer\("extensions"\)[\s\S]*Gérer les plug-ins/);
+  assert.match(src, /montrer\("services"\)[\s\S]*Gérer les services branchés[\s\S]*montrer\("extensions"\)[\s\S]*Gérer les extensions/);
   assert.match(lire("components/AtelierTaches.tsx"), /nom: "Services branchés"[\s\S]*nom: "Extensions"/);
 });
 

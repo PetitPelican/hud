@@ -6,6 +6,9 @@ export type Taille = { w: number; h: number };
 /** Le début le plus proche de `debut` qui tient entre les deux bords ; trop grand pour tenir, il part du premier. */
 export const dansFenetre = (debut: number, taille: number, fenetre: number): number => Math.max(AIR, Math.min(debut, fenetre - AIR - taille));
 
+/** Un menu ouvert au-dessus de son bouton, aligné sur son bord droit : d'où il part pour ne sortir d'aucun côté. */
+export const departAuDessus = (bord: number, largeur: number, fenetre: number): number => dansFenetre(bord - largeur, largeur, fenetre);
+
 /** Un menu sous son bouton, aligné à sa droite ; au-dessus quand le bas manque. */
 export function placeMenu(bouton: Boite, menu: Taille, fenetre: Taille): { left: number; top: number } {
   const dessous = bouton.bottom + 4;

@@ -1,18 +1,29 @@
 // La carte de questions, côté calcul : ce qui est coché ou écrit, et la réponse qui en sort.
-import type { Question, QuestionAnswer } from "../../../../packages/protocol/src/index.ts";
+import type { AnswerInput, Question } from "../../../../packages/protocol/src/index.ts";
 
 export type Draft = { selected: string[]; other: string };
 
-/** Ce qui est coché ou écrit devient la réponse envoyée ; `null` tant qu'une question n'a rien. */
-export function toAnswers(questions: Question[], drafts: Draft[]): QuestionAnswer[] | null {
-  const out: QuestionAnswer[] = [];
+type Jointe = { mimeType: string; data: string; name?: string };
+
+/** Ce qui est coché, écrit ou joint devient la réponse envoyée ; `null` tant qu'une question n'a rien. */
+export function toAnswers(questions: Question[], drafts: Draft[], images: readonly (readonly Jointe[])[] = []): AnswerInput[] | null {
+  const out: AnswerInput[] = [];
   for (let i = 0; i < questions.length; i++) {
     const d = drafts[i] ?? { selected: [], other: "" };
     const other = d.other.trim();
-    if (!d.selected.length && !other) return null;
-    out.push({ selected: d.selected, ...(other ? { other } : {}) });
+    const jointes = (images[i] ?? []).map(({ mimeType, data, name }) => ({ mimeType, data, ...(name ? { name } : {}) }));
+    if (!d.selected.length && !other && !jointes.length) return null;
+    out.push({ selected: d.selected, ...(other ? { other } : {}), ...(jointes.length ? { images: jointes } : {}) });
   }
   return out;
+}
+
+/** Pourquoi la réponse à cette question ne prend pas d'image ; `null` : elle en prend. */
+export function obstacleImages(images: boolean | undefined): string | null {
+  if (images) return null;
+  return images === false
+    ? "Cet agent ne lit pas les images."
+    : "HUD est plus ancien sur ce poste : il ne joint pas encore d'image à une réponse. Envoie-la en message.";
 }
 
 /** Cocher une option : seule pour un choix unique, en plus des autres pour un choix multiple ; recocher décoche. */
@@ -60,8 +71,9 @@ export function parUrgence<T extends Attente & { askedAt?: number; deferAfterMs?
   return [...asks].sort((a, b) => rang(a) - rang(b) || (rang(a) === 0 ? a.askedAt! + a.deferAfterMs! - (b.askedAt! + b.deferAfterMs!) : 0));
 }
 
-/** Une réponse est commencée : une case cochée ou un texte saisi. */
-export const commencee = (ds: readonly Draft[]): boolean => ds.some((d) => d.selected.length > 0 || d.other.trim() !== "");
+/** Une réponse est commencée : une case cochée, un texte saisi ou une image jointe. */
+export const commencee = (ds: readonly Draft[], images: readonly (readonly unknown[])[] = []): boolean =>
+  ds.some((d) => d.selected.length > 0 || d.other.trim() !== "") || images.some((l) => l.length > 0);
 
 /** La question de la carte : celle qu'on a choisie, sinon celle qu'on est en train de remplir, sinon la plus pressée. */
 export function aMontrer<T extends Attente & { requestId: string; askedAt?: number; deferAfterMs?: number }>(asks: readonly T[], choisie: string | null, remplie: (id: string) => boolean): T | undefined {
@@ -85,6 +97,9 @@ export function memeQuestion<T extends { questions: Question[] }>(titre: string,
     }),
   );
 }
+
+/** Les tâches « attend ta réponse » dont la question n'est pas déjà posée : elle ne se montre qu'une fois. */
+export const sansPosees = <L extends { t: string }>(lignes: readonly L[], asks: readonly { questions: Question[] }[]): L[] => lignes.filter((l) => !memeQuestion(l.t, asks));
 
 /** « il y a 48 s », « il y a 18 min », « il y a 1 h », « il y a 3 j ». */
 export function ilYa(quand: number, maintenant: number): string {

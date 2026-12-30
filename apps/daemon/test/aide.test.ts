@@ -18,9 +18,11 @@ const PROFILS = ["dev", "expert", "qa", "ops", "bi"];
 const bloc = (o: unknown) => "```proposition\n" + (typeof o === "string" ? o : JSON.stringify(o)) + "\n```";
 const bonne = { forme: "seul", nom: "Impayés", profil: "Expert", objectif: "Suivre.", premier_message: "Bonjour." };
 
-test("le guide embarqué : dix-sept pages dans l'ordre, et le rôle sans sa notice", () => {
-  assert.equal(guide.pages.length, 17);
-  assert.deepEqual(guide.pages.map((p) => p.id), Array.from({ length: 17 }, (_, i) => String(i + 1).padStart(2, "0")));
+test("le guide embarqué : dix-neuf pages dans l'ordre de son tableau, « Avant de commencer » en tête, le CTO en troisième, et le rôle sans sa notice", () => {
+  assert.equal(guide.pages.length, 19);
+  assert.equal(guide.pages[0]!.titre, "Avant de commencer");
+  const suite = Array.from({ length: 18 }, (_, i) => String(i).padStart(2, "0"));
+  assert.deepEqual(guide.pages.map((p) => p.id), ["00", "01", "18", ...suite.slice(2)]);
   assert.match(guide.role, /^Tu es l'agent d'aide de HUD/);
 });
 
@@ -141,6 +143,8 @@ before(async () => {
   journal = join(dir, "aide.jsonl");
   writeFileSync(join(dir, "compte"), "1");
   process.env.COCKPIT_AGENT_CLAUDE = JSON.stringify([process.execPath, FAKE]);
+  // Les vrais programmes du poste ne sont pas lancés : ni compte réel lu, ni service laissé derrière.
+  process.env.COCKPIT_AGENT_ANTIGRAVITY = process.env.COCKPIT_AGENT_OPENCODE = process.env.COCKPIT_AGENT_CLAUDE;
   process.env.FAKE_AIDE_FILE = journal;
   process.env.FAKE_AUTH_FILE = join(dir, "compte");
   store = new Store(":memory:");
@@ -154,6 +158,8 @@ after(async () => {
   await mgr.shutdown();
   store.close();
   delete process.env.COCKPIT_AGENT_CLAUDE;
+  delete process.env.COCKPIT_AGENT_ANTIGRAVITY;
+  delete process.env.COCKPIT_AGENT_OPENCODE;
   delete process.env.FAKE_AIDE_FILE;
   delete process.env.FAKE_AUTH_FILE;
   rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
@@ -174,7 +180,7 @@ test("au connecteur : aucun outil, aucun réglage, aucun connecteur, un dossier 
   assert.equal(o.env.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
   const consigne: string = meta.systemPrompt;
   assert.ok(consigne.startsWith(guide.role));
-  assert.ok(consigne.indexOf(guide.pages[16]!.texte) < consigne.indexOf("\n\nÉTAT\nHUD "));
+  assert.ok(consigne.indexOf(guide.pages.at(-1)!.texte) < consigne.indexOf("\n\nÉTAT\nHUD "));
   assert.match(consigne, /Comptes : Claude connecté ;/);
   assert.doesNotMatch(consigne.slice(consigne.indexOf("\n\nÉTAT\nHUD ")), /[\\/][\w.-]+[\\/]|jeton|token/i);
   assert.deepEqual(message.params.prompt, [{ type: "text", text: "comment ça marche ?" }]);

@@ -192,7 +192,7 @@ struct RemoteSettings: View {
         Task {
             do {
                 let r = try await client.testRemoteHost(host.id)
-                tests[host.id] = r.ok ? "Connecté à \(r.machine ?? "HUD distant") (\(r.sessionsCount ?? 0) session(s))." : r.error ?? "Connexion impossible."
+                tests[host.id] = r.ok ? "Connecté à \(r.machine ?? "HUD distant") (\(Labels.pluriel(r.sessionsCount ?? 0, "session")))." : r.error ?? "Connexion impossible."
             } catch {
                 tests[host.id] = settingsErrorText(error)
             }
@@ -276,7 +276,7 @@ private struct AntigravityPage: View {
                     if !agy.available {
                         Text(agy.statusText ?? "Antigravity indisponible.").foregroundStyle(Color.muted)
                     } else {
-                        LabeledContent("Remote Control", value: agy.statusText ?? (agy.running ? "Actif" : "Arrêté"))
+                        LabeledContent("Accès à distance", value: agy.statusText ?? (agy.running ? "Actif" : "Arrêté"))
                         LabeledContent("Serveur local", value: agy.serverActive.map { $0 ? "Actif" : "Inactif" } ?? "État non annoncé")
                         TextField("Nom de cette machine (optionnel)", text: $machineName).autocorrectionDisabled()
                         if busy {

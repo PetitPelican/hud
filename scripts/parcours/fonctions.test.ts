@@ -4,8 +4,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { relayToken } from "../../apps/daemon/src/relay.ts";
 import { SCHEMA_VERSION } from "../../apps/daemon/src/benchmarks.ts";
-import { attendre, demarrerHud, ETROIT, jouer, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
+import { attendre, demarrerHud, ETROIT, JETON, jouer, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
 
 let hud: Hud;
 let projet: string;
@@ -23,6 +24,31 @@ const envoyer = async (p: Page, texte: string) => {
 const ouvrirAtelier = async (p: Page) => {
   await p.cliquer("Atelier");
   await p.voir("au travail.");
+};
+/** L'agent montre exprès un fichier à la session, comme son outil le fait. */
+const montrerFichier = async (id: string, nom: string, titre: string) => {
+  writeFileSync(join(projet, nom), `<h1>${titre}</h1>`);
+  const r = await fetch(hud.base + "/api/relay/show", { method: "POST", headers: { authorization: "Bearer " + relayToken(JETON, id), "x-cockpit-session": id, "content-type": "application/json" }, body: JSON.stringify({ path: nom, title: titre }) });
+  assert.equal(r.status, 200, await r.text());
+};
+/** Une session dont la dernière réponse montre ces pages, leurs cartes à l'écran. */
+const aJugerDans = async (p: Page, noms: string[]) => {
+  const url = await session(hud, projet);
+  const id = new URL(url).searchParams.get("session")!;
+  await p.aller(url);
+  await envoyer(p, "bonjour");
+  await libre(p);
+  for (const n of noms) await montrerFichier(id, `${n.toLowerCase()}.html`, n);
+  await attendre("les cartes à juger", () => p.lire<boolean>(`${JSON.stringify(noms)}.every((n) => document.querySelector('[data-fil] [aria-label="Valider ' + n + '"]'))`));
+};
+/** Où est la main : son nom pour un lecteur d'écran, et si le clavier la voit. */
+const main = (p: Page) =>
+  p.lire<{ nom: string; visible: boolean; dansLeFil: boolean }>(`(() => { const e = document.activeElement, c = getComputedStyle(e); return { nom: e.getAttribute('aria-label') || e.textContent.trim(), visible: (c.outlineStyle !== 'none' && parseFloat(c.outlineWidth) > 0) || c.boxShadow !== 'none', dansLeFil: Boolean(e.closest('[data-fil]')) }; })()`);
+const surMain = (p: Page, nom: string) => attendre(`la main sur « ${nom} », visible`, async () => ((m) => m.nom === nom && m.visible && m.dansLeFil)(await main(p)));
+const taper = async (p: Page, key: "Tab" | "Enter" | "Escape", maj = false) => {
+  const o = { key, code: key, windowsVirtualKeyCode: { Tab: 9, Enter: 13, Escape: 27 }[key], modifiers: maj ? 8 : 0 };
+  await p.cdp("Input.dispatchKeyEvent", { type: "keyDown", ...o, ...(key === "Enter" ? { text: "\r" } : {}) });
+  await p.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...o });
 };
 const libre = (p: Page) => attendre("la fin du tour", () => p.lire<boolean>(`![...document.querySelectorAll('[aria-label="Interrompre"]')].some((e) => e.offsetParent)`));
 
@@ -48,6 +74,47 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       assert.ok(!(await p.lire<string>(`${cadre}.getAttribute('sandbox') ?? 'aucun'`)).includes("allow-same-origin"), "la page de l'agent reste isolée de HUD");
       await p.cliquer("Fermer", "aside[aria-label='Fichier ouvert'] button");
       await attendre("l'aperçu fermé", () => p.lire<boolean>(`!document.querySelector('aside[aria-label="Fichier ouvert"]')`));
+    }));
+
+  test(`${ou} : valider ou retoucher ce que l'agent montre, en un seul message`, () =>
+    jouer(hud, `avis ${ou}`, taille, async (p) => {
+      const url = await session(hud, projet);
+      const id = new URL(url).searchParams.get("session")!;
+      const montrer = (nom: string, titre: string) => montrerFichier(id, nom, titre);
+      const messages = () => p.lire<string[]>(`[...document.querySelectorAll('[data-fil] *')].filter((e) => !e.children.length && /^(Validé : |À retoucher : )/.test(e.textContent)).map((e) => e.textContent)`);
+      // Un fichier montré ouvre l'aperçu d'office ; au téléphone il couvre le fil : on y juge, puis on le ferme.
+      const apercu = `aside[aria-label="Fichier ouvert"]`;
+      const fermerApercu = async () => {
+        if (ou !== "téléphone") return;
+        await p.cliquer("Fermer", "aside[aria-label='Fichier ouvert'] button");
+        await attendre("l'aperçu fermé", () => p.lire<boolean>(`!document.querySelector('${apercu}')`));
+      };
+      await p.aller(url);
+      await envoyer(p, "bonjour");
+      await libre(p);
+      await montrer("accueil.html", "Accueil");
+      await attendre("les boutons au pied de l'aperçu", () => p.lire<boolean>(`Boolean(document.querySelector('${apercu} footer [aria-label="Valider Accueil"]'))`));
+      await fermerApercu();
+      await p.cliquer("Valider Accueil");
+      await attendre("l'avis parti tout seul", async () => (await messages()).join().includes("Validé : « Accueil »"));
+      await libre(p);
+      assert.ok(!(await p.lire<boolean>(`Boolean(document.querySelector('[aria-label="Valider Accueil"]'))`)), "l'avis donné, les boutons partent");
+      await montrer("accueil.html", "Accueil");
+      await montrer("contact.html", "Contact");
+      // Les deux cartes arrivées avant de juger : seule à l'écran, la première partirait aussitôt.
+      await attendre("les deux cartes à juger", () => p.lire<boolean>(`['Accueil', 'Contact'].every((n) => document.querySelector('[data-fil] [aria-label="Valider ' + n + '"]'))`));
+      if (ou === "téléphone") {
+        // Jugé dans l'aperçu : l'avis s'ajoute, rien ne part ; la ligne d'envoi attend dans le fil.
+        await p.cliquer("Valider Accueil", `${apercu} button`);
+        await fermerApercu();
+      } else await p.cliquer("Valider Accueil");
+      await p.voir("1 avis sur 2");
+      await p.cliquer("Retoucher Contact");
+      await p.cdp("Input.insertText", { text: "plus d'air en haut" }); // le champ a pris la main
+      await p.cliquer("Ajouter");
+      await p.cliquer("Envoyer mes avis");
+      await p.voir("Retouche demandée");
+      await attendre("les deux avis dans un seul message", async () => (await messages()).some((t) => t.includes("Validé : « Accueil »") && t.includes("À retoucher : « Contact ». plus d'air en haut")));
     }));
 
   test(`${ou} : un message envoyé pendant un tour attend, puis part`, () =>
@@ -80,6 +147,34 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       assert.ok((await p.texte()).includes("reçu : répète la loutre"), "ce qui était dit avant est toujours là");
     }));
 
+  test(`${ou} : vider la conversation, depuis le contexte puis par « /clear »`, () =>
+    jouer(hud, `vider ${ou}`, taille, async (p) => {
+      await p.aller(await session(hud, projet));
+      await envoyer(p, "répète la girafe");
+      await p.voir("reçu : répète la girafe");
+      await libre(p);
+      await p.cliquer(/^(Contexte : |Analyser le contexte)/);
+      await p.voir("L'ancienne conversation reste dans ce fil.");
+      await p.cliquer("Vider la conversation");
+      await p.voir("Conversation vidée");
+      assert.ok((await p.texte()).includes("reçu : répète la girafe"), "l'ancienne reste au-dessus du repère");
+      await envoyer(p, "répète le zèbre");
+      await p.voir("reçu : répète le zèbre");
+      await libre(p);
+      await envoyer(p, "/clear");
+      await attendre("le second repère", () => p.lire<boolean>("document.querySelectorAll('[data-vidage]').length === 2"));
+      assert.equal(await p.lire<string>(`document.querySelector('textarea[aria-label="Message à l\\'agent"]').value`), "", "la saisie est vidée");
+      // Au travail : refusé en clair, et le message reste dans la saisie.
+      await envoyer(p, "sois lent");
+      await p.voir("j'attends…");
+      await envoyer(p, "/clear");
+      await p.voir("l'agent travaille");
+      assert.equal(await p.lire<number>("document.querySelectorAll('[data-vidage]').length"), 2);
+      await p.lire(`document.querySelector('textarea[aria-label="Message à l\\'agent"]').select()`);
+      await p.cliquer("Interrompre");
+      await libre(p);
+    }));
+
   test(`${ou} : la liste des mots à ne jamais envoyer s'écrit, et ne s'affiche plus une fois fermée`, () =>
     jouer(hud, `mots à protéger ${ou}`, taille, async (p) => {
       const liste = join(hud.maison, ".claude", "harnais-sauvegarde-mentions");
@@ -96,6 +191,75 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
     }));
 }
 
+test("ordinateur : les avis se donnent au clavier, la main ne se perd pas", () =>
+  jouer(hud, "avis clavier", ORDINATEUR, async (p) => {
+    await aJugerDans(p, ["Atlas", "Balise"]);
+    await p.lire(`document.querySelector('[data-fil] [aria-label="Ouvrir Atlas"]').focus()`);
+    await taper(p, "Tab");
+    await surMain(p, "Retoucher Atlas");
+    await taper(p, "Enter");
+    await surMain(p, "Ce qu'il faut retoucher sur Atlas");
+    await taper(p, "Escape");
+    await surMain(p, "Retoucher Atlas");
+    await taper(p, "Enter");
+    await surMain(p, "Ce qu'il faut retoucher sur Atlas");
+    await p.cdp("Input.insertText", { text: "le titre" });
+    await taper(p, "Tab");
+    await surMain(p, "Annuler");
+    await taper(p, "Escape"); // depuis un bouton aussi : la retouche se referme, l'aperçu reste
+    await surMain(p, "Retoucher Atlas");
+    assert.ok(await p.lire<boolean>(`Boolean(document.querySelector('aside[aria-label="Fichier ouvert"]'))`), "Échap n'a pas fermé l'aperçu");
+    await taper(p, "Enter");
+    await surMain(p, "Ce qu'il faut retoucher sur Atlas");
+    await taper(p, "Enter", true);
+    await p.cdp("Input.insertText", { text: "et le pied" });
+    await taper(p, "Enter");
+    await surMain(p, "Modifier la retouche de Atlas");
+    await p.lire(`document.querySelector('[data-fil] [aria-label="Valider Balise"]').focus()`);
+    await taper(p, "Enter");
+    await surMain(p, "Annuler l'avis sur Balise");
+    await p.lire(`[...document.querySelectorAll('[data-fil] button')].find((b) => b.textContent === 'Envoyer mes avis').focus()`);
+    await taper(p, "Enter");
+    await surMain(p, "Validé");
+    await attendre("les deux avis partis, la retouche sur ses deux lignes", () => p.lire<boolean>(`document.querySelector('[data-fil]').textContent.includes("À retoucher : « Atlas ». le titre\\net le pied\\nValidé : « Balise »")`));
+  }));
+
+test("ordinateur étroit : aperçu ouvert, les avis tiennent dans la carte", () =>
+  jouer(hud, "avis étroit", ETROIT, async (p) => {
+    await aJugerDans(p, ["Un titre de page bien trop long pour tenir sur une seule ligne de la colonne", "Cadran"]);
+    await attendre("l'aperçu ouvert", () => p.lire<boolean>(`Boolean(document.querySelector('aside[aria-label="Fichier ouvert"]'))`));
+    /** Ce qu'une carte coupe sans rien dire : sa bordure masque ce qui dépasse. */
+    const coupes = () =>
+      p.lire<string[]>(`[...document.querySelectorAll('[data-fil] [data-livrable]')].flatMap((c) => { const r = c.getBoundingClientRect(); return [...c.querySelectorAll('button:not(.absolute), textarea, [data-avis]')].filter((e) => { const q = e.getBoundingClientRect(); return q.width && (q.left < r.left || q.right > r.right || e.scrollWidth > e.clientWidth + 1 && e.tagName !== 'TEXTAREA'); }).map((e) => e.getAttribute('aria-label') || e.textContent); })`);
+    const largeur = await p.lire<number>(`document.querySelector('[data-fil] [data-livrable]').getBoundingClientRect().width`);
+    assert.ok(largeur < 560, `la colonne est étroite : ${largeur} px`);
+    assert.deepEqual(await coupes(), []);
+    await p.cliquer("Valider Cadran", "[data-fil] button");
+    await p.cliquer(/^Retoucher Un titre/, "[data-fil] button");
+    assert.deepEqual(await coupes(), []);
+    const champ = await p.lire<number>(`document.querySelector('[data-fil] textarea').getBoundingClientRect().width`);
+    assert.ok(champ > largeur - 40, `le champ prend la ligne : ${champ} px sur ${largeur}`);
+    await p.cdp("Input.insertText", { text: "plus court" });
+    await p.cliquer("Ajouter", "[data-fil] button");
+    await p.voir("Tes avis sont prêts");
+    assert.deepEqual(await coupes(), []);
+  }));
+
+test("ordinateur : un avis refusé par le service n'est pas perdu", () =>
+  jouer(hud, "avis refusé", ORDINATEUR, async (p) => {
+    // Le service refuse le prochain message quand on le lui demande : la réponse qu'il donnerait, à sa place.
+    await p.cdp("Page.addScriptToEvaluateOnNewDocument", {
+      source: `const E = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { const m = JSON.parse(d); if (window.__refus && m.type === 'prompt') { window.__refus = false; setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'error', message: "refus d'essai", clientId: m.clientId, sessionId: m.sessionId }) })), 50); return; } return E.call(this, d); };`,
+    });
+    await aJugerDans(p, ["Delta", "Encre"]);
+    await p.cliquer("Valider Delta", "[data-fil] button");
+    await p.cliquer("Valider Encre", "[data-fil] button");
+    await p.lire("window.__refus = true");
+    await p.cliquer("Envoyer mes avis");
+    await attendre("les avis rendus à la saisie", () => p.lire<boolean>(`document.querySelector('[aria-label="Message à l\\'agent"]').value === "Validé : « Delta »\\nValidé : « Encre »"`));
+    await attendre("les boutons revenus", () => p.lire<boolean>(`['Delta', 'Encre'].every((n) => document.querySelector('[data-fil] [aria-label="Valider ' + n + '"]'))`));
+  }));
+
 test("ordinateur : cocher une tâche de l'agent change son fichier, « Annuler » le rend à l'identique", () =>
   jouer(hud, "todo ordinateur", ORDINATEUR, async (p) => {
     const agent = join(hud.projets, "Equipe", "agents", "QA");
@@ -110,6 +274,36 @@ test("ordinateur : cocher une tâche de l'agent change son fichier, « Annuler �
     await p.cliquer("Annuler");
     await attendre("le fichier d'avant", () => readFileSync(fichier, "utf8") === avant);
   }));
+
+// Ce que le paquet a endormi : replié sous « À faire », repris au clavier, le bloc entier revient dans la todo.
+for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
+  test(`${ou} : reprendre au clavier une tâche en sommeil`, () =>
+    jouer(hud, `sommeil ${ou}`, taille, async (p) => {
+      const agent = join(hud.projets, "Equipe", "agents", taille.tactile ? "Dort2" : "Dort1");
+      const mind = join(agent, "brain", "mind");
+      mkdirSync(mind, { recursive: true });
+      writeFileSync(join(mind, "todo.md"), "# À faire\n\n- [ ] Peindre la porte\n");
+      writeFileSync(join(mind, "todo-sommeil.md"), "# En sommeil\n\n## Mises en sommeil le 2026-12-01\n\n- [ ] **Ranger la cave**\n  d'abord les cartons\n- [ ] Vider le grenier\n");
+      await p.aller(await session(hud, agent));
+      if (taille.tactile) await p.cliquer("Afficher ou masquer les détails de la session");
+      await p.cliquer("Tout voir");
+      const clavier = async (selecteur: string) => {
+        await attendre(selecteur, () => p.lire<boolean>(`Boolean(document.querySelector(${JSON.stringify(selecteur)}))`));
+        await p.lire(`document.querySelector(${JSON.stringify(selecteur)}).focus(), 1`);
+        await p.touche("Enter");
+      };
+      await p.voir("En sommeil");
+      assert.ok(!(await p.texte()).includes("Ranger la cave"), "la section arrive repliée");
+      await p.cliquer(/^En sommeil/);
+      await p.voir("en sommeil depuis le 01/12");
+      await clavier('[aria-label="Reprendre : Ranger la cave"]');
+      await attendre("le bloc revenu", () => readFileSync(join(mind, "todo.md"), "utf8").endsWith("- [ ] **Ranger la cave**\n  d'abord les cartons\n"));
+      await attendre("la main sur le suivant", () => p.lire<boolean>(`document.activeElement?.getAttribute('aria-label') === 'Reprendre : Vider le grenier'`));
+      await p.touche("Enter");
+      await attendre("la section partie", () => p.lire<boolean>(`![...document.querySelectorAll('button')].some((e) => e.innerText.startsWith('En sommeil'))`));
+      await attendre("la main en tête de page", () => p.lire<boolean>(`document.activeElement?.innerText?.trim() === 'Suivi'`));
+      assert.ok(!readFileSync(join(mind, "todo-sommeil.md"), "utf8").includes("- [ ]"));
+    }));
 
 const onglet = "[role=tablist][aria-label='Panneaux de droite'] [role=tab]";
 
@@ -172,6 +366,9 @@ test("ordinateur : une question notée dans la todo de l'agent s'ouvre dans le B
     await p.voir("Peindre la porte");
     await envoyer(p, "question claude");
     await p.voir("L'agent te pose une question");
+    // Montrée une seule fois, en haut de Suivi : la ligne de la todo s'efface devant elle.
+    assert.equal(await p.lire<number>(`[...document.querySelectorAll('aside button')].filter((b) => b.offsetParent && b.innerText.includes('Quelle couleur ?')).length`), 1);
+    await p.cliquer("Tout voir");
     await p.cliquer(/^Quelle couleur \?/, "aside button[aria-expanded]");
     await attendre("le Backlog ouvert", () => p.lire<boolean>(`Boolean(document.querySelector('aside[aria-label=Backlog]')?.offsetWidth)`));
     await p.cliquer(/^. Vert$/, "aside[aria-label=Backlog] button");
@@ -260,25 +457,51 @@ for (const largeur of [1280, 1440])
     }));
 
 for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
-  test(`${ou} : le classement des modèles se filtre et tient sans défiler de côté`, () =>
-    jouer(hud, `classement ${ou}`, taille, async (p) => {
-      const note = (id: string, provider: string, model: string, effort: string | null, aaIndex: number) => ({ id, provider, creator: "Essai", model, effort, releaseDate: null, aaIndex, costPerTaskUsd: 1.25, priceInPerM: 5, priceOutPerM: 25, speedTps: 61, ttftS: 1 });
-      writeFileSync(join(hud.donnees, "benchmarks-cache.json"), JSON.stringify({ schemaVersion: SCHEMA_VERSION, indexVersion: "essai", updatedAt: Date.now(), source: "aa", note: null, entries: [note("a", "claude", "Claude Essai Grand", "high", 70), note("b", "antigravity", "Gemini Essai Très Long Nom", null, 60)] }));
+  test(`${ou} : les modèles se filtrent, se comparent au clavier et tiennent sans défiler de côté`, () =>
+    jouer(hud, `modèles comparés ${ou}`, taille, async (p) => {
+      const note = (id: string, provider: string, creator: string, model: string, effort: string | null, aaIndex: number, costPerTaskUsd: number) => ({ id, provider, creator, model, effort, releaseDate: null, aaIndex, costPerTaskUsd, priceInPerM: 5, priceOutPerM: 25, speedTps: 61, ttftS: 1 });
+      writeFileSync(join(hud.donnees, "benchmarks-cache.json"), JSON.stringify({ schemaVersion: SCHEMA_VERSION, indexVersion: "essai", updatedAt: Date.now(), source: "aa", note: null, entries: [note("a", "claude", "Essai A", "Claude Essai Grand", "high", 70, 1.25), note("a2", "claude", "Essai A", "Claude Essai Grand", "low", 55, 0.4), note("b", "antigravity", "Essai B", "Gemini Essai Très Long Nom", null, 69, 0.005)] }));
       await ouvrirAtelier(p);
       await p.cliquer(/^(\d+ |! )?Modèles/);
+      const point = (id: string) => `document.querySelector('[data-point="${id}"]')`;
+      await attendre("les courbes", () => p.lire<boolean>(`Boolean(${point("a2")})`));
+      // Au clavier : un point se choisit avec Entrée, sa phrase et sa bande arrivent.
+      await p.lire(`${point("a")}.focus()`);
+      await p.touche("Enter");
+      await p.voir("1 équivalent à 2 points près ; le moins cher : Gemini Essai Très Long Nom, Sans réglage, moins de 0,01 $.");
+      assert.ok(await p.lire<boolean>(`Boolean(document.querySelector('[data-bande]')) && document.activeElement === ${point("a")}`));
+      await p.cliquer("Voir les équivalents");
+      await p.voir("250 fois moins cher");
+      // Une autre référence : la ligne monte en tête, le point garde le focus.
+      await p.lire(`${point("a2")}.focus()`);
+      await p.touche("Enter");
+      await p.voir("déjà 69 au plus bas");
+      assert.ok(await p.lire<boolean>(`document.activeElement === ${point("a2")} && ${point("a2")}.getAttribute('aria-pressed') === 'true'`));
+      assert.deepEqual(await p.debords(), [], "équivalents");
+
       await p.cliquer("Classement");
-      await p.voir("Gemini Essai");
-      const zone = `[...document.querySelectorAll('ul, table')].find((e) => e.checkVisibility() && e.innerText.includes('Claude Essai Grand'))`;
-      assert.equal(await p.lire<string>(`${zone}.tagName`), taille.tactile ? "UL" : "TABLE");
-      assert.ok(await p.lire<boolean>(`${zone}.parentElement.scrollWidth <= ${zone}.parentElement.clientWidth`), "tout tient dans la largeur");
-      await p.cliquer("Service", "[role=combobox]");
-      await p.cliquer("Claude", "[role=option]");
-      await attendre("Gemini filtré", () => p.lire<boolean>(`!${zone}.innerText.includes('Gemini Essai')`));
+      const table = `document.querySelector('table')`;
+      assert.ok(await p.lire<boolean>(`${table}.scrollWidth <= ${table}.parentElement.clientWidth`), "tout tient dans la largeur");
+      // Le filtre reste ouvert entre deux choix ; Échap le referme et rend le focus.
+      await p.cliquer(/^Fournisseurs : /, "[role=combobox]");
+      await p.cliquer(/^Essai A/, "[role=option]");
+      await attendre("Gemini filtré", () => p.lire<boolean>(`!${table}.innerText.includes('Gemini Essai')`));
+      await p.cliquer(/^Essai B/, "[role=option]");
+      await attendre("Gemini revenu", () => p.lire<boolean>(`${table}.innerText.includes('Gemini Essai')`));
+      await p.touche("Escape");
+      assert.ok(await p.lire<boolean>(`!document.querySelector('[role=listbox]') && document.activeElement.getAttribute('aria-label') === 'Fournisseurs : Essai A, Essai B'`));
+      await p.cliquer("Tout afficher");
+      await p.cliquer(/^Modèles : /, "[role=combobox]");
+      await p.ecrire("Chercher un modèle", "très long");
+      await attendre("la liste réduite", () => p.lire<boolean>(`document.querySelectorAll('[role=option]').length === 1`));
+      await p.touche("Enter");
+      await attendre("un seul modèle", () => p.lire<boolean>(`!${table}.innerText.includes('Claude Essai')`));
+      await p.touche("Escape");
     }));
 
 test("le réseau privé est éteint tant qu'on ne l'allume pas", () =>
   jouer(hud, "réseau privé", ORDINATEUR, async (p) => {
-    await p.cliquer(/^Paramètres de HUD/);
+    await p.cliquer(/^Réglages$/);
     await p.cliquer(/^Accès distant/, "nav[aria-label='Catégories de réglages'] button");
     await p.voir(process.platform === "win32" ? "Relier HUD au réseau privé" : "tailscale serve");
     if (process.platform === "win32") assert.equal(await p.lire<string>(`document.querySelector('[role=switch][aria-label*="réseau privé"], [role=switch]')?.getAttribute('aria-checked')`), "false");
@@ -301,7 +524,7 @@ test("ajouter un compte Claude : il apparaît tout seul, même quand une lecture
           return r;
         };
       })()`);
-      await p.cliquer(/^(Réglages$|Paramètres de HUD)/);
+      await p.cliquer(/^Réglages$/);
       await p.cliquer(/^Comptes/, "nav[aria-label='Catégories de réglages'] button");
       await p.cliquer(/Ajouter un compte Claude/);
       await attendre("la lecture en retard rendue", () => p.lire<boolean>("window.retenue === true"));

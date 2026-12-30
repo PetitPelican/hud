@@ -8,6 +8,8 @@ export type Livrable = {
   path?: string;
   titre?: string;
   plan?: string;
+  /** Montré exprès par l'agent : la ligne du fil qui l'a montré. L'humain peut alors donner son avis. */
+  montre?: string;
 };
 
 type Reflexion = Extract<Item, { kind: "thinking" }>;
@@ -53,22 +55,22 @@ const ouvreReponse = (it: Shown) => it.kind === "user";
 
 /**
  * Où poser la carte de chaque fichier d'une réponse : une seule par fichier. Montré, c'est là qu'il l'a été (au titre
- * donné par l'agent) ; écrit et jamais montré, là où il a été écrit. Un plan approuvé l'emporte.
+ * donné par l'agent) ; écrit, ni montré ici ni plus loin dans le fil, là où il a été écrit. Un plan approuvé l'emporte.
  */
-function placer(reponse: Exclude<Shown, { kind: "bundle" }>[], cwd?: string): Map<number, Livrable[]> {
+function placer(reponse: Exclude<Shown, { kind: "bundle" }>[], montres: Set<string>, cwd?: string): Map<number, Livrable[]> {
   const vus = new Map<string, { at: number; rang: number; l: Livrable }>();
   reponse.forEach((it, at) => {
     if (it.kind === "tools") {
       for (const path of pagesEcrites(it.tools)) {
         const cle = cleFichier(path, cwd);
-        if (!vus.has(cle)) vus.set(cle, { at, rang: 0, l: { cle, path } });
+        if (!vus.has(cle) && !montres.has(cle)) vus.set(cle, { at, rang: 0, l: { cle, path } });
       }
     } else if (it.kind === "artifact") {
       const cle = cleFichier(it.path, cwd);
       const avant = vus.get(cle);
       if (avant?.rang === 2) return;
       const titre = it.title ?? avant?.l.titre;
-      vus.set(cle, { at, rang: 1, l: { cle, path: it.path, ...(titre ? { titre } : {}) } });
+      vus.set(cle, { at, rang: 1, l: { cle, path: it.path, montre: it.key, ...(titre ? { titre } : {}) } });
     } else if (it.kind === "plan" && it.plan.state === "approved") {
       const cle = it.plan.path ? cleFichier(it.plan.path, cwd) : "plan:" + it.plan.requestId;
       vus.set(cle, { at, rang: 2, l: { cle, titre: it.plan.title.replace(/^plan\s*:\s*/i, ""), plan: it.plan.content, ...(it.plan.path ? { path: it.plan.path } : {}) } });
@@ -95,9 +97,19 @@ export function rangees(items: Item[], o: OptionsFil = {}): Rangee[] {
     if (!reponses.length || ouvreReponse(it)) reponses.push([]);
     reponses.at(-1)!.push(it);
   }
+  // Les fichiers montrés dans chaque réponse ou après elle : écrits, ils n'y ont pas une seconde carte.
+  const montres: Set<string>[] = [];
+  const suite = new Set<string>();
+  for (let i = reponses.length - 1; i >= 0; i--) {
+    for (const it of reponses[i]!) {
+      if (it.kind === "artifact") suite.add(cleFichier(it.path, o.cwd));
+      else if (it.kind === "plan" && it.plan.state === "approved" && it.plan.path) suite.add(cleFichier(it.plan.path, o.cwd));
+    }
+    montres[i] = new Set(suite);
+  }
   const out: Rangee[] = [];
   reponses.forEach((reponse, i) => {
-    const cartes = placer(reponse, o.cwd);
+    const cartes = placer(reponse, montres[i]!, o.cwd);
     let attente: Livrable[] = [];
     const poser = () => {
       if (attente.length) out.push({ kind: "livrables", key: "lv:" + attente[0]!.cle + ":" + reponse[0]!.key, liste: attente });
@@ -148,7 +160,7 @@ const memes = <T>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => 
 export function memeRangee(a: Rangee, b: Rangee): boolean {
   if (a === b) return true;
   if (a.kind === "gestes" && b.kind === "gestes") return a.key === b.key && memes(a.groupes, b.groupes) && memes(a.reflexions, b.reflexions);
-  if (a.kind === "livrables" && b.kind === "livrables") return a.key === b.key && a.liste.length === b.liste.length && a.liste.every((x, i) => x.path === b.liste[i]!.path && x.titre === b.liste[i]!.titre && x.plan === b.liste[i]!.plan);
+  if (a.kind === "livrables" && b.kind === "livrables") return a.key === b.key && a.liste.length === b.liste.length && a.liste.every((x, i) => x.path === b.liste[i]!.path && x.titre === b.liste[i]!.titre && x.plan === b.liste[i]!.plan && x.montre === b.liste[i]!.montre);
   if (a.kind === "fin" && b.kind === "fin") return a.key === b.key && a.texte === b.texte && a.durationMs === b.durationMs;
   if (a.kind === "gestes" || a.kind === "livrables" || a.kind === "fin" || b.kind === "gestes" || b.kind === "livrables" || b.kind === "fin") return false;
   return memeLigne(a, b);
@@ -201,8 +213,17 @@ export function nomLangage(classes: string): string | undefined {
 }
 
 /** Une erreur dit ce qui s'est passé, puis ce que ça change : sa première phrase, et la suite. */
-export function decoupeErreur(message: string): { titre: string; suite: string } {
+export function decoupeErreur(message: string, enCours = false): { titre: string; suite: string } {
   const t = message.trim();
   const m = /^([^\n]*?[.!?])(?:\s+)([\s\S]+)$/.exec(t) ?? /^([^\n]+)\n+([\s\S]+)$/.exec(t);
-  return m ? { titre: m[1]!.replace(/\.$/, ""), suite: m[2]!.trim() } : { titre: t.replace(/\.$/, ""), suite: "Le tour s'est arrêté." };
+  return m ? { titre: m[1]!.replace(/\.$/, ""), suite: m[2]!.trim() } : { titre: t.replace(/\.$/, ""), suite: enCours ? "" : "Le tour s'est arrêté." };
+}
+
+/**
+ * Le fil suit-il encore le bas, à un défilement ? Près du bas, oui ; sinon seul un geste vers le haut l'arrête. Un bloc
+ * arrivé entre un défilement et son annonce éloigne aussi le bas : ce n'est pas l'humain qui remonte (vu le 30/12).
+ */
+export function suitLeBas(suivait: boolean, hautAvant: number, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) return true;
+  return suivait && el.scrollTop >= hautAvant;
 }

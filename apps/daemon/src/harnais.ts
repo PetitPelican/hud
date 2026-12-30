@@ -34,6 +34,7 @@ import type {
   UpdateAgentToolsResult,
 } from "../../../packages/protocol/src/index.ts";
 import { HarnaisMesure, SauvegardeInventaire, type SauvegardeReport } from "../../../packages/protocol/src/index.ts";
+import { pluriel } from "../../../packages/protocol/src/mots.ts";
 
 /** Catalogue des outils fournis par le paquet harnais (lecture et organisation). */
 const HARNAIS_TOOLS: HarnaisTool[] = [
@@ -187,7 +188,7 @@ export const HARNAIS_TOOL_TYPES: HarnaisToolType[] = [
   { id: "shell du système", label: "PowerShell", description: "En plus du terminal habituel.", tools: ["PowerShell"], estimatedTokens: 2700, stackDependent: false, defaultEnabled: false },
   { id: "flux multi-agents", label: "Flux multi-agents", description: "Orchestrateur de scripts Workflow multi-agents.", tools: ["Workflow"], estimatedTokens: 1700, stackDependent: false, defaultEnabled: false },
   { id: "réveil programmé", label: "Réveil programmé", description: "Programmer des rappels ou vérifications périodiques.", tools: ["ScheduleWakeup"], estimatedTokens: 1400, stackDependent: false, defaultEnabled: false },
-  { id: "suggestions", label: "Suggestions de plugins", description: "Rechercher et suggérer des extensions du marché.", tools: ["SuggestPluginInstall", "SearchPlugins", "SuggestSkills"], estimatedTokens: 1800, stackDependent: false, defaultEnabled: false },
+  { id: "suggestions", label: "Suggestions d'extensions", description: "Rechercher et suggérer des extensions du marché.", tools: ["SuggestPluginInstall", "SearchPlugins", "SuggestSkills"], estimatedTokens: 1800, stackDependent: false, defaultEnabled: false },
   { id: "guide d'accueil", label: "Guide d'accueil", description: "Afficher le guide d'accueil intégré.", tools: ["ShareOnboardingGuide"], estimatedTokens: 400, stackDependent: false, defaultEnabled: false },
   { id: "rapport de revue", label: "Rapport de revue", description: "Publier un rapport structuré de revue de code.", tools: ["ReportFindings"], estimatedTokens: 700, stackDependent: false, defaultEnabled: false },
 ];
@@ -327,39 +328,40 @@ export function findHarnaisRoot(roots: string[], home: string = homedir()): stri
   return null;
 }
 
-/** Cherche un vrai interpréteur Python 3 (jamais le faux relais Microsoft Store). */
-export function findPython(): string | null {
+/** Les dossiers de `parent` qui portent un Python 3.9 au moins, le plus récent d'abord ; `motif` capture le mineur. */
+function dossiersPython(parent: string, motif: RegExp): string[] {
+  if (!existsSync(parent)) return [];
+  try {
+    return readdirSync(parent)
+      .filter((d) => Number(motif.exec(d)?.[1] ?? 0) >= 9)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      .map((d) => join(parent, d));
+  } catch {
+    return []; // dossier illisible : les autres emplacements restent cherchés
+  }
+}
+
+/** Les interpréteurs Python 3 du poste, le préféré d'abord (jamais le faux relais Microsoft Store). */
+export function candidatsPython(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
   const ok = (p: string) => Boolean(p) && !/WindowsApps/i.test(p) && existsSync(p);
-  if (process.env.HARNAIS_PYTHON && ok(process.env.HARNAIS_PYTHON)) return process.env.HARNAIS_PYTHON;
-  if (process.platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA;
-    if (localAppData) {
-      const pyDir = join(localAppData, "Python");
-      if (existsSync(pyDir)) {
-        try {
-          const dirs = readdirSync(pyDir)
-            .filter((d) => /^pythoncore-3\.\d+/i.test(d))
-            .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-          for (const d of dirs) {
-            const exe = join(pyDir, d, "python.exe");
-            if (ok(exe)) return exe;
-          }
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-  }
-  const sep = process.platform === "win32" ? ";" : ":";
-  const names = process.platform === "win32" ? ["python3.exe", "python.exe"] : ["python3", "python"];
-  for (const dir of (process.env.PATH ?? "").split(sep)) {
+  const win = platform === "win32";
+  const local = win ? env.LOCALAPPDATA : undefined;
+  const out: string[] = [];
+  if (env.HARNAIS_PYTHON) out.push(env.HARNAIS_PYTHON);
+  if (local) out.push(...dossiersPython(join(local, "Python"), /^pythoncore-3\.(\d+)/i).map((d) => join(d, "python.exe")));
+  const names = win ? ["python3.exe", "python.exe"] : ["python3", "python"];
+  for (const dir of (env.PATH ?? env.Path ?? "").split(win ? ";" : ":")) {
     if (!dir || /WindowsApps/i.test(dir)) continue;
-    for (const n of names) {
-      const full = join(dir, n);
-      if (ok(full)) return full;
-    }
+    out.push(...names.map((n) => join(dir, n)));
   }
-  return null;
+  // Là où winget et python.org le posent pour un utilisateur, même sans l'inscrire au PATH.
+  if (local) out.push(...dossiersPython(join(local, "Programs", "Python"), /^Python3(\d+)(?:-\w+)?$/i).map((d) => join(d, "python.exe")));
+  return [...new Set(out)].filter(ok);
+}
+
+/** Le Python 3 que HUD lance. Cherché à chaque fois : installé depuis le démarrage, il se trouve. */
+export function findPython(): string | null {
+  return candidatsPython()[0] ?? null;
 }
 
 /** Cherche le dossier `claude-profils/` dans l'atelier. */
@@ -830,7 +832,7 @@ const HARNAIS_HOOK_META: Record<string, { name: string; kind: HarnaisHookEntry["
   consignes: {
     name: "Verrou des consignes",
     kind: "block",
-    summary: "Empêche un agent de modifier seul ses propres règles (CLAUDE.md, settings, hooks).",
+    summary: "Empêche un agent de modifier seul ses propres règles (CLAUDE.md, réglages, automatismes).",
   },
   contournement: {
     name: "Garde anti-contournement",
@@ -923,7 +925,7 @@ function summarizeScriptHeader(filePath: string): string {
   } catch {
     /* ignore */
   }
-  return "Script de hook local exécuté automatiquement sur ce dossier.";
+  return "Script local exécuté automatiquement sur ce dossier.";
 }
 
 function parseSettingsHooks(
@@ -1488,7 +1490,7 @@ export async function runRepetitionsReport(
       estimatedTokens: Math.round((c.jetons_reecrits ?? 0) + (c.jetons_lus ?? 0)),
       folder: c.agents?.length ? c.agents.slice(0, 4).join(", ") : null,
     }));
-    const rawSummary = `${parsed.dossiers ?? 0} dossier(s) analysé(s) sur ${days} jours · ${items.length} piste(s) d'outillage.`;
+    const rawSummary = `${pluriel(parsed.dossiers ?? 0, "dossier analysé", "dossiers analysés")} sur ${days} jours · ${pluriel(items.length, "piste")} d'outillage.`;
     return { available: true, days, scope, items, rawSummary, error: null };
   } catch {
     return { available: true, days, scope, items: [], rawSummary: null, error: "Sortie JSON du veilleur illisible." };

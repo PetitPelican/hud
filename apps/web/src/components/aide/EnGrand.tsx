@@ -30,7 +30,7 @@ function Cadre({ retour, mot, defile, children, pied }: { retour: () => void; mo
 
 export function GuideEnGrand({ page, voir, retour, mot = "Retour" }: { page: string | null; voir: (page: string | null) => void; retour: () => void; mot?: string }) {
   return (
-    <Cadre retour={page ? () => voir(null) : retour} mot={page ? "Le guide" : mot} defile={page}>
+    <Cadre retour={page ? () => voir(null) : retour} mot={page ? "Sommaire" : mot} defile={page}>
       {page ? <PageDuGuide id={page} voir={voir} /> : <Sommaire voir={voir} />}
     </Cadre>
   );

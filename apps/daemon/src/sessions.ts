@@ -9,13 +9,15 @@ import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { antigravityArtifactDir, listPages } from "./pages.ts";
+import { estVider } from "../../../packages/protocol/src/notices.ts";
+import { anciennes, depuisVidage, noterAnciennes, repere, toutesAnciennes } from "./vider.ts";
 import { dirname, basename, join, resolve, sep } from "node:path";
 import { AcpConnection, AcpError, type IncomingRequest } from "./acp.ts";
 import { checkAnswers, deferContent, deferText, delaiLisible, fromElicitation, lateText, toContent, type Field } from "./ask.ts";
 import { addWorktree, branchName, commitAll, publish, removeWorktree, standing, type Standing } from "./worktree.ts";
 import { imagePath, loadImage, MAX_IMAGES, removeImage, removeImages, sansChemins, saveImage, type Attachment, type ImageInput } from "./attachments.ts";
 import { FileGarde } from "./file-garde.ts";
-import { asNode, providerCommand, type ProviderCommand } from "./config.ts";
+import { asNode, claudeCli, providerCommand, type ProviderCommand } from "./config.ts";
 import { RELAY_SCRIPT, relayToken, wrapFor, type From } from "./relay.ts";
 import { preview } from "./search.ts";
 import { askOrigin, commandsOf, exitPlan, fromUpdate, humanError, isQuotaLimitMessage, permissionDescription, permissionDetail, permissionDiffs, permissionKey, permissionParams, permissionOptions, matchChoice, readConfig, toolKind, type Draft } from "./normalize.ts";
@@ -49,6 +51,7 @@ import type {
   ProviderId,
   Question,
   QuestionAnswer,
+  AnswerInput,
   SessionSummary,
   DetailsCoupes,
   SousAgent,
@@ -56,6 +59,13 @@ import type {
 } from "../../../packages/protocol/src/index.ts";
 import { noticeTag, PageShelf } from "../../../packages/protocol/src/index.ts";
 import { cleDossier, memeDossier } from "./dossier.ts";
+import { CLE_CTO, commandesPermises, consigneCto, CTO_EN_MANUEL, type CtoGarde, gardesPosees, MANUEL, NOM_CTO } from "./cto.ts";
+import { COUPEE, type HarnaisCtoEtat, PoseCto, SANS_PREREQUIS } from "./cto-pose.ts";
+import type { AgentCommand } from "./acp.ts";
+import { type Cause, PaquetHarnais } from "./paquet-harnais.ts";
+import { BALISE_HARNAIS_CTO } from "../../../packages/protocol/src/notices.ts";
+import { chercherPoste, lirePrerequis, type Sondes } from "./prerequis.ts";
+import type { EtatCto, EtatPaquet, Prerequis } from "../../../packages/protocol/src/aide.ts";
 
 /**
  * Une question que l'agent attend encore : sa demande de formulaire est ouverte,
@@ -155,10 +165,20 @@ type Live = {
   lastContextUsed?: number;
   /** Volume de tokens au dernier auto-compactage déclenché par HUD (évite toute boucle). */
   lastAutoCompactAt?: number;
+  /** Le tour s'arrête parce que HUD remet la réponse de l'humain à une question, pas sur un « Interrompre ». */
+  coupePourReponse?: boolean;
   /** Minuterie d'auto-compactage après inactivité prolongée. */
   idleTimer?: ReturnType<typeof setTimeout>;
   /** Le dernier signe de l'agent (une `session/update`, en dehors des rejeux) : le chien de garde des tours hors HUD le lit. */
   lastUpdate: number;
+  /** Le CTO parti sans ses gardes : il reste en Manuel jusqu'à son prochain départ, même posées entre-temps. */
+  sansGardes?: boolean;
+  /** Parti après la pose du harnais : son premier tour dit s'il l'a chargé. */
+  attendPreuve?: true;
+  /** La consigne du CTO que l'agent a reçue ; différente de celle d'aujourd'hui, elle lui repart. */
+  consigne?: string;
+  /** Le dossier de réglages de son compte Claude. */
+  dossierClaude?: string;
   /** Les variables de contexte et de sous-agents avec lesquelles il est parti (Claude seul) : changées, il repart. */
   reglagesEnv?: string;
   /** Le compte Claude pris au lancement, tel que `compteDe` le rend. */
@@ -186,8 +206,9 @@ type Live = {
 /** `answer` : la réponse tardive de l'humain à une question, qui passe devant toute la file, même en pause. */
 /** `rebond` : le rang d'une information dans une suite d'informations qui se répondent. `muet` : au-delà de REBONDS_INFOS, elle ne réveille personne. */
 /** `devant` : écrit par l'humain devant une demande restée sans réponse. `reprise` : le tour que HUD lance à la bascule. */
+/** `repond` : la question à laquelle il répond ; ses images restent à la réponse, même si le message est retiré. */
 /** `seul` : l'humain l'a décoché, il part seul à son tour ; sans cette marque, il part avec les autres cochés. */
-type Queued = { queueId: string; text: string; attachments: Attachment[]; from?: From; clientId?: string; info?: true; rebond?: number; muet?: true; answer?: true; seul?: true; devant?: true; reprise?: true };
+type Queued = { queueId: string; text: string; attachments: Attachment[]; from?: From; clientId?: string; info?: true; rebond?: number; muet?: true; answer?: true; seul?: true; devant?: true; reprise?: true; repond?: string };
 /** Ce que lit l'agent, en plus du message, quand l'humain lui écrit sans avoir répondu à sa demande. */
 export const REDEMANDE = "(Je n'ai pas encore répondu à ta demande : traite d'abord ce message, puis redemande-la-moi.)";
 /** Ce qu'un tour porte : un message, ou plusieurs (messages d'agents groupés, informations qui l'accompagnent). */
@@ -210,7 +231,7 @@ class LiveMap<V> extends Map<string, V> {
   }
 }
 
-type Part = { text: string; attachments: Attachment[]; from?: From; clientId?: string; info?: true; rebond?: number; devant?: true; reprise?: true };
+type Part = { text: string; attachments: Attachment[]; from?: From; clientId?: string; info?: true; rebond?: number; devant?: true; reprise?: true; repond?: string };
 /** Le mode sans confirmation. Pour Antigravity, c'est HUD qui répond « oui » à sa place : la demande forcée par une garde reste posée à l'humain. */
 const TOUT = "bypassPermissions";
 /** Les réglages d'un agent Antigravity tant que personne n'en choisit d'autres (26/12). */
@@ -327,6 +348,8 @@ export type ManagerOptions = {
   turnKillMs?: number;
   /** Tous les combien relire le journal de Claude tant qu'une commande tourne en arrière-plan (défaut : JOURNAL_MS). */
   journalMs?: number;
+  /** Le harnais est-il posé dans ce dossier (essais) ; par défaut, ses réglages et le registre des paquets. */
+  gardesPosees?: (dossier: string, dossierClaude?: string) => boolean;
   /** La version du paquet d'outils que Claude prendra en démarrant dans un dossier, avec le compte donné. */
   versionPrise?: (cwd: string, dossierClaude?: string) => string | null;
   /** Le dossier du compte Claude choisi, s'il n'est pas celui de la machine. */
@@ -563,13 +586,46 @@ export class SessionManager extends EventEmitter {
     if (account) s.account = account;
     const halted = s.status === "idle" ? this.store.halted(r.id) : undefined;
     if (halted) s.halted = halted;
+    const avant = this.compactages.get(r.id);
+    if (avant !== undefined) {
+      s.updatedAt = avant;
+      if (s.status === "running") s.compactage = true;
+    }
     if (s.status === "running") s.doing = this.store.doing(r.id);
+    if (this.estCto(r)) {
+      s.cto = true;
+      if (this.sansProtections(r)) s.gardesManquantes = true;
+    }
     // Ailleurs, son journal le dit ; ici, ses commandes suivies. Une commande dont personne ne dira la fin n'est pas annoncée.
     const tasks = d
       ? this.background.get(r.id)
       : this.live.get(r.id)?.paralleles.commandes().filter((c) => c.suivie).map((c): Tache => ({ id: c.id, kind: sertUnePage(c.command) ? "serve" : "shell", title: c.title, since: c.startedAt }));
     if (tasks?.length) s.tasks = tasks;
     return s;
+  }
+
+  /**
+   * Les compactages que HUD lance de lui-même, avec la date de la session juste avant. L'agent n'y travaille pas pour
+   * quelqu'un : il ne monte pas dans la liste, n'est pas « à relire » ensuite, et rien n'est annoncé (l'humain, 30/12).
+   */
+  private compactages = new Map<string, number>();
+
+  /** Lance un compactage de HUD, une fois l'agent au repos. */
+  private compacterSeul(id: string, avis: string): void {
+    const row = this.store.getSession(id);
+    if (!row) return;
+    this.compactages.set(id, row.updatedAt);
+    this.emitEvent(id, row.provider, "history", { role: "notice", text: `<auto-compact>${avis}</auto-compact>` });
+    this.contextCache.delete(id);
+    void this.prompt(id, "/compact").catch(() => this.finCompactage(id));
+  }
+
+  /** Le compactage est fini, ou un vrai message a pris le tour : la session redevient ordinaire. */
+  private finCompactage(id: string, rendreDate = true): void {
+    const avant = this.compactages.get(id);
+    if (avant === undefined) return;
+    this.compactages.delete(id);
+    if (rendreDate) this.store.remettreDate(id, avant);
   }
 
   /** Ce que l'humain a changé dans les todos, à joindre au prochain message. */
@@ -584,6 +640,7 @@ export class SessionManager extends EventEmitter {
     // Un tour que l'arrêt a coupé se dit dans son fil, au lieu de s'y taire (audit d'Archi, 28/12, M14).
     for (const s of store.resetRunning()) store.appendEvent(s.id, s.provider, "turn_complete", { stopReason: "service_stopped", durationMs: 0 });
     this.direCoupes();
+    this.direPoseCoupee();
     // Une autorisation demandée par un agent que HUD menait est morte avec le service : sa carte ne répondrait
     // plus. Celles d'un terminal (« tty_ ») vivent toujours, leur agent n'a pas été coupé.
     for (const row of store.listSessions()) {
@@ -608,6 +665,7 @@ export class SessionManager extends EventEmitter {
           ...(i.info ? { info: true as const } : {}),
           ...(i.muet ? { muet: true as const } : {}),
           ...(i.answer ? { answer: true as const } : {}),
+          ...(i.repond ? { repond: i.repond } : {}),
           ...(i.seul ? { seul: true as const } : {}),
         })),
       );
@@ -656,7 +714,8 @@ export class SessionManager extends EventEmitter {
 
   /** Le serveur d'outils « cockpit » de l'agent d'une session de code : sa famille, lancer une fille, écrire. */
   private mcpServers(row: SessionRow): unknown[] {
-    if (!this.relay || row.kind === "chat") return [];
+    // Le CTO sans ses gardes ne pilote pas d'autres agents : le premier se crée par le clic de l'humain.
+    if (!this.relay || row.kind === "chat" || this.sansGardes(row)) return [];
     const env = { COCKPIT_RELAY_URL: this.relay.url, COCKPIT_RELAY_SESSION: row.id, COCKPIT_RELAY_TOKEN: relayToken(this.relay.secret, row.id), ...asNode(process.execPath) };
     return [{ name: "cockpit", command: process.execPath, args: [RELAY_SCRIPT], env: Object.entries(env).map(([name, value]) => ({ name, value })) }];
   }
@@ -768,6 +827,7 @@ export class SessionManager extends EventEmitter {
   private report(id: string, reply: string, failure: string | null, stopReason: string | null): void {
     const asked = this.turnFrom.get(id) ?? null;
     this.turnFrom.delete(id);
+    if (this.compactages.has(id)) return; // un ménage de HUD n'est pas un rapport
     const row = this.store.getSession(id);
     if (!row?.parentId || this.removed.has(row.parentId)) return;
     const mother = this.store.getSession(row.parentId);
@@ -796,6 +856,196 @@ export class SessionManager extends EventEmitter {
   /** Dernière directive de préférences injectée par session (évite de la répéter tant qu'elle ne change pas). */
   private sentPrefs = new Map<string, string>();
 
+  // ── le CTO, le premier agent ──────────────────────────────────────────
+
+  private dossierCto(): string | null {
+    return this.store.getSetting<CtoGarde>(CLE_CTO)?.dossier ?? null;
+  }
+
+  private estCto(row: SessionRow): boolean {
+    const dossier = this.dossierCto();
+    return Boolean(dossier) && row.kind !== "chat" && memeDossier(row.worktree?.origin ?? row.cwd, dossier!);
+  }
+
+  private gardesLa(): boolean {
+    // Le registre du compte sur lequel il tourne : c'est là que la pose inscrit le paquet.
+    const id = this.ficheCto()?.id;
+    const cmd = this.command("claude");
+    const env = cmd.ok ? (id ? this.onAccount(id, cmd.cmd.env ?? {}) : cmd.cmd.env) : undefined;
+    return (this.opts.gardesPosees ?? gardesPosees)(this.dossierCto()!, env?.CLAUDE_CONFIG_DIR);
+  }
+
+  /** La conversation du CTO : la vivante d'abord, la plus récente ensuite. */
+  private ficheCto(): SessionRow | undefined {
+    return this.store.listSessions().filter((s) => this.estCto(s)).sort((a, b) => Number(a.archived) - Number(b.archived) || b.updatedAt - a.updatedAt)[0];
+  }
+
+  /**
+   * Sa consigne d'aujourd'hui. « carte » seulement avec Claude en Manuel, sans commande déjà permise (ses réglages,
+   * ceux du dossier, les « toujours » de la conversation) ; dans le doute, « écrit ».
+   */
+  private consigneDe(row: SessionRow, sansGardes: boolean, dossierClaude: string | undefined): string {
+    const carte =
+      row.provider === "claude" &&
+      (sansGardes || (row.mode === MANUEL && !row.always.length)) &&
+      !commandesPermises([join(dossierClaude ?? join(homedir(), ".claude"), "settings.json"), ...["settings.json", "settings.local.json"].map((f) => join(row.cwd, ".claude", f))]);
+    return consigneCto({ harnais: this.gardesLa(), carte });
+  }
+
+  /** Le CTO sans ses gardes : sur le disque, ou parce que l'agent en marche est parti sans elles. */
+  private sansGardes(row: SessionRow): boolean {
+    return this.estCto(row) && (this.live.get(row.id)?.sansGardes === true || !this.gardesLa());
+  }
+
+  /** Ce que l'écran en dit : avec Antigravity ou OpenCode, le paquet posé n'arrête pas les gestes risqués. */
+  private sansProtections(row: SessionRow): boolean {
+    return this.estCto(row) && (row.provider !== "claude" || this.sansGardes(row));
+  }
+
+  private sansGardesDisque(row: SessionRow): boolean {
+    return this.estCto(row) && !this.gardesLa();
+  }
+
+  /** L'agent du CTO a chargé le paquet : le harnais est là pour de bon, et l'écran peut le dire. */
+  private prouverHarnais(id: string): void {
+    const row = this.store.getSession(id);
+    const cto = this.store.getSetting<CtoGarde>(CLE_CTO);
+    if (!row || !cto || cto.preuve || !this.estCto(row) || !this.gardesLa()) return;
+    this.store.setSetting(CLE_CTO, { dossier: cto.dossier, preuve: true } satisfies CtoGarde);
+    if (cto.attente) this.direHarnais(id, "en_place", "Harnais en place : la mémoire et les gardes sont là.");
+    this.emit("session", this.show(row));
+  }
+
+  private direHarnais(id: string, etat: HarnaisCtoEtat, texte: string, cause?: Cause): void {
+    const row = this.store.getSession(id);
+    if (!row || this.removed.has(id)) return;
+    this.emitEvent(id, row.provider, "history", { role: "notice", harnaisCto: { etat, ...cause }, text: `<${BALISE_HARNAIS_CTO}>${texte}</${BALISE_HARNAIS_CTO}>` });
+    this.emit("session", this.show(this.store.getSession(id)!));
+  }
+
+  /** Une pose que l'arrêt a coupée ne reste pas « en cours » : elle se dit ratée, avec « Réessayer ». */
+  private direPoseCoupee(): void {
+    const garde = this.store.getSetting<CtoGarde>(CLE_CTO);
+    const id = this.ficheCto()?.id;
+    if (garde?.pose?.etat !== "en_cours") return;
+    this.store.setSetting(CLE_CTO, { dossier: garde.dossier, pose: { etat: "echec", raison: COUPEE } } satisfies CtoGarde);
+    if (id) this.direHarnais(id, "echec", `Le harnais n'est pas posé : ${COUPEE}.`, { raison: COUPEE });
+  }
+
+  private readonly paquet = new PaquetHarnais();
+  private readonly pose = new PoseCto({
+    paquet: this.paquet,
+    etatPaquet: () => this.etatPaquet(this.ficheCto()?.id),
+    fiche: () => this.ficheCto() ?? null,
+    garde: () => this.store.getSetting<CtoGarde>(CLE_CTO) ?? null,
+    retenir: (garde) => this.store.setSetting(CLE_CTO, garde),
+    posees: () => this.gardesLa(),
+    libre: (id) => {
+      const row = this.store.getSession(id);
+      return !row || !(this.inTurn(row) || this.hudTurns.has(id) || this.departs.has(id) || this.vidages.has(id) || this.connecting.has(id));
+    },
+    claude: (id) => this.claudeSeul(id),
+    dire: (id, etat, texte, cause) => this.direHarnais(id, etat, texte, cause),
+    relancer: async (id, coupe) => {
+      // Ouvert dans un terminal, il n'est pas à HUD : il prendra le paquet quand on l'y relancera.
+      for (let row = this.store.getSession(id); row && !this.outside.has(id); row = this.store.getSession(id)) {
+        if (!this.raisonOccupee(row, "au travail") && !this.connecting.has(id)) return void (await this.redemarrer(id));
+        await new Promise((r) => setTimeout(r, 200));
+        if (coupe.aborted) return;
+      }
+    },
+  });
+
+  /** Claude Code en ligne de commande, sur le compte d'une session ou celui du poste ; un texte : pourquoi on ne peut pas. */
+  private async claudeSeul(id?: string): Promise<AgentCommand | string> {
+    const cmd = this.command("claude");
+    if (!cmd.ok) return cmd.reason;
+    const agent = id ? { ...cmd.cmd, env: this.onAccount(id, cmd.cmd.env ?? {}) } : cmd.cmd;
+    return (await claudeCli(agent)) ?? { ...agent, args: [...agent.args, "--cli"] };
+  }
+
+  private etatPaquet(id?: string): EtatPaquet {
+    const cmd = this.command("claude");
+    const env = (cmd.ok && cmd.cmd.env) || process.env;
+    return this.paquet.etat(id ? this.onAccount(id, env) : env);
+  }
+
+  /** Python, Git et le paquet harnais, relus sur ce poste. */
+  async lirePoste(sondes?: Sondes): Promise<Prerequis> {
+    return { ...(await lirePrerequis(sondes)), harnais: this.etatPaquet() };
+  }
+
+  /** Le paquet harnais seul, sans CTO ni compte connecté. Rend la main dès qu'il part ; son état dit la suite. */
+  async installerPaquet(sondes?: Sondes): Promise<Prerequis> {
+    const { prerequis, python } = await chercherPoste(sondes);
+    if (!python || prerequis.git !== "ok") throw new Error(SANS_PREREQUIS);
+    const claude = await this.claudeSeul();
+    if (typeof claude === "string") throw new Error(`Claude Code n'a pas pu être lancé : ${claude}`);
+    void this.paquet.obtenir(claude);
+    // Un CTO sans harnais l'attend déjà : il le reçoit du même clic. Les autres agents ne sont pas touchés.
+    void this.pose.demander(sondes, true).catch((e: Error) => console.warn("harnais du CTO non posé :", e.message));
+    return { ...prerequis, harnais: this.etatPaquet() };
+  }
+
+  /** Pose le harnais chez le CTO ; `seule` : à sa création, sans clic, si le paquet est déjà là ou en route. */
+  async poserHarnais(sondes?: Sondes, seule = false): Promise<EtatCto> {
+    await this.pose.demander(sondes, seule);
+    return this.etatCto();
+  }
+
+  private harnaisCto(): EtatCto["harnais"] {
+    if (!this.dossierCto() || !this.gardesLa()) return "absent";
+    return this.store.getSetting<CtoGarde>(CLE_CTO)?.preuve ? "en_place" : "pose";
+  }
+
+  /** Pourquoi le CTO ne se crée pas ; `null` s'il peut l'être. */
+  private raisonSansCto(): string | null {
+    if (this.dossierCto()) return "le CTO a déjà été créé : il ne se recrée pas";
+    if (this.store.listSessions().some((s) => s.kind !== "chat")) return "un agent existe déjà : le CTO n'est créé qu'au premier lancement";
+    const racine = this.opts.roots[0];
+    if (!racine) return "aucun dossier d'agents n'est réglé";
+    if (existsSync(racine) && readdirSync(racine).some((n) => n.toLowerCase() === NOM_CTO.toLowerCase())) return "un dossier CTO existe déjà : HUD n'y touche pas";
+    return null;
+  }
+
+  etatCto(): EtatCto {
+    const agents = this.store.listSessions().filter((s) => s.kind !== "chat");
+    const cto = this.ficheCto();
+    const raison = this.raisonSansCto();
+    return { sessionId: cto?.id ?? null, creable: raison === null, raison, agentExiste: agents.some((s) => !this.estCto(s)), gardesManquantes: cto ? this.sansProtections(cto) : false, harnais: this.harnaisCto(), pose: this.pose.etat() };
+  }
+
+  private creationCto: Promise<SessionSummary> | null = null;
+
+  /** Le dossier `CTO`, vide, et sa conversation. Deux demandes en même temps n'en font qu'un. */
+  creerCto(provider: ProviderId): Promise<SessionSummary> {
+    this.creationCto ??= this.faireCto(provider).finally(() => (this.creationCto = null));
+    return this.creationCto;
+  }
+
+  private async faireCto(provider: ProviderId): Promise<SessionSummary> {
+    const raison = this.raisonSansCto();
+    if (raison) throw new Error(raison);
+    const cmd = this.command(provider);
+    if (!cmd.ok) throw new Error(cmd.reason);
+    consigneCto({ harnais: false, carte: false }); // illisible : on le sait avant d'avoir rien créé
+    const racine = this.opts.roots[0]!;
+    mkdirSync(racine, { recursive: true });
+    const dossier = join(racine, NOM_CTO);
+    mkdirSync(dossier); // pas `recursive` : un dossier apparu entre-temps n'est pas repris
+    try {
+      // Retenu avant de lancer l'agent : sa consigne et le mode Manuel valent dès son premier départ.
+      this.store.setSetting(CLE_CTO, { dossier: realpathSync.native(dossier) } satisfies CtoGarde);
+      const session = await this.create({ provider, cwd: dossier, title: NOM_CTO });
+      this.pin(session.id, true); // épinglé d'office, désépinglable comme les autres
+      return this.get(session.id)!;
+    } catch (e) {
+      this.store.setSetting(CLE_CTO, null);
+      rmdirSync(dossier);
+      throw e;
+    }
+  }
+
   /** La base, pour les routes des réglages par défaut (`reglages-routes.ts`). */
   base(): Store {
     return this.store;
@@ -813,8 +1063,10 @@ export class SessionManager extends EventEmitter {
   private repartirSiRegle(id: string): void {
     const live = this.live.get(id);
     const row = this.store.getSession(id);
-    if (!live || !row || row.provider !== "claude" || this.outside.has(id) || this.connecting.has(id)) return;
-    if (live.compte === this.compteDe(id) && live.reglagesEnv === JSON.stringify(this.envClaude(row))) return;
+    if (!live || !row || row.provider !== "claude" || this.outside.has(id) || this.connecting.has(id) || this.vidages.has(id)) return;
+    // Le CTO dont la consigne a changé (gardes posées, mode, commandes permises) repart avec la neuve.
+    const change = this.estCto(row) && live.consigne !== this.consigneDe(row, this.sansGardesDisque(row), live.dossierClaude);
+    if (!change && live.compte === this.compteDe(id) && live.reglagesEnv === JSON.stringify(this.envClaude(row))) return;
     if (live.paralleles.auTravail().length || this.hasBackgroundCommand(id, live)) return;
     clearTimeout(live.idleTimer);
     clearInterval(live.suiviJournal?.timer);
@@ -924,6 +1176,7 @@ export class SessionManager extends EventEmitter {
 
   /** Pourquoi la session ne peut pas s'éteindre maintenant ; rien si elle le peut. */
   private raisonOccupee(row: SessionRow, tour: string): string | null {
+    if (this.vidages.has(row.id)) return "sa conversation se vide : attends un instant";
     if (this.inTurn(row)) return tour;
     return this.occupee(row) ? "ses sous-agents travaillent encore : attends leur fin ou arrête-les" : null;
   }
@@ -1050,8 +1303,9 @@ export class SessionManager extends EventEmitter {
     const row = this.store.getSession(id);
     if (!row) return null;
     const d = this.outside.get(id);
-    const conversation = d?.conversation ?? row.providerSessions?.claude ?? row.providerSessionId;
-    if (conversation) {
+    const courante = d?.conversation ?? row.providerSessions?.claude ?? row.providerSessionId;
+    // Une image d'avant un vidage se relit dans le journal de sa conversation d'alors.
+    for (const conversation of [...(courante ? [courante] : []), ...anciennes(this.store, id, "claude")]) {
       const main = this.opts.claudeProjectsDir === undefined ? join(homedir(), ".claude", "projects") : this.opts.claudeProjectsDir;
       const roots = [d?.projects, main, ...(this.opts.otherProjectsDirs?.() ?? [])];
       for (const root of roots) {
@@ -1134,7 +1388,8 @@ export class SessionManager extends EventEmitter {
       titleFixed: Boolean(req.title?.trim()),
       cwd,
       model: req.model ?? (req.provider === "antigravity" ? ANTIGRAVITY.model : null),
-      mode: req.mode ?? (req.provider === "antigravity" ? ANTIGRAVITY.mode : null),
+      // Le CTO sans ses gardes part en Manuel, quel que soit le réglage demandé.
+      mode: this.dossierCto() && memeDossier(origin, this.dossierCto()!) && !this.gardesLa() ? MANUEL : (req.mode ?? (req.provider === "antigravity" ? ANTIGRAVITY.mode : null)),
       worktree,
     });
     if (req.provider === "antigravity" && (req.model ?? ANTIGRAVITY.model) === ANTIGRAVITY.model) this.store.updateSession(id, { effort: ANTIGRAVITY.effort });
@@ -1239,6 +1494,8 @@ export class SessionManager extends EventEmitter {
     if (this.outside.has(id)) return Promise.reject(new Error("cet agent est ouvert dans un terminal : ce réglage se change dans l'app Claude"));
     const fige = this.figes.size ? this.fige(this.store.getSession(id)?.cwd) : null;
     if (fige) return fige.then(() => this.connect(id));
+    const vidage = this.vidages.get(id);
+    if (vidage) return vidage.catch(() => {}).then(() => this.connect(id));
     const have = this.live.get(id);
     if (have && !have.conn.isClosed) return Promise.resolve(have);
     const going = this.connecting.get(id);
@@ -1248,9 +1505,15 @@ export class SessionManager extends EventEmitter {
     return p;
   }
 
-  private async doConnect(id: string): Promise<Live> {
-    const row = this.store.getSession(id);
-    if (!row) throw new Error("session inconnue");
+  /**
+   * `neuve` : une session neuve du moteur derrière la même fiche, sans rien reprendre (conversation vidée). La fiche et
+   * l'agent en marche ne changent qu'une fois la neuve ouverte : `basculer` peut encore refuser, et tout reste en l'état.
+   */
+  private async doConnect(id: string, neuve?: { basculer: () => SessionRow; bascule: () => void }): Promise<Live> {
+    const avant = this.store.getSession(id);
+    if (!avant) throw new Error("session inconnue");
+    // Vidée, elle garde son nom : le moteur ne la renomme pas d'après sa nouvelle conversation.
+    const row = neuve ? { ...avant, providerSessionId: null, titleFixed: true } : avant;
     const compte = this.compteDe(id);
     const cmd = this.command(row.provider);
     if (!cmd.ok) throw new Error(cmd.reason);
@@ -1278,6 +1541,7 @@ export class SessionManager extends EventEmitter {
     const paquet = this.paquetPris(row);
     const conn = new AcpConnection(launchCmd, row.cwd);
     const t = this.opts.initTimeoutMs ?? 60000;
+    let ouvert: Live | null = null;
     try {
       const init = await conn.request<any>(
         "initialize",
@@ -1302,20 +1566,34 @@ export class SessionManager extends EventEmitter {
       // L'adaptateur de Claude l'annonce au premier niveau de la réponse (`_meta.steering.supported`, lu le 28/12/2026).
       const steering = init?._meta?.steering?.supported === true;
       const live: Live = { conn, providerSessionId: sid ?? "", pending: new Map(), turnStart: null, images, steering, quota: Boolean(init?.agentCapabilities?.quota), asks: new Map(), booleans: new Set(), fenetres: new Map(), lastUpdate: Date.now(), paquet, paralleles: this.suivreParalleles(id, row.provider), openExecTools: new Set(), bgTools: new Set() };
+      ouvert = live;
       if (reglagesEnv) Object.assign(live, { reglagesEnv: JSON.stringify(reglagesEnv), compte });
+      const sansGardes = this.sansGardesDisque(row);
+      if (sansGardes) live.sansGardes = true;
+      // Des gardes retirées : la preuve d'avant ne vaut plus.
+      if (sansGardes && this.store.getSetting<CtoGarde>(CLE_CTO)?.preuve) this.store.setSetting(CLE_CTO, { dossier: this.dossierCto()! } satisfies CtoGarde);
+      if (this.estCto(row)) live.dossierClaude = launchCmd.env?.CLAUDE_CONFIG_DIR;
+      if (this.estCto(row) && this.store.getSetting<CtoGarde>(CLE_CTO)?.attente) live.attendPreuve = true;
+      // Claude la reçoit avec sa consigne système ; les autres, avec leur premier message.
+      const consigne = this.estCto(row) && row.provider === "claude" ? this.consigneDe(row, sansGardes, live.dossierClaude) : undefined;
+      live.consigne = consigne;
       // Pendant une reprise, l'agent rejoue l'historique : on l'a déjà, on ne l'écoute pas.
       // Sauf la première fois pour une session reprise de l'app Claude : ses messages d'avant viennent au fil.
       let replaying = false;
       // La reprise a échoué : l'agent peut encore redire l'ancienne conversation le temps de s'éteindre. Le 28/12, elle
       // s'est ainsi réécrite dans le fil.
       let abandonne = false;
-      const past = this.wantsHistory(row) ? new History() : null;
-      conn.on("notification", (method: string, params: any) => {
+      const past = !neuve && this.wantsHistory(row) ? new History() : null;
+      // Une session neuve n'écrit rien au fil avant le repère : ce qu'elle dit d'ici là attend la bascule.
+      let retenues: [string, any][] | null = neuve ? [] : null;
+      const ecouter = (method: string, params: any): void => {
         // La consommation est celle du compte, pas de la session : elle vaut à tout moment, reprise comprise.
         if (method === "quota/status_update") return void this.emit("quota", row.provider, params);
         if (method === "_claude/sdkMessage") {
           const chargee = versionAnnoncee(params?.message);
           if (chargee !== undefined) live.paquet = chargee;
+          if (chargee) this.prouverHarnais(id);
+          else if (chargee === null && live.attendPreuve && this.store.getSetting<CtoGarde>(CLE_CTO)?.attente) this.pose.echouer(id, { raison: "le CTO est reparti sans charger le harnais" });
           return;
         }
         // Une session supprimée n'écoute plus : son agent peut encore parler le temps de s'éteindre.
@@ -1328,12 +1606,17 @@ export class SessionManager extends EventEmitter {
         live.lastUpdate = Date.now(); // un sous-agent qui avance est aussi un signe de vie de son agent
         if (live.paralleles.prendre(params?.sessionId, u, () => this.suivreJournal(id, live))) return;
         this.onUpdate(id, row.provider, live, u);
+      };
+      conn.on("notification", (method: string, params: any) => {
+        if (retenues) retenues.push([method, params]);
+        else ecouter(method, params);
       });
       conn.on("request", (req: IncomingRequest) => this.onRequest(id, row.provider, live, req));
       conn.on("close", (reason: string) => this.onClose(id, row.provider, live, reason));
       // Le nom de l'agent suit sa conversation Claude, même neuve : sans lui, l'app Claude en invente un.
       const nom = row.titleFixed && row.title ? { options: { extraArgs: { name: row.title } } } : {};
-      const named = row.provider === "claude" ? { _meta: { claudeCode: { emitRawSDKMessages: ECOUTE_INIT, ...nom } } } : {};
+      // La consigne du CTO s'ajoute à celle de Claude, sans fichier ; elle part avec le processus.
+      const named = row.provider === "claude" ? { _meta: { claudeCode: { emitRawSDKMessages: ECOUTE_INIT, ...nom }, ...(consigne ? { systemPrompt: { append: consigne } } : {}) } } : {};
       if (sid && canLoad) {
         try {
           replaying = true;
@@ -1350,7 +1633,10 @@ export class SessionManager extends EventEmitter {
             throw e;
           }
           sid = null;
-          this.emitEvent(id, row.provider, "error", { message: "La conversation d'avant n'existe plus chez le fournisseur : l'agent repart d'une conversation neuve, sans le souvenir de ce fil." });
+          // Vidée et sans réponse depuis : le moteur n'a rien gardé d'elle, et rien ne se perd à en ouvrir une autre.
+          const videe = this.store.dernierVidage(id);
+          if (!videe || this.store.aReponduDepuis(id, videe))
+            this.emitEvent(id, row.provider, "error", { message: "La conversation d'avant n'existe plus chez le fournisseur : l'agent repart d'une conversation neuve, sans le souvenir de ce fil.", enCours: true });
         }
         replaying = false;
       } else {
@@ -1363,6 +1649,8 @@ export class SessionManager extends EventEmitter {
         if (typeof sid !== "string" || !sid) throw new Error("l'agent n'a pas donné d'identifiant de session");
       }
       live.providerSessionId = sid;
+      // La fiche telle qu'elle est au moment de basculer : un réglage touché pendant l'ouverture tient.
+      const voulue = neuve ? neuve.basculer() : row;
       this.nameAgy(row, sid);
       let models = choices(res?.models?.availableModels, "modelId");
       let curModel = res?.models?.currentModelId;
@@ -1383,25 +1671,49 @@ export class SessionManager extends EventEmitter {
       const modes = choices(res?.modes?.availableModes, "id");
       const patch: Parameters<Store["updateSession"]>[1] = {
         providerSessionId: sid,
-        providerSessions: { ...row.providerSessions, [row.provider]: sid },
+        // Vidée, elle ne reprend rien d'avant, pas même chez un autre moteur.
+        providerSessions: neuve ? { [row.provider]: sid } : { ...row.providerSessions, [row.provider]: sid },
+        ...(neuve ? { titleFixed: true, handoffPending: false, status: "idle" as const, preview: "Conversation vidée" } : {}),
       };
       if (Array.isArray(res?.configOptions)) patch.options = cfg.options;
       if (models.length) patch.models = models;
       // Antigravity n'annonce pas ce mode : HUD l'ajoute à une session de code qui a le mode « auto », et le tient lui-même.
       if (modes.length) patch.modes = row.provider === "antigravity" && row.kind !== "chat" && modes.some((m) => m.id === "auto") ? [...modes.filter((m) => m.id !== TOUT), { id: TOUT, name: "Tout autoriser" }] : modes;
       // Une conversation revient toujours au mode qui demande avant d'agir, quel que soit le défaut réglé chez l'agent.
-      const want = { model: row.model, mode: row.kind === "chat" ? "default" : row.mode, effort: row.effort };
+      const want = { model: voulue.model, mode: voulue.kind === "chat" ? "default" : sansGardes ? null : voulue.mode, effort: voulue.effort };
       const curMode = res?.modes?.currentModeId;
-      patch.model = typeof curModel === "string" ? curModel : row.model;
-      patch.mode = typeof curMode === "string" ? curMode : row.mode;
+      patch.model = typeof curModel === "string" ? curModel : voulue.model;
+      patch.mode = typeof curMode === "string" ? curMode : voulue.mode;
+      // Le Manuel du CTO se pose avant que quiconque ait l'agent : refusé par lui, il ne part pas.
+      if (sansGardes && modes.some((m) => m.id === MANUEL)) {
+        if (curMode !== MANUEL) await conn.request("session/set_mode", { sessionId: sid, modeId: MANUEL }, 20000);
+        patch.mode = MANUEL;
+        patch.modes = modes.filter((m) => m.id === MANUEL);
+      }
       this.live.set(id, live);
       this.contextCache.delete(id); // un agent qui redémarre peut avoir changé de modèle, d'outils, de réglages
       this.touch(id, patch);
+      neuve?.bascule();
+      for (const [method, params] of retenues ?? []) ecouter(method, params);
+      retenues = null;
       // Le modèle, le mode et l'effort voulus (choisis ici, ou repris de l'app Claude), s'ils diffèrent de ceux de l'agent.
-      await this.applyWishes(id, want);
-      await this.accorderReglages(id, live);
+      const reglerTout = async () => {
+        await this.applyWishes(id, want);
+        await this.accorderReglages(id, live);
+        if (!neuve) return;
+        // Les autres réglages de la conversation d'avant (bascules) : la neuve part avec ceux du moteur.
+        for (const o of voulue.options) {
+          const ici = this.store.getSession(id)?.options.find((x) => x.id === o.id);
+          if (o.id !== "effort" && ici && ici.value !== o.value && ici.choices.some((c) => c.id === o.value)) await this.setOption(id, o.id, o.value, { auto: true });
+        }
+      };
+      // La bascule faite, un réglage refusé se dit dans le fil : la neuve est déjà celle de l'agent.
+      if (neuve) await reglerTout().catch((e: Error) => this.emitEvent(id, row.provider, "error", { message: `Conversation vidée, mais un réglage n'a pas pris : ${e.message}` }));
+      else await reglerTout();
       return live;
     } catch (e) {
+      // Une session neuve abandonnée s'éteint sans rien dire au fil.
+      if (neuve && ouvert) ouvert.recycling = true;
       conn.close();
       await Promise.race([conn.done, new Promise((r) => setTimeout(r, 2500))]);
       const tail = conn.stderrTail.trim();
@@ -1457,6 +1769,100 @@ export class SessionManager extends EventEmitter {
     this.connecting.set(id, p);
     const neuf = await p;
     return { reprise: neuf.providerSessionId === row.providerSessionId };
+  }
+
+  /** Les conversations en train de se vider : ce qui leur arrive attend la session neuve. */
+  private vidages = new Map<string, Promise<{ deja?: true }>>();
+
+  /**
+   * Vide la conversation : la même fiche, une session neuve du moteur, démarrée comme une neuve. Le fil garde tout,
+   * avec un repère. Deux demandes n'en font qu'une ; `deja` : rien ne s'est dit depuis le début ou le dernier vidage.
+   * La neuve s'ouvre avant que l'ancienne s'éteigne : si elle ne s'ouvre pas, rien n'a changé.
+   */
+  vider(id: string, clientId?: string): Promise<{ deja?: true }> {
+    const encours = this.vidages.get(id);
+    if (encours) return encours;
+    const p = this.viderLaConversation(id, clientId).finally(() => this.vidages.delete(id));
+    this.vidages.set(id, p);
+    return p;
+  }
+
+  /** Pourquoi la conversation ne peut pas se vider maintenant ; rien si elle le peut. */
+  private refusVider(id: string): string | null {
+    const row = this.store.getSession(id);
+    if (!row || this.removed.has(id)) return "session inconnue";
+    if (this.stopped || this.draining) return "HUD est en train de s'arrêter";
+    if (this.outside.has(id)) return "l'agent est ouvert dans un terminal : vide la conversation là-bas";
+    if (row.archived) return "la session est archivée : ressors-la d'abord";
+    if (this.figes.size && this.fige(row.cwd)) return "son profil est en train de changer : attends un instant";
+    const live = this.live.get(id);
+    if (row.status === "waiting_permission" || live?.pending.size) return "une autorisation attend ta réponse : réponds d'abord";
+    if (live?.asks.size || this.store.openQuestions(id).length) return "une question attend ta réponse : réponds-y ou écarte-la d'abord";
+    if (this.inTurn(row) || this.hudTurns.has(id) || this.departs.has(id)) return "l'agent travaille : attends la fin de son tour, ou interromps-le";
+    if (this.queues.get(id)?.length) return "un message attend encore dans la file : retire-le, ou laisse-le partir";
+    if (live?.paralleles.auTravail().length) return "ses sous-agents travaillent encore : attends leur fin ou arrête-les";
+    if (live && (live.paralleles.commandes().some((c) => c.suivie) || this.hasBackgroundCommand(id, live))) return "une tâche de fond tourne encore : attends sa fin ou arrête-la";
+    return null;
+  }
+
+  private async viderLaConversation(id: string, clientId?: string): Promise<{ deja?: true }> {
+    // Il démarre, ou son contexte se mesure : on attend qu'il ait fini. Cette attente vient toujours en premier.
+    await this.connecting.get(id)?.catch(() => {});
+    await this.contextGoing.get(id);
+    const refuser = () => {
+      const non = this.refusVider(id);
+      if (non) throw new Error(non);
+    };
+    refuser();
+    let row = this.store.getSession(id)!;
+    // Reprise d'ailleurs et jamais relue : sa conversation vient au fil avant de se vider, pour y rester.
+    if (this.wantsHistory(row) && !this.hydrateFromDisk(row)) {
+      const p = this.doConnect(id).finally(() => this.connecting.delete(id));
+      this.connecting.set(id, p);
+      await p;
+      refuser();
+    }
+    if (!this.store.aParleDepuis(id, this.store.dernierVidage(id))) return { deja: true };
+    row = this.store.getSession(id)!;
+    const ancien = this.live.get(id);
+    const jauge = this.store.lastEvent(id, "context_usage", row.provider)?.payload as { size: number; limit?: number } | undefined;
+    const liste = this.store.lastEvent(id, "plan", row.provider)?.payload as { entries?: unknown[] } | undefined;
+    const p = this.doConnect(id, {
+      basculer: () => {
+        refuser(); // ce qui a pu arriver pendant l'ouverture
+        return this.store.getSession(id)!;
+      },
+      // La fiche porte la neuve : le reste suit d'un seul tenant, sans rien attendre.
+      bascule: () => {
+        noterAnciennes(this.store, id, { ...row.providerSessions, ...(row.providerSessionId ? { [row.provider]: row.providerSessionId } : {}) });
+        this.unwatch(id);
+        for (const m of [this.sentPrefs, this.rebonds, this.turnFrom, this.envoiSeul, this.replies, this.gestes, this.contextCache]) m.delete(id);
+        this.pausedQueues.delete(id);
+        this.openedBySwap.add(id);
+        this.emitEvent(id, row.provider, "history", repere(clientId));
+        // Les compteurs repartent : la jauge à zéro dans la même fenêtre, la liste de tâches retirée.
+        if (jauge) this.emitEvent(id, row.provider, "context_usage", { used: 0, size: jauge.size, ...(jauge.limit ? { limit: jauge.limit } : {}) });
+        if (liste?.entries?.length) this.emitEvent(id, row.provider, "plan", { entries: [] });
+      },
+    })
+      .then((neuf) => {
+        if (ancien) {
+          ancien.recycling = true;
+          clearTimeout(ancien.idleTimer);
+          clearInterval(ancien.suiviJournal?.timer);
+          ancien.conn.close();
+        }
+        return neuf;
+      })
+      .finally(() => this.connecting.delete(id));
+    this.connecting.set(id, p);
+    try {
+      await p;
+    } catch (e) {
+      throw new Error(`La conversation n'a pas été vidée : ${(e as Error).message}`);
+    }
+    if (ancien) await Promise.race([ancien.conn.done, new Promise((r) => setTimeout(r, 2500))]);
+    return {};
   }
 
   private fige(cwd: string | undefined): Promise<void> | null {
@@ -1554,7 +1960,7 @@ export class SessionManager extends EventEmitter {
     if (want.mode && want.mode !== row.mode && row.modes.some((m) => m.id === want.mode))
       await this.applyMode(id, want.mode).catch((e: Error) => {
         // Un refus de l'agent laisse le sien ; celui du réglage se dit, sinon la session paraît dans le mode demandé.
-        if (e.message === CONTOURNEMENT_ETEINT) this.emitEvent(id, row!.provider, "error", { message: `La session garde son mode de départ : ${e.message}.` });
+        if (e.message === CONTOURNEMENT_ETEINT) this.emitEvent(id, row!.provider, "error", { message: `La session garde son mode de départ : ${e.message}.`, enCours: true });
       });
     const model = matchChoice(want.model, row.models);
     if (model && model !== row.model) await this.setModel(id, model, { auto: true }).catch(() => {});
@@ -1614,6 +2020,14 @@ export class SessionManager extends EventEmitter {
       }
       if (d.type === "session_info") {
         const p = d.payload as { title?: string; mode?: string };
+        // Le CTO sans ses gardes qui change de mode de lui-même revient en Manuel ; s'il refuse, il s'arrête.
+        if (p.mode && live.sansGardes && p.mode !== MANUEL && p.mode !== "plan") {
+          void live.conn.request("session/set_mode", { sessionId: live.providerSessionId, modeId: MANUEL }, 20000).catch((e: Error) => {
+            this.emitEvent(id, provider, "error", { message: `HUD arrête l'agent : ${CTO_EN_MANUEL} (${e.message}).` });
+            live.conn.close();
+          });
+          continue;
+        }
         // Un nom donné par l'humain tient : le titre que l'agent propose ensuite ne le remplace pas.
         const named = this.store.getSession(id)?.titleFixed;
         this.touch(id, { ...(p.title && !named ? { title: p.title } : {}), ...(p.mode && !this.heldMode(id, p.mode) ? { mode: p.mode } : {}) });
@@ -1749,14 +2163,18 @@ export class SessionManager extends EventEmitter {
     const plan = exitPlan(tc);
     // Le réglage est une décision prise à froid : éteint, la fin d'un plan n'offre pas de le contourner (audit d'Archi, 28/12).
     const permis = this.agentPrefs().allowBypassMode;
-    const options = permissionOptions(req.params?.options).filter((o) => permis || !plan || !PLAN_SANS_GARDE.test(o.optionId));
+    // Le CTO sans ses gardes : aucun « oui » qui vaille pour la suite, et un plan approuvé reste en Manuel.
+    const restreint = live.sansGardes === true;
+    const options = permissionOptions(req.params?.options)
+      .filter((o) => permis || !plan || !PLAN_SANS_GARDE.test(o.optionId))
+      .filter((o) => !restreint || (plan ? !o.kind.startsWith("allow") || o.optionId === "exit-plan-default" : o.kind !== "allow_always"));
     const key = permissionKey(tc);
     const allowOnce = options.find((o) => o.kind === "allow_once");
     const requestId = randomUUID();
     // « Toujours » ne vaut que pour une demande dont on sait qu'elle est ordinaire :
     // jamais pour celle qu'une garde a forcée, ni pour celle dont on ignore l'origine.
     const origin = askOrigin(req.params);
-    const sure = origin.nature === "ordinaire";
+    const sure = origin.nature === "ordinaire" && !restreint;
     const detail = permissionDetail(tc);
     const description = plan ? undefined : permissionDescription(tc);
     const diffs = toolKind(tc.kind) === "edit" ? permissionDiffs(tc) : [];
@@ -1992,7 +2410,7 @@ export class SessionManager extends EventEmitter {
       ask.timer.unref?.();
     }
     live.asks.set(requestId, ask);
-    this.emitEvent(id, provider, "question_request", { requestId, questions: form.questions, ...(toolCallId ? { toolCallId } : {}), ...(delai > 0 ? { deferAfterMs: delai } : {}) });
+    this.emitEvent(id, provider, "question_request", { requestId, questions: form.questions, ...(toolCallId ? { toolCallId } : {}), ...(delai > 0 ? { deferAfterMs: delai } : {}), images: Boolean(this.opts.attachmentsDir) && live.images });
     if (!live.pending.size) this.touch(id, { status: "waiting_question" });
     this.watchOutside(id, live);
   }
@@ -2002,7 +2420,7 @@ export class SessionManager extends EventEmitter {
    * l'attend encore, elle lui revient dans la forme qu'il a demandée ; sinon elle
    * lui part en message, ce qui relance la conversation là où elle s'était arrêtée.
    */
-  resolveQuestion(id: string, requestId: string, answers: QuestionAnswer[] | null): void {
+  resolveQuestion(id: string, requestId: string, answers: AnswerInput[] | null): void {
     const row = this.store.getSession(id);
     if (!row) throw new Error("session inconnue");
     const there = this.outside.get(id);
@@ -2013,7 +2431,9 @@ export class SessionManager extends EventEmitter {
     if (!held && !open) throw new Error("cette question n'attend plus de réponse");
     const questions = held ? held.questions : (open!.questions as Question[]);
     const checked = answers ? checkAnswers(questions, answers) : null;
-    if (held && live) {
+    // Les images se gardent avant de rien résoudre : refusées, la question reste ouverte.
+    const attachments = checked ? this.garderImages(id, answers!, checked) : [];
+    if (held && live && !attachments.length) {
       clearTimeout(held.timer);
       live.asks.delete(requestId);
       live.lastUpdate = Date.now(); // la réponse de l'humain relance l'horloge du silence
@@ -2023,6 +2443,19 @@ export class SessionManager extends EventEmitter {
       this.watchOutside(id, live);
       return;
     }
+    if (held && live) {
+      // Le formulaire de l'agent ne prend que du texte : il se referme sans réponse, et la réponse part avec ses
+      // images en un seul message, devant la file — le même chemin qu'un message écrit devant une question.
+      clearTimeout(held.timer);
+      live.asks.delete(requestId);
+      live.lastUpdate = Date.now();
+      this.emitEvent(id, row.provider, "question_resolved", { requestId, outcome: "answered", answers: checked! });
+      held.req.respond({ action: "cancel" });
+      const text = lateText(questions, checked!);
+      const item: Queued = { queueId: randomUUID(), text, attachments, answer: true, repond: requestId };
+      this.couperPour(id, row, live, item);
+      return;
+    }
     if (!checked) {
       this.emitEvent(id, row.provider, "question_resolved", { requestId, outcome: "dismissed", late: true });
       if (!this.inTurn(row)) this.touch(id, { status: this.rest(id) });
@@ -2030,9 +2463,25 @@ export class SessionManager extends EventEmitter {
     }
     // Pendant un tour (l'agent a continué après la mise en attente), la réponse attend la fin du tour, comme tout message.
     const queue = this.queues.get(id) ?? [];
-    if (this.inTurn(row) && queue.length >= 20) throw new Error("trop de messages en attente dans cette session");
+    if (this.inTurn(row) && queue.length >= 20) {
+      this.retirerImages(id, attachments);
+      throw new Error("trop de messages en attente dans cette session");
+    }
     this.emitEvent(id, row.provider, "question_resolved", { requestId, outcome: "answered", answers: checked, late: true });
-    void this.answerLate(id, row, lateText(questions, checked)).catch((e) => this.emitEvent(id, row.provider, "error", { message: `réponse non envoyée : ${(e as Error).message}` }));
+    void this.answerLate(id, row, lateText(questions, checked), attachments, requestId).catch((e) => this.emitEvent(id, row.provider, "error", { message: `réponse non envoyée : ${(e as Error).message}` }));
+  }
+
+  /** Une réponse gardée mais jamais partie (retirée de la file, agent arrêté avant) : la même repart, images comprises. */
+  renvoyerReponse(id: string, requestId: string): void {
+    const row = this.store.getSession(id);
+    if (!row) throw new Error("session inconnue");
+    const r = this.store.reponse(id, requestId);
+    if (!r) throw new Error("cette réponse n'est plus là");
+    if (r.partie) throw new Error("elle est déjà partie");
+    if ((this.queues.get(id) ?? []).some((q) => q.repond === requestId)) throw new Error("cette réponse attend déjà son tour");
+    if (this.inTurn(row) && (this.queues.get(id)?.length ?? 0) >= 20) throw new Error("trop de messages en attente dans cette session");
+    const answers = r.answers as QuestionAnswer[];
+    void this.answerLate(id, row, lateText(r.questions as Question[], answers), answers.flatMap((a) => a.attachments ?? []), requestId).catch((e) => this.emitEvent(id, row.provider, "error", { message: `réponse non envoyée : ${(e as Error).message}` }));
   }
 
   /**
@@ -2040,16 +2489,16 @@ export class SessionManager extends EventEmitter {
    * pause restant pour le reste (demandé le 22/12 : « ça passe derrière la file, ça ne va pas »). Pendant un tour,
    * elle part à sa fin.
    */
-  private async answerLate(id: string, row: SessionRow, text: string): Promise<void> {
-    if (this.outside.has(id)) return this.prompt(id, text); // elle part dans son terminal
+  private async answerLate(id: string, row: SessionRow, text: string, attachments: Attachment[] = [], repond?: string): Promise<void> {
+    if (this.outside.has(id)) return this.take(id, row, text, [], undefined, undefined, false, false, attachments); // elle part dans son terminal
     if (row.archived) this.touch(id, { archived: false });
     const paused = this.pausedQueues.has(id);
-    if (!this.inTurn(row) && !this.draining) return this.start(id, [...(paused ? [] : this.takeInfos(id, row, text)), { text, attachments: [] }]);
+    if (!this.inTurn(row) && !this.draining) return this.start(id, [...(paused ? [] : this.takeInfos(id, row, text)), { text, attachments, ...(repond ? { repond } : {}) }]);
     const queue = this.queues.get(id) ?? [];
-    const item: Queued = { queueId: randomUUID(), text, attachments: [], answer: true };
+    const item: Queued = { queueId: randomUUID(), text, attachments, answer: true, ...(repond ? { repond } : {}) };
     queue.unshift(item);
     this.queues.set(id, queue);
-    this.emitEvent(id, row.provider, "message_queued", { queueId: item.queueId, text, answer: true });
+    this.emitEvent(id, row.provider, "message_queued", { queueId: item.queueId, text, ...(attachments.length ? { attachments } : {}), answer: true, ...(repond ? { repond } : {}) });
     this.emitQueue(id, row.provider);
   }
 
@@ -2060,12 +2509,20 @@ export class SessionManager extends EventEmitter {
    * avec l'éclair de la file.
    */
   async prompt(id: string, text: string, images: ImageInput[] = [], from?: From, clientId?: string, info = false, maintenant = false): Promise<void> {
-    const row = this.store.getSession(id);
+    // Un message écrit pendant qu'elle se vide part ensuite, dans la neuve, sous le repère.
+    const vide = (r: SessionRow) => !from && !images.length && estVider(text, r.provider, r.commands);
+    let row = this.store.getSession(id);
+    while (row && this.vidages.has(id) && !vide(row)) {
+      await this.vidages.get(id)!.catch(() => {});
+      row = this.store.getSession(id);
+    }
     if (!row) throw new Error("session inconnue");
     // Le renvoi d'un envoi déjà reçu (l'écran n'a pas vu l'accusé, la liaison a coupé) : rien de plus.
     if (clientId && (this.receiving.has(clientId) || this.store.sawClientId(id, clientId))) return;
     if (clientId) this.receiving.add(clientId);
     try {
+      // « /clear » écrit seul : HUD vide lui-même, le relais ne saurait pas suivre.
+      if (vide(row)) return void (await this.vider(id, clientId));
       return await this.take(id, row, text, images, from, clientId, info && Boolean(from), maintenant);
     } finally {
       if (clientId) this.receiving.delete(clientId);
@@ -2077,22 +2534,64 @@ export class SessionManager extends EventEmitter {
     return this.prompt(id, text, images, undefined, clientId, false, true);
   }
 
-  private async take(id: string, row: SessionRow, text: string, images: ImageInput[], from?: From, clientId?: string, info = false, maintenant = false): Promise<void> {
-    this.remplacee(row);
-    if (!text.trim() && !images.length) throw new Error("message vide");
-    // Écrire dans une session archivée la ressort : on ne parle pas à une session rangée.
-    if (row.archived) this.touch(id, { archived: false });
+  /** Garde les images d'un envoi : toutes, ou aucune. */
+  private garder(id: string, images: ImageInput[]): Attachment[] {
     if (images.length > MAX_IMAGES) throw new Error(`${MAX_IMAGES} images au plus par message`);
     const dir = this.opts.attachmentsDir;
     if (images.length && !dir) throw new Error("ce service ne garde pas d'images jointes");
     const attachments: Attachment[] = [];
-    const drop = () => attachments.forEach((a) => removeImage(dir!, id, a.id));
     try {
       for (const image of images) attachments.push(saveImage(dir!, id, image));
     } catch (e) {
-      drop(); // une image refusée : aucune n'est gardée, le message ne part pas à moitié
+      this.retirerImages(id, attachments); // une image refusée : aucune n'est gardée, le message ne part pas à moitié
       throw e;
     }
+    return attachments;
+  }
+
+  private retirerImages(id: string, attachments: Attachment[]): void {
+    for (const a of attachments) removeImage(this.opts.attachmentsDir!, id, a.id);
+  }
+
+  /**
+   * Les images d'une réponse : gardées comme celles d'un message, avec les mêmes limites pour la réponse entière,
+   * puis notées sur la réponse de leur question. Un agent qui ne lit pas les images la refuse tout de suite.
+   */
+  private garderImages(id: string, answers: AnswerInput[], checked: QuestionAnswer[]): Attachment[] {
+    const images = answers.flatMap((a) => a.images ?? []);
+    if (!images.length) return [];
+    if (this.live.get(id)?.images === false) throw new Error("cet agent ne lit pas les images : retire-les pour répondre");
+    const attachments = this.garder(id, images);
+    let pris = 0;
+    answers.forEach((a, i) => {
+      const n = a.images?.length ?? 0;
+      if (n) checked[i]!.attachments = attachments.slice(pris, (pris += n));
+    });
+    return attachments;
+  }
+
+  /** La demande de l'agent est retirée, son tour s'arrête, et ce message passe en premier. */
+  private couperPour(id: string, row: SessionRow, live: Live, item: Queued): void {
+    this.queues.set(id, [item, ...(this.queues.get(id) ?? [])]);
+    this.emitEvent(id, row.provider, "message_queued", { queueId: item.queueId, text: item.text, ...(item.attachments.length ? { attachments: item.attachments } : {}), ...(item.clientId ? { clientId: item.clientId } : {}), ...(item.answer ? { answer: true } : {}), ...(item.repond ? { repond: item.repond } : {}) });
+    this.emitQueue(id, row.provider);
+    if (item.repond && this.hudTurnInFlight(id, live)) live.coupePourReponse = true;
+    this.cancel(id);
+    // Un tour lancé hors de HUD n'a pas de réponse qui le finisse : la file repart d'ici.
+    if (!this.hudTurnInFlight(id, live)) {
+      this.unwatch(id);
+      this.touch(id, { status: this.rest(id) });
+      void this.next(id);
+    }
+  }
+
+  private async take(id: string, row: SessionRow, text: string, images: ImageInput[], from?: From, clientId?: string, info = false, maintenant = false, gardees: Attachment[] = []): Promise<void> {
+    this.remplacee(row);
+    if (!text.trim() && !images.length) throw new Error("message vide");
+    // Écrire dans une session archivée la ressort : on ne parle pas à une session rangée.
+    if (row.archived) this.touch(id, { archived: false });
+    const attachments = [...gardees, ...this.garder(id, images)];
+    const drop = () => this.retirerImages(id, attachments);
     const there = this.outside.get(id);
     // Au travail dans son terminal : le message attend dans la file de HUD, comme pour un agent que HUD mène (24/12) ;
     // « Envoyer maintenant » le pousse dans le terminal, qui le lit sans s'arrêter.
@@ -2113,19 +2612,8 @@ export class SessionManager extends EventEmitter {
     const live = this.live.get(id);
     // Le compactage du service ne retire rien ; la réponse tardive à une ancienne question a son propre chemin.
     if (!there && !from && !info && !COMPACT.test(text.trim()) && live && (live.pending.size || live.asks.size)) {
-      const queue = this.queues.get(id) ?? [];
-      const item: Queued = { queueId: randomUUID(), ...part, devant: true };
-      this.queues.set(id, [item, ...queue]);
       this.pausedQueues.delete(id);
-      this.emitEvent(id, row.provider, "message_queued", { queueId: item.queueId, text, ...(attachments.length ? { attachments } : {}), ...(clientId ? { clientId } : {}) });
-      this.emitQueue(id, row.provider);
-      this.cancel(id);
-      // Un tour lancé hors de HUD n'a pas de réponse qui le finisse : la file repart d'ici.
-      if (!this.hudTurnInFlight(id, live)) {
-        this.unwatch(id);
-        this.touch(id, { status: this.rest(id) });
-        void this.next(id);
-      }
+      this.couperPour(id, row, live, { queueId: randomUUID(), ...part, devant: true });
       return;
     }
     // Un message part tout de suite si la session est libre, information comprise (l'humain, 28/12 : « tout de suite si il
@@ -2205,14 +2693,14 @@ export class SessionManager extends EventEmitter {
   }
 
   /** Le message de l'humain part dans le terminal où l'agent est ouvert. */
-  private async tellOutside(id: string, row: SessionRow, d: Dehors, text: string, attachments: Attachment[], from?: From, clientId?: string): Promise<void> {
+  private async tellOutside(id: string, row: SessionRow, d: Dehors, text: string, attachments: Attachment[], from?: From, clientId?: string, repond = false): Promise<void> {
     if (from) throw new Error("cet agent est ouvert dans un terminal, hors de HUD : seul l'humain lui écrit d'ici. Pour le joindre : la commande « harnais dis »");
     // Une demande ouverte à l'écran prendrait le texte et « Entrée » pour une réponse : elle est écartée d'abord.
     const asking = d.status === "waiting_permission" || d.status === "waiting_question";
     const files = attachments.map((a) => imagePath(this.opts.attachmentsDir!, id, a.id)).filter(Boolean);
     const todo = this.todoNotes.bloc(id);
     const dite = todo ? todo.texte.replace(/<\/?system-reminder>\n?/g, "").trim() : "";
-    const whole = pasteable([text, ...files, asking ? REDEMANDE : "", dite].filter((t) => t && t.trim()).join("\n"));
+    const whole = pasteable([text, ...files, asking && !repond ? REDEMANDE : "", dite].filter((t) => t && t.trim()).join("\n"));
     const list = this.echoes.get(id) ?? [];
     list.push(this.echoKey(whole));
     this.echoes.set(id, list.slice(-20));
@@ -2255,6 +2743,8 @@ export class SessionManager extends EventEmitter {
       if (existing.provider !== "claude") return null;
       return this.nameOutside(existing, d);
     }
+    // Une conversation vidée, rouverte dans un terminal, ne revient jamais sur la fiche : l'agent a la sienne.
+    if (Object.values(toutesAnciennes(this.store)).some((l) => l.some((a) => a.id === d.conversation))) return null;
     let cwd: string;
     try {
       cwd = this.checkCwd(d.cwd);
@@ -2356,7 +2846,7 @@ export class SessionManager extends EventEmitter {
     if (!row || this.stopped) return;
     const shown = this.store.openQuestions(id).filter((x) => x.requestId.startsWith("toolu_"));
     for (const x of shown) if (x.requestId !== q?.id) this.emitEvent(id, row.provider, "question_resolved", { requestId: x.requestId, outcome: "answered" });
-    if (q && !this.outsideAnswered.has(q.id) && !shown.some((x) => x.requestId === q.id)) this.emitEvent(id, row.provider, "question_request", { requestId: q.id, questions: q.questions, toolCallId: q.id });
+    if (q && !this.outsideAnswered.has(q.id) && !shown.some((x) => x.requestId === q.id)) this.emitEvent(id, row.provider, "question_request", { requestId: q.id, questions: q.questions, toolCallId: q.id, images: Boolean(this.opts.attachmentsDir) });
   }
 
   /** Les sessions dont on lit l'écran pour y trouver une demande d'autorisation. */
@@ -2411,18 +2901,22 @@ export class SessionManager extends EventEmitter {
   }
 
   /** La réponse part au clavier dans son terminal ; la question ne quitte l'écran que si elle y est bien passée. */
-  private answerOutside(id: string, row: SessionRow, d: Dehors, requestId: string, answers: QuestionAnswer[] | null): void {
+  private answerOutside(id: string, row: SessionRow, d: Dehors, requestId: string, answers: AnswerInput[] | null): void {
     const open = this.store.openQuestions(id).find((q) => q.requestId === requestId);
     if (!open || this.outsideAnswered.has(requestId)) throw new Error("cette question n'attend plus de réponse");
     const questions = open.questions as Question[];
     const checked = answers ? checkAnswers(questions, answers) : null;
+    const attachments = checked ? this.garderImages(id, answers!, checked) : [];
     const terminal = (this.terminal ??= this.opts.terminal ?? new Terminal());
     this.outsideAnswered.add(requestId);
-    // Écarter : « Échap », comme au clavier.
-    void (checked ? terminal.answer(d, questions, checked) : terminal.interrupt(d)).then(
+    // Écarter : « Échap », comme au clavier. Avec des images, la réponse se colle en message, chemins compris : ses
+    // cases à cocher ne les prennent pas.
+    const geste = !checked ? terminal.interrupt(d) : attachments.length ? this.tellOutside(id, row, d, lateText(questions, checked), attachments, undefined, undefined, true) : terminal.answer(d, questions, checked);
+    void geste.then(
       () => this.emitEvent(id, row.provider, "question_resolved", checked ? { requestId, outcome: "answered", answers: checked } : { requestId, outcome: "dismissed" }),
       (e: Error) => {
         this.outsideAnswered.delete(requestId);
+        this.retirerImages(id, attachments);
         this.emitEvent(id, row.provider, "error", { message: e.message });
       },
     );
@@ -2470,7 +2964,7 @@ export class SessionManager extends EventEmitter {
   private emitQueue(id: string, provider: SessionRow["provider"]): void {
     const queue = this.queues.get(id) ?? [];
     this.emitEvent(id, provider, "queue_updated", {
-      queued: queue.map((q) => ({ queueId: q.queueId, text: q.text, ...(q.attachments.length ? { attachments: q.attachments } : {}), ...(q.from ? { from: q.from } : {}), ...(q.info ? { info: true } : {}), ...(q.muet ? { muet: true } : {}), ...(q.answer ? { answer: true } : {}), ...(q.seul ? { seul: true } : {}) })),
+      queued: queue.map((q) => ({ queueId: q.queueId, text: q.text, ...(q.attachments.length ? { attachments: q.attachments } : {}), ...(q.from ? { from: q.from } : {}), ...(q.info ? { info: true } : {}), ...(q.muet ? { muet: true } : {}), ...(q.answer ? { answer: true } : {}), ...(q.repond ? { repond: q.repond } : {}), ...(q.seul ? { seul: true } : {}) })),
       paused: this.pausedQueues.has(id),
     });
     // La liste le dit aussi (file en pause), sans que le fil soit ouvert.
@@ -2496,7 +2990,7 @@ export class SessionManager extends EventEmitter {
     const i = queue.findIndex((q) => q.queueId === queueId);
     if (!row || i < 0) throw new Error("ce message n'attend plus : il est déjà parti ou retiré");
     const [item] = queue.splice(i, 1);
-    if (this.opts.attachmentsDir) for (const a of item!.attachments) removeImage(this.opts.attachmentsDir, id, a.id);
+    if (this.opts.attachmentsDir && !item!.repond) for (const a of item!.attachments) removeImage(this.opts.attachmentsDir, id, a.id);
     this.emitEvent(id, row.provider, "message_unqueued", { queueId, reason: "cancelled" });
     if (queue.length === 0 && this.pausedQueues.delete(id)) this.emitQueue(id, row.provider);
   }
@@ -2562,7 +3056,7 @@ export class SessionManager extends EventEmitter {
     if (!row) throw new Error("session inconnue");
     const queue = this.queues.get(id) ?? [];
     for (const item of queue) {
-      if (this.opts.attachmentsDir) for (const a of item.attachments) removeImage(this.opts.attachmentsDir, id, a.id);
+      if (this.opts.attachmentsDir && !item.repond) for (const a of item.attachments) removeImage(this.opts.attachmentsDir, id, a.id);
       this.emitEvent(id, row.provider, "message_unqueued", { queueId: item.queueId, reason: "cancelled" });
     }
     this.queues.delete(id);
@@ -2826,6 +3320,7 @@ export class SessionManager extends EventEmitter {
         ...(p.attachments.length ? { attachments: p.attachments } : {}),
         ...(p.from ? { from: p.from } : {}),
         ...(p.clientId ? { clientId: p.clientId } : {}),
+        ...(p.repond ? { repond: p.repond } : {}),
         ...(p.info ? { info: true } : {}),
         ...(lot && !p.info ? { lot: { id: lot, rang: ++rangLot, total: demandes } } : {}),
       });
@@ -2851,6 +3346,7 @@ export class SessionManager extends EventEmitter {
       depart.fini();
     }
     if (!live) {
+      this.finCompactage(id);
       this.hudTurns.delete(id);
       if (this.stopped || this.removed.has(id)) return;
       if (notes.length) this.notes.set(id, [...notes, ...(this.notes.get(id) ?? [])]); // l'agent ne les a pas lus non plus
@@ -2861,6 +3357,7 @@ export class SessionManager extends EventEmitter {
       return this.next(id);
     }
     parts = this.rejoindre(id, row.provider, parts, live);
+    if (parts.length > 1) this.finCompactage(id, false);
     demandes = parts.filter((p) => !p.info).length;
     if (parts.some((p) => p.attachments.length) && !live.images) {
       // On ne fait pas partir le message amputé de ce qu'il montrait : l'humain décide de la suite.
@@ -2882,11 +3379,15 @@ export class SessionManager extends EventEmitter {
         this.sentPrefs.set(id, directive);
       }
     }
+    // La consigne du CTO que l'agent n'a pas : sans consigne système, ou changée sans qu'il ait pu repartir.
+    const actuelle = !isCompactTurn && this.estCto(row) ? this.consigneDe(this.store.getSession(id) ?? row, live.sansGardes === true, live.dossierClaude) : undefined;
+    const consigne = actuelle !== live.consigne ? actuelle : undefined;
+    if (consigne) blocks.push({ type: "text", text: consigne });
     const carried = row.handoffPending && !isCompactTurn;
     if (carried) {
       const hist = this.store.eventsSince(id, 0, row.provider);
       // Ne pas inclure le user_message qu'on vient juste d'écrire ci-dessus.
-      const before = hist.filter((e) => !(e.type === "user_message" && e.seq === this.store.getSession(id)?.lastSeq));
+      const before = depuisVidage(hist).filter((e) => !(e.type === "user_message" && e.seq === this.store.getSession(id)?.lastSeq));
       blocks.push({ type: "text", text: this.handover(row, before) });
       this.store.updateSession(id, { handoffPending: false });
     }
@@ -2952,7 +3453,9 @@ export class SessionManager extends EventEmitter {
           stopReason,
           durationMs: Date.now() - (activeLive.turnStart ?? Date.now()),
           ...(Object.keys(usage).length ? { usage } : {}),
+          ...(stopReason === "cancelled" && activeLive.coupePourReponse ? { reponse: true } : {}),
         });
+        activeLive.coupePourReponse = false;
         this.dropAsks(activeLive);
         // Certains agents (Claude/Gemini) répondent par un court message de limite en fin de tour sans erreur RPC :
         // on protège la file et on classe la session comme arrêtée par quota.
@@ -2965,6 +3468,9 @@ export class SessionManager extends EventEmitter {
         }
         this.touch(id, { status: this.rest(id) });
         if (todo && !quotaHit) this.todoNotes.confirmer(id, todo.ids);
+        if (consigne && !quotaHit) activeLive.consigne = consigne;
+        // Sans consigne système, un compactage peut l'avoir résumée : elle repartira.
+        if (isCompactTurn && row.provider !== "claude") activeLive.consigne = undefined;
         const done = this.store.getSession(id);
         if (done) this.noteEffortSeen(done);
         this.report(id, reply, null, stopReason);
@@ -3011,6 +3517,8 @@ export class SessionManager extends EventEmitter {
         }
       })
       .finally(() => {
+        if (!this.stopped && !this.removed.has(id)) this.finCompactage(id);
+        else this.compactages.delete(id);
         const shouldRecycle = activeLive.recycleAfterTurn;
         activeLive.turnStart = null;
         this.hudTurns.delete(id);
@@ -3024,12 +3532,7 @@ export class SessionManager extends EventEmitter {
         // Une compaction attend déjà en tête de file : elle suffit.
         if (autoCompactTrigger && !this.compactEnFile(id) && !this.stopped && !this.removed.has(id)) {
           const { used, max } = autoCompactTrigger;
-          this.emitEvent(id, row.provider, "history", {
-            role: "notice",
-            text: `<auto-compact>Auto-compactage déclenché par HUD (${Math.round(used / 1000)} k / ${Math.round(max / 1000)} k)</auto-compact>`,
-          });
-          this.contextCache.delete(id);
-          void this.prompt(id, "/compact").catch(() => {});
+          this.compacterSeul(id, `Auto-compactage déclenché par HUD (${Math.round(used / 1000)} k / ${Math.round(max / 1000)} k)`);
           return;
         }
         if (idleCompactSchedule !== null && !this.stopped && !this.removed.has(id)) {
@@ -3043,12 +3546,7 @@ export class SessionManager extends EventEmitter {
             // Ses sous-agents travaillent : elle n'est pas inactive, on repart pour un délai.
             if (this.occupee(cur)) return armer();
             if (typeof la.lastContextUsed !== "number" || la.lastContextUsed < 30_000) return;
-            this.emitEvent(id, cur.provider, "history", {
-              role: "notice",
-              text: `<auto-compact>Auto-compactage déclenché après ${mins} min d'inactivité</auto-compact>`,
-            });
-            this.contextCache.delete(id);
-            void this.prompt(id, "/compact").catch(() => {});
+            this.compacterSeul(id, `Auto-compactage déclenché après ${mins} min d'inactivité`);
           };
           const armer = () => {
             la.idleTimer = setTimeout(compacter, mins * 60_000);
@@ -3219,6 +3717,7 @@ export class SessionManager extends EventEmitter {
     // Un autre mode pourrait laisser l'agent agir sans demander : la garde de la conversation ne verrait plus rien.
     if (row.kind === "chat") throw new Error("une conversation garde son mode : l'agent demande avant d'agir");
     this.refuseBypass(mode, row.provider);
+    if (mode !== MANUEL && this.sansGardes(row)) throw new Error(CTO_EN_MANUEL);
     const there = this.outside.get(id);
     if (there) return this.tune(id, row, there, { mode });
     return this.applyMode(id, mode);
@@ -3241,6 +3740,7 @@ export class SessionManager extends EventEmitter {
     const row = this.store.getSession(id);
     if (!row) throw new Error("session inconnue");
     this.refuseBypass(mode, row.provider);
+    if (mode !== MANUEL && this.sansGardes(row)) throw new Error(CTO_EN_MANUEL);
     const live = await this.connect(id);
     const modeId = row.provider === "antigravity" && mode === TOUT ? "auto" : mode;
     if (modeId === mode || row.modes.some((m) => m.id === modeId)) await live.conn.request("session/set_mode", { sessionId: live.providerSessionId, modeId }, 20000);
@@ -3377,7 +3877,7 @@ export class SessionManager extends EventEmitter {
       // Rien à reprendre dans un fil vide.
       // Un message écrit pendant le passage a déjà emporté la reprise : rien de plus.
       const la = this.store.getSession(id);
-      if (la?.handoffPending && !this.inTurn(la) && !this.hudTurns.has(id) && this.store.eventsSince(id, 0, target).some((e) => e.type === "user_message" || e.type === "history" && (e.payload as any)?.role !== "notice")) {
+      if (la?.handoffPending && !this.inTurn(la) && !this.hudTurns.has(id) && depuisVidage(this.store.eventsSince(id, 0, target)).some((e) => e.type === "user_message" || e.type === "history" && (e.payload as any)?.role !== "notice")) {
         void this.start(id, [{ text: REPRISE, attachments: [], reprise: true }]).catch(() => {});
       }
     } catch (e) {
@@ -3771,7 +4271,7 @@ export class SessionManager extends EventEmitter {
       const k = norm(s.worktree?.origin ?? s.cwd);
       byDir.set(k, [...(byDir.get(k) ?? []), s]);
       const agyId = s.providerSessions?.antigravity ?? (s.provider === "antigravity" ? s.providerSessionId : null);
-      if (agyId) linkedByAgyId.set(agyId, { id: s.id, title: s.title, provider: s.provider });
+      for (const c of [...(agyId ? [agyId] : []), ...anciennes(this.store, s.id, "antigravity")]) linkedByAgyId.set(c, { id: s.id, title: s.title, provider: s.provider });
     }
     const out = new Map<
       string,
@@ -3922,16 +4422,20 @@ export class SessionManager extends EventEmitter {
   /** Les pages et artefacts que les agents ont écrits, toutes sessions confondues, le plus récent d'abord. */
   pages(): { pages: PageEntry[]; partiel: boolean } {
     const { rows, partiel } = this.store.toolEvents();
-    return { pages: listPages(this.store.listSessions(), rows, 200, this.opts.antigravityBrainDir), partiel };
+    const sessions = this.store.listSessions();
+    // Les artefacts d'Antigravity d'avant un vidage restent listés sous leur agent.
+    const avant = sessions.flatMap((s) => anciennes(this.store, s.id, "antigravity").map((c) => ({ id: s.id, cwd: s.cwd, providerSessions: { antigravity: c } })));
+    return { pages: listPages([...sessions, ...avant], rows, 200, this.opts.antigravityBrainDir), partiel };
   }
 
-  /** Le dossier d'artefacts Antigravity d'une session, s'il existe sur le disque. */
-  artifactDir(id: string): string | null {
+  /** Le dossier d'artefacts Antigravity d'une session, s'il existe sur le disque. `fichier` : celui qu'on cherche ; absent de la conversation courante, il se lit dans celle d'avant un vidage. */
+  artifactDir(id: string, fichier?: string): string | null {
     if (this.opts.antigravityBrainDir === null) return null;
     const row = this.store.getSession(id);
     if (!row) return null;
     const root = this.opts.antigravityBrainDir ?? join(homedir(), ".gemini", "antigravity-cli", "brain");
-    return antigravityArtifactDir(row, root);
+    const dossiers = [antigravityArtifactDir(row, root), ...anciennes(this.store, id, "antigravity").map((c) => antigravityArtifactDir({ providerSessions: { antigravity: c } }, root))].filter((d): d is string => Boolean(d));
+    return (fichier ? dossiers.find((d) => existsSync(join(d, fichier))) : undefined) ?? dossiers[0] ?? null;
   }
 
   // ── la copie isolée d'une session ─────────────────────────────────────
@@ -4062,6 +4566,8 @@ export class SessionManager extends EventEmitter {
 
   async shutdown(): Promise<void> {
     this.stopped = true;
+    this.pose.arreter();
+    this.paquet.arreter();
     for (const t of this.watchdogs.values()) clearTimeout(t);
     this.watchdogs.clear();
     for (const t of this.turnGuards.values()) clearTimeout(t);

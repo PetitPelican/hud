@@ -15,6 +15,11 @@ import { Besoin, GuideEnGrand } from "./EnGrand.tsx";
 import { D, METIERS, Trait } from "./icones.tsx";
 import "./aide.css";
 import { PrerequisPoste } from "./PrerequisPoste.tsx";
+import { AvantDeCommencer } from "./AvantDeCommencer.tsx";
+import { ouvrirCto, rejoindreCto } from "../../lib/cto.ts";
+
+/** « Avant de commencer » se lit une fois par appareil ; il se retrouve dans le guide. */
+const AVANT = "cockpit.avantDeCommencer";
 
 const SERVICES: { id: ProviderId; nom: string; avec: string }[] = [
   { id: "claude", nom: "Claude", avec: "Avec ton abonnement Claude." },
@@ -112,7 +117,7 @@ function useSessionsAilleurs(actif: boolean): number | null {
   return n;
 }
 
-function Portes({ pret, versBesoin, versConnexion, versGuide, importer }: { pret: ProviderId; versBesoin: () => void; versConnexion: () => void; versGuide: () => void; importer: () => void }) {
+function Portes({ pret, raison, versBesoin, versConnexion, versGuide, importer }: { pret: ProviderId; raison: string | null; versBesoin: () => void; versConnexion: () => void; versGuide: () => void; importer: () => void }) {
   const { blocage, phrases } = useBlocage();
   const [besoin, setBesoin] = useState("");
   const sessions = useSessionsAilleurs(true);
@@ -129,6 +134,11 @@ function Portes({ pret, versBesoin, versConnexion, versGuide, importer }: { pret
         {SERVICES.find((s) => s.id === pret)?.nom} est connecté
       </span>
       <h1>Que veux-tu faire en premier ?</h1>
+      {raison && (
+        <p role="alert" className="ad-note ad-rate">
+          Le CTO n'a pas pu être créé : {raison}
+        </p>
+      )}
       <PrerequisPoste />
       <div className="ad-po">
         <section className="ad-p">
@@ -147,7 +157,7 @@ function Portes({ pret, versBesoin, versConnexion, versGuide, importer }: { pret
             </>
           ) : (
             <>
-              <p>Dis-le avec tes mots. L'aide te propose l'agent qui convient, tu vérifies, tu le crées.</p>
+              <p>Dis-le avec tes mots. Le guide te propose l'agent qui convient, tu vérifies, tu le crées.</p>
               <form
                 className="ad-sa"
                 onSubmit={(e) => {
@@ -206,37 +216,91 @@ function Portes({ pret, versBesoin, versConnexion, versGuide, importer }: { pret
   );
 }
 
+/** « Revoir la page d'accueil », depuis les Réglages : ce qu'il faut, et ce qui est là maintenant. Ne crée rien. */
+export function RevoirAccueil() {
+  const { providers, logo, set, profileAccounts } = usePick("providers", "logo", "set", "profileAccounts");
+  const { etat } = useServices();
+  useReleveServices(true);
+  const cto = useStore((s) => Object.values(s.sessions).some((x) => x.cto && !x.archived));
+  const fermer = () => set({ sheet: "settings_systeme" });
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && useStore.getState().set({ sheet: "settings_systeme" });
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+  const connecte = providers.some((p) => etat(p.id) === "pret");
+  const relu = !providers.some((p) => p.available) || Object.keys(profileAccounts).length > 0;
+  return (
+    <div className="ad ad-page" role="dialog" aria-label="Page d'accueil" data-premier="revue">
+      <div className="ad-hb">
+        <span className="lg">
+          <HudWord logo={logo} height={26} />
+        </span>
+        <button type="button" className="ad-tx hb-x" data-passer aria-label="Fermer" onClick={fermer}>
+          <Trait d="M3.5 3.5l9 9M12.5 3.5l-9 9" size={18} />
+        </button>
+      </div>
+      <AvantDeCommencer continuer={fermer} revue={{ compte: connecte || (relu ? false : null), cto }} />
+    </div>
+  );
+}
+
 export function PremierLancement() {
   const { providers, logo, set, profileAccounts } = usePick("providers", "logo", "set", "profileAccounts");
   const { etat } = useServices();
   useReleveServices(true);
-  const [vue, setVue] = useState<"auto" | "connexion" | "besoin">("auto");
+  const [vue, setVue] = useState<"avant" | "auto" | "connexion" | "besoin">(() => (localStorage.getItem(AVANT) ? "auto" : "avant"));
   // Le guide se lit par-dessus la vue en cours, et y ramène ; `null` : son sommaire.
   const [guide, setGuide] = useState<{ page: string | null } | null>(null);
-  const pret = providers.map((p) => p.id).find((id) => etat(id) === "pret") ?? null;
   const claudePret = etat("claude") === "pret";
+  const pret = claudePret ? "claude" : (providers.map((p) => p.id).find((id) => etat(id) === "pret") ?? null);
+  // Un compte est prêt : on arrive chez le CTO. Les deux portes restent pour le poste où HUD n'en crée pas.
+  const [sansCto, setSansCto] = useState<{ raison: string | null } | null>(null);
+  const versCto = vue === "auto" && !guide && !sansCto ? pret : null;
+  useEffect(() => {
+    if (!versCto) return;
+    let la = true;
+    rejoindreCto(versCto).then(
+      (id) => {
+        if (!la) return;
+        if (!id) return setSansCto({ raison: null });
+        ouvrirCto(id);
+        useAide.getState().finir();
+      },
+      (e: Error) => la && setSansCto({ raison: e.message }),
+    );
+    return () => {
+      la = false;
+    };
+  }, [versCto]);
+  const continuer = () => {
+    localStorage.setItem(AVANT, "vu");
+    setVue("auto");
+  };
   // Parti connecter Claude depuis les portes : on y revient dès qu'il est là.
   useEffect(() => {
     if (claudePret) setVue((v) => (v === "connexion" ? "auto" : v));
   }, [claudePret]);
   const relu = Object.keys(profileAccounts).length > 0;
-  const passer = () => useAide.getState().finir();
+  const passer = () => (pret ? useAide.getState().finir() : useAide.getState().passer());
   const importer = () => {
     passer();
     set({ sheet: "import" });
   };
   const connexion = vue === "connexion" || !pret;
   return (
-    <div className="ad ad-page" data-premier={guide ? "guide" : vue === "besoin" ? "besoin" : connexion ? "connexion" : "portes"}>
+    <div className="ad ad-page" data-premier={vue === "avant" ? "avant" : guide ? "guide" : vue === "besoin" ? "besoin" : connexion ? "connexion" : versCto ? "cto" : "portes"}>
       <div className="ad-hb">
         <span className="lg">
           <HudWord logo={logo} height={26} />
         </span>
-        <button type="button" className="ad-tx" data-passer onClick={passer}>
+        <button type="button" className="ad-tx" data-passer onClick={vue === "avant" ? continuer : passer}>
           Passer
         </button>
       </div>
-      {guide ? (
+      {vue === "avant" ? (
+        <AvantDeCommencer continuer={continuer} />
+      ) : guide ? (
         <GuideEnGrand page={guide.page} voir={(page) => setGuide({ page })} retour={() => setGuide(null)} />
       ) : vue === "besoin" ? (
         <Besoin
@@ -251,6 +315,12 @@ export function PremierLancement() {
         <div className="ad-co">
           <p className="ad-in ad-gris" role="status">
             Vérification des comptes…
+          </p>
+        </div>
+      ) : versCto ? (
+        <div className="ad-co">
+          <p className="ad-in ad-gris" role="status">
+            Ton premier agent arrive…
           </p>
         </div>
       ) : (
@@ -279,7 +349,7 @@ export function PremierLancement() {
               </div>
             </div>
           ) : (
-            <Portes pret={pret} versBesoin={() => setVue("besoin")} versConnexion={() => setVue("connexion")} versGuide={() => setGuide({ page: null })} importer={importer} />
+            <Portes pret={pret} raison={sansCto?.raison ?? null} versBesoin={() => setVue("besoin")} versConnexion={() => setVue("connexion")} versGuide={() => setGuide({ page: null })} importer={importer} />
           )}
         </div>
       )}

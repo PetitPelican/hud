@@ -8,6 +8,8 @@ import type { ProviderId, SessionSummary } from "../../../packages/protocol/src/
 
 /** Le nom que le service donne de lui-même sur sa route de santé. */
 export const SERVICE = "agent-cockpit";
+/** L'identité de l'application pour Windows : ses fenêtres se rangent sous le même bouton, avec son icône. */
+export const APP_ID = "agent-cockpit.desktop";
 /** Le témoin de connexion que le service attend. */
 export const COOKIE = "cockpit_token";
 

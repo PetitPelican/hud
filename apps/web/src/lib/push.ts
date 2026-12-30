@@ -20,6 +20,15 @@ export function pushObstacle(env: { secure: boolean; worker: boolean; manager: b
   return null;
 }
 
+/** Ce que la ligne des notifications dit de cet appareil ; empêchées, elle dit pourquoi. */
+export function pushHint(push: PushState | null, obstacle: string | null): string {
+  if (push === "blocked") return "Refusées dans le navigateur : rouvre-les dans ses réglages.";
+  if (push === null) return "Vérification…";
+  // Sans obstacle connu, seul le service de fond a pu manquer.
+  if (push === "unsupported") return obstacle ?? "Le service de fond de l'écran ne démarre pas.";
+  return "Quand un agent a besoin de toi, écran fermé";
+}
+
 export function environment() {
   const ua = navigator.userAgent;
   return {

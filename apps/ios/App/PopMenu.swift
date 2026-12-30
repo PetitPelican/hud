@@ -6,7 +6,7 @@ enum MenuIcon {
     static let of = [
         "Suivi": "list.bullet.clipboard",
         "Fichiers": "folder",
-        "Modifications": "plus.forwardslash.minus",
+        "Fichiers modifiés": "plus.forwardslash.minus",
         "Terminal": "terminal",
         "Contexte": "chart.pie",
         "Renommer": "pencil",
@@ -14,7 +14,7 @@ enum MenuIcon {
         "Session": "slider.horizontal.3",
         "Plus": "ellipsis.circle",
         "Réglages de la session": "gearshape",
-        "Remote Control (Claude)": "antenna.radiowaves.left.and.right",
+        "Accès à distance (Claude)": "antenna.radiowaves.left.and.right",
         "Reprendre la file": "play",
         "Mettre la file en pause": "pause",
         "Reprendre la file d'attente": "play",

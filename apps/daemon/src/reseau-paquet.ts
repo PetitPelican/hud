@@ -88,9 +88,18 @@ function lireMarque(fichier: string): Marque | null {
   }
 }
 
+/** Le fichier n'est pas celui de l'éditeur : l'humain lit une phrase, la raison exacte est dans `detail`. */
+export class VerificationEchouee extends Error {
+  readonly detail: string;
+  constructor(detail: string) {
+    super("La vérification du programme a échoué. Rien n'a été installé.");
+    this.detail = detail;
+  }
+}
+
 async function exigerSignature(o: OptionsPaquet, fichier: string): Promise<void> {
   const s = await (o.signature ?? signatureWindows)(fichier);
-  if (s.statut !== "Valid" || s.editeur !== EDITEUR) throw new Error(`signature refusée (${s.statut || "absente"}) : ce fichier ne vient pas de l'éditeur attendu, il n'est pas lancé`);
+  if (s.statut !== "Valid" || s.editeur !== EDITEUR) throw new VerificationEchouee(`signature refusée (${s.statut || "absente"}) : ce fichier ne vient pas de l'éditeur attendu, il n'est pas lancé`);
 }
 
 /** Les programmes de cette version, prêts à lancer : déjà contrôlés, ou téléchargés et contrôlés maintenant. */
@@ -138,7 +147,7 @@ export async function preparerPaquet(o: OptionsPaquet, avancee: Avancee, signal?
     await pipeline(Readable.fromWeb(r.body as ReadableStream), compte, createWriteStream(msi), { signal });
 
     avancee({ phase: "verification" });
-    if ((await empreinte(msi)) !== attendue) throw new Error("l'empreinte du paquet téléchargé n'est pas celle attendue : il n'est pas ouvert");
+    if ((await empreinte(msi)) !== attendue) throw new VerificationEchouee("l'empreinte du paquet téléchargé n'est pas celle attendue : il n'est pas ouvert");
     await exigerSignature(o, msi);
     signal?.throwIfAborted();
     const sortie = join(travail, "x");

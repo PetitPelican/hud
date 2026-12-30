@@ -11,6 +11,9 @@
 .go button[aria-selected="true"] { background: var(--sel); color: var(--accent-text); }
 .go button::after { content: attr(data-n); position: absolute; top: 38px; left: 0; z-index: 60; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); font-size: 12px; line-height: 16px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
 .go button:hover::after, .go button:focus-visible::after { opacity: 1; }
+.go button[data-efface]::after { opacity: 0; transition: none; }
+/* Au doigt, pas de survol : le nom resterait posé sur la page. Le nom accessible, lui, reste. */
+@media (hover: none), (pointer: coarse) { .go button::after { content: none; } }
 /* Sous la saisie, à gauche. La place comptée : le nom du dépôt part d'abord, puis les mots des boutons. */
 .gt-place { flex: 1 1 190px; min-width: 0; margin-right: auto; container-type: inline-size; }
 .gt { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 13px; }

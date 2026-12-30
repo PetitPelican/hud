@@ -1,8 +1,9 @@
 // Menu déroulant sur-mesure pour HUD : remplace tous les <select> natifs
 // par un menu flottant obsidienne arrondi, contrasté, avec coche ambre et navigation clavier.
 // Rendu via portail dans document.body pour ne jamais être rogné par un conteneur scrollable.
+// `multiple` : plusieurs choix cochés, le menu reste ouvert ; `recherche` : un champ filtre la liste.
 import { Nom } from "./Menu.tsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 export type SelectOption = {
@@ -12,10 +13,15 @@ export type SelectOption = {
   disabled?: boolean;
 };
 
-type Props = {
-  value: string;
-  onChange: (value: string) => void;
+type Choix =
+  | { multiple?: false; value: string; onChange: (value: string) => void }
+  /** `onChange` bascule une valeur ; `plusieurs` suit le nombre quand il y en a au moins deux (« 2 gammes »). */
+  | { multiple: true; values: readonly string[]; onChange: (value: string) => void; plusieurs: string };
+
+type Props = Choix & {
   options: SelectOption[];
+  /** Nom du champ qui filtre la liste, quand elle est longue. */
+  recherche?: string;
   placeholder?: string;
   disabled?: boolean;
   "aria-label"?: string;
@@ -34,8 +40,8 @@ const SIZE_CLS = {
   md: "h-10 rounded-xl px-3 text-sm gap-2",
 } as const;
 
-export function Select({
-  value,
+export function Select(props: Props) {
+  const {
   onChange,
   options,
   placeholder = "Choisir…",
@@ -47,8 +53,12 @@ export function Select({
   size = "sm",
   variant = "field",
   align = "left",
-}: Props) {
+  recherche,
+  } = props;
+  const coches = props.multiple ? props.values : [props.value];
   const [open, setOpen] = useState(false);
+  const [cherche, setCherche] = useState("");
+  const id = useId();
   const [activeIdx, setActiveIdx] = useState(-1);
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number; maxH: number }>({
     top: 0,
@@ -58,8 +68,25 @@ export function Select({
   });
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const champRef = useRef<HTMLInputElement>(null);
 
-  const selected = options.find((o) => o.value === value) ?? null;
+  const selected = options.find((o) => coches.includes(o.value)) ?? null;
+  const dit = props.multiple && props.values.length > 1 ? `${props.values.length} ${props.plusieurs}` : (selected?.label ?? placeholder);
+  const q = cherche.trim().toLowerCase();
+  const vus = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  const actif = open && vus[activeIdx] ? `${id}-${activeIdx}` : undefined;
+
+  const fermer = () => {
+    setOpen(false);
+    setCherche("");
+  };
+  const choisir = (v: string) => {
+    onChange(v);
+    // Plusieurs choix : le menu reste ouvert jusqu'à Échap, Tab ou un clic ailleurs.
+    if (props.multiple) return;
+    fermer();
+    btnRef.current?.focus();
+  };
 
   const updatePos = () => {
     const el = btnRef.current;
@@ -82,49 +109,59 @@ export function Select({
   useLayoutEffect(() => {
     if (!open) return;
     updatePos();
-    const idx = Math.max(0, options.findIndex((o) => o.value === value));
-    setActiveIdx(idx);
-  }, [open, value, options.length]);
+    setActiveIdx(Math.max(0, vus.findIndex((o) => !props.multiple && o.value === props.value)));
+  }, [open, props.multiple ? "" : props.value, vus.length]);
+  // Cocher change le libellé du bouton, donc sa place : le menu le suit sans perdre la ligne active.
+  useLayoutEffect(() => {
+    if (open) updatePos();
+  }, [dit]);
+  useEffect(() => {
+    if (open) champRef.current?.focus();
+  }, [open]);
+  useEffect(() => {
+    if (actif) document.getElementById(actif)?.scrollIntoView({ block: "nearest" });
+  }, [actif]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
+      fermer();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setOpen(false);
+        fermer();
+        btnRef.current?.focus();
+      } else if (e.key === "Tab") {
+        // Le focus revient au bouton d'abord : la tabulation repart de lui, pas du bout de la page.
+        fermer();
         btnRef.current?.focus();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
         setActiveIdx((i) => {
-          for (let step = 1; step <= options.length; step++) {
-            const next = (i + step) % options.length;
-            if (!options[next]?.disabled) return next;
+          for (let step = 1; step <= vus.length; step++) {
+            const next = (i + step) % vus.length;
+            if (!vus[next]?.disabled) return next;
           }
           return i;
         });
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setActiveIdx((i) => {
-          for (let step = 1; step <= options.length; step++) {
-            const next = (i - step + options.length) % options.length;
-            if (!options[next]?.disabled) return next;
+          for (let step = 1; step <= vus.length; step++) {
+            const next = (i - step + vus.length) % vus.length;
+            if (!vus[next]?.disabled) return next;
           }
           return i;
         });
-      } else if (e.key === "Enter" || e.key === " ") {
+      } else if (e.key === "Enter" || (e.key === " " && !recherche)) {
+        // Dans le champ de recherche, l'espace s'écrit.
         e.preventDefault();
-        const opt = options[activeIdx];
-        if (opt && !opt.disabled) {
-          onChange(opt.value);
-          setOpen(false);
-          btnRef.current?.focus();
-        }
+        const opt = vus[activeIdx];
+        if (opt && !opt.disabled) choisir(opt.value);
       }
     };
     const onScrollOrResize = () => updatePos();
@@ -138,7 +175,7 @@ export function Select({
       window.removeEventListener("resize", onScrollOrResize);
       window.removeEventListener("scroll", onScrollOrResize, true);
     };
-  }, [open, activeIdx, options, onChange]);
+  }, [open, activeIdx, vus, onChange]);
 
   const baseVariant =
     variant === "ghost"
@@ -153,13 +190,16 @@ export function Select({
         role="combobox"
         aria-expanded={open}
         aria-haspopup="listbox"
-        aria-label={ariaLabel}
-        title={title ?? selected?.label}
+        data-coches={(props.multiple && props.values.length) || undefined}
+        aria-controls={open ? `${id}-liste` : undefined}
+        aria-activedescendant={recherche ? undefined : actif}
+        aria-label={props.multiple && ariaLabel ? `${ariaLabel} : ${coches.length ? options.filter((o) => coches.includes(o.value)).map((o) => o.label).join(", ") : "sans filtre"}` : ariaLabel}
+        title={title ?? (selected ? dit : undefined)}
         disabled={disabled}
-        onClick={() => !disabled && setOpen((v) => !v)}
+        onClick={() => !disabled && (open ? fermer() : setOpen(true))}
         className={`inline-flex min-w-0 items-center justify-between whitespace-nowrap transition-colors focus:outline-none focus-visible:border-muted/50 disabled:cursor-not-allowed disabled:opacity-45 ${SIZE_CLS[size]} ${baseVariant} ${className}`}
       >
-        <span className="min-w-0 truncate text-left">{selected ? selected.label : placeholder}</span>
+        <span className="min-w-0 truncate text-left">{dit}</span>
         <svg
           width="13"
           height="13"
@@ -175,8 +215,6 @@ export function Select({
         createPortal(
           <div
             ref={menuRef}
-            role="listbox"
-            aria-label={ariaLabel}
             style={{
               position: "fixed",
               top: pos.top,
@@ -186,47 +224,78 @@ export function Select({
               maxHeight: pos.maxH,
             }}
             onMouseDown={(e) => e.stopPropagation()}
-            className="z-[90] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md"
+            className="z-[90] flex flex-col rounded-xl border border-line bg-raised p-1 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md"
           >
-            {options.map((opt, idx) => {
-              const isSelected = opt.value === value;
-              const isActive = idx === activeIdx;
-              return (
-                <button
-                  key={opt.value + "::" + idx}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  disabled={opt.disabled}
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => {
-                    if (opt.disabled) return;
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    isSelected
-                      ? "bg-sel/90 font-medium text-ink"
-                      : isActive
-                        ? "bg-hover text-ink"
-                        : "text-ink/85 hover:bg-hover"
-                  }`}
-                >
-                  <span className="min-w-0 flex-1">
-                    <Nom className="block">{opt.label}</Nom>
-                    {opt.hint && <Nom className="mt-0.5 block text-2xs text-muted">{opt.hint}</Nom>}
-                  </span>
-                  {isSelected && (
-                    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-accent-text">
-                      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  )}
-                </button>
-              );
-            })}
+            {recherche && (
+              <input
+                ref={champRef}
+                role="combobox"
+                aria-expanded
+                aria-controls={`${id}-liste`}
+                aria-activedescendant={actif}
+                aria-autocomplete="list"
+                aria-label={recherche}
+                placeholder={recherche}
+                value={cherche}
+                onChange={(e) => setCherche(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                className="mb-1 w-full shrink-0 border-b border-line bg-transparent px-2.5 py-2 text-xs text-ink outline-none placeholder:text-muted max-md:text-base"
+              />
+            )}
+            <div id={`${id}-liste`} role="listbox" aria-label={ariaLabel} aria-multiselectable={props.multiple || undefined} className="min-h-0 overflow-x-hidden overflow-y-auto">
+              {vus.map((opt, idx) => {
+                const isSelected = coches.includes(opt.value);
+                const isActive = idx === activeIdx;
+                return (
+                  <button
+                    key={opt.value + "::" + idx}
+                    id={`${id}-${idx}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    disabled={opt.disabled}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => !opt.disabled && choisir(opt.value)}
+                    className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${props.multiple ? "max-md:min-h-11" : ""} ${
+                      isSelected && !props.multiple
+                        ? "bg-sel/90 font-medium text-ink"
+                        : isActive
+                          ? "bg-hover text-ink"
+                          : "text-ink/85 hover:bg-hover"
+                    }`}
+                  >
+                    {props.multiple && (
+                      <span aria-hidden className={`grid h-[15px] w-[15px] shrink-0 place-items-center rounded-[5px] ${isSelected ? "bg-ink text-bg" : "shadow-[inset_0_0_0_1.5px_var(--muted)]"}`}>
+                        {isSelected && <Coche taille={11} />}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <Nom className="block">{opt.label}</Nom>
+                      {opt.hint && !props.multiple && <Nom className="mt-0.5 block text-2xs text-muted">{opt.hint}</Nom>}
+                    </span>
+                    {opt.hint && props.multiple && <span className="shrink-0 text-2xs text-muted tabular-nums">{opt.hint}</span>}
+                    {isSelected && !props.multiple && <Coche taille={14} className="shrink-0 text-accent-text" />}
+                  </button>
+                );
+              })}
+            </div>
+            {vus.length === 0 && (
+              <p role="status" className="px-2.5 py-2 text-xs text-muted">
+                Aucun résultat.
+              </p>
+            )}
           </div>,
           document.body,
         )}
     </>
+  );
+}
+
+function Coche({ taille, className }: { taille: number; className?: string }) {
+  return (
+    <svg width={taille} height={taille} viewBox="0 0 16 16" aria-hidden className={className}>
+      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }

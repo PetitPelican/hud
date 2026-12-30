@@ -56,6 +56,8 @@ public struct Session: Codable, Identifiable, Sendable, Hashable {
     public var readSeq: Int?
     /** Au travail : ce qu'il fait ("think", "execute", "read"…). */
     public var doing: String?
+    /** « running » pour un compactage lancé par HUD : au repos dans la liste. */
+    public var compactage: Bool?
     /** Ce qu'il laisse tourner en fond, même son tour fini. */
     public var tasks: [Running]?
     public struct Running: Codable, Sendable, Hashable, Identifiable {
@@ -72,6 +74,10 @@ public struct Session: Codable, Identifiable, Sendable, Hashable {
 
     public var waits: Bool { status == "waiting_permission" || status == "waiting_question" }
     public var working: Bool { status == "running" }
+    /** Au travail pour quelqu'un : un compactage lancé par HUD ne compte pas. */
+    public var busy: Bool { working && compactage != true }
+    /** Au repos dans la liste. */
+    public var resting: Bool { status == "idle" || (working && !busy) }
 }
 
 /** Un choix annoncé par l'agent : modèle, mode, valeur d'un réglage. */

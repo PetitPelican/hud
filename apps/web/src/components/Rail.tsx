@@ -103,7 +103,7 @@ function Selection({ ids }: { ids: string[] }) {
       )}
       <div className="flex flex-wrap gap-2 pt-3">
         <button disabled={busy} onClick={() => void each(chosen, (s) => pin(s.id, !allPinned))} className="rounded-full border border-line px-3 py-1 text-sm hover:bg-hover disabled:opacity-50">
-          {allPinned ? "Ne plus garder en haut" : "Garder en haut"}
+          {allPinned ? "Désépingler" : "Épingler"}
         </button>
         <button disabled={busy} onClick={() => void each(chosen, (s) => archive(s.id, !allArchived)).then(() => !allArchived && clearPick())} className="rounded-full border border-line px-3 py-1 text-sm hover:bg-hover disabled:opacity-50">
           {allArchived ? "Ressortir des archives" : "Archiver"}
@@ -161,7 +161,7 @@ function FichiersEcrits({ tl, cwd, git }: { tl: Timeline; cwd: string; git: GitS
   // Rien d'écrit par l'agent, mais le dépôt a bougé : ce sont des modifications, pas ses fichiers.
   if (!faits.length)
     return (
-      <Rubrique titre="Modifications">
+      <Rubrique titre="Fichiers modifiés">
         <Carte>
           <LigneBarre repere={<Trait d={D.edit} />} nom={`${change!.files.length} fichier${change!.files.length > 1 ? "s" : ""} modifié${change!.files.length > 1 ? "s" : ""}`} mesure={chiffres} onClick={voir} />
         </Carte>
@@ -174,11 +174,11 @@ function FichiersEcrits({ tl, cwd, git }: { tl: Timeline; cwd: string; git: GitS
       <div className="flex items-center gap-2">
         <button type="button" aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)} className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left text-meta text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:h-11">
           <Trait d={D.droite} taille={12} className={`motion-safe:transition-transform ${ouvert ? "rotate-90" : ""}`} />
-          <span>Fichiers écrits</span>
+          <span>Fichiers modifiés</span>
           <span className="ml-auto text-xs tabular-nums">{faits.length}</span>
         </button>
         {chiffres && (
-          <button type="button" onClick={voir} title="Voir les modifications (Ctrl+J)" aria-label={`Voir les modifications : ${change!.added} lignes ajoutées, ${change!.removed} retirées`} className="shrink-0 rounded-md pr-1.5 text-xs tabular-nums hover:underline max-sm:min-h-11">
+          <button type="button" onClick={voir} title="Voir les fichiers modifiés (Ctrl+J)" aria-label={`Voir les fichiers modifiés : ${change!.added} lignes ajoutées, ${change!.removed} retirées`} className="min-h-6 shrink-0 rounded-md pr-1.5 text-xs tabular-nums hover:underline max-sm:min-h-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11">
             {chiffres}
           </button>
         )}
@@ -289,7 +289,7 @@ export function Rail({ session, tl, tick }: { session: SessionSummary; tl: Timel
   const [pageTodo, setPageTodo] = useState(false);
   const todo = useTodo(chat ? null : session.id, `${tick} ${pageTodo}`, tl.plan);
   const retour = useCallback(() => setPageTodo(false), []);
-  const pct = useContextePct(session.cwd, tl.usage);
+  const pct = useContextePct(session, tl.usage);
   const running = tl.running || session.status === "running" || session.status === "waiting_permission";
   const vu = vuParallele(tl, paralleleVu, session.id);
   // Rien en cours, rien à montrer : le pied monte en haut, sans filet, la session dépliée.
@@ -322,7 +322,7 @@ export function Rail({ session, tl, tick }: { session: SessionSummary; tl: Timel
             <>
               {picked.length >= 2 && <Selection ids={picked} />}
               <AttendReponse tl={tl} />
-              <AFaire todo={todo} travaille={running} voirTout={() => setPageTodo(true)} />
+              <AFaire todo={todo} asks={tl.asks} travaille={running} voirTout={() => setPageTodo(true)} />
               <EnParallele tl={tl} cwd={session.cwd} />
               <FichiersEcrits tl={tl} cwd={session.cwd} git={state} />
             </>

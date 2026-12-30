@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AIR, placeMenu, placeSousMenu } from "../src/lib/place-menu.ts";
+import { AIR, departAuDessus, placeMenu, placeSousMenu } from "../src/lib/place-menu.ts";
 
 const F = { w: 1440, h: 900 };
 const b = (left: number, top: number, w: number, h: number) => ({ left, top, right: left + w, bottom: top + h });
@@ -24,4 +24,10 @@ test("un sous-menu va à droite, sinon à gauche, sinon sous sa ligne", () => {
   const tel = { w: 390, h: 844 };
   assert.deepEqual(placeSousMenu(b(122, 100, 260, 300), b(126, 180, 252, 44), sous, tel), { left: 182, top: 224 });
   dedans(placeSousMenu(b(122, 500, 260, 330), b(126, 760, 252, 44), sous, tel), sous, tel);
+});
+
+test("un menu au-dessus de son bouton reste à 8 px des deux bords, même étroit", () => {
+  assert.equal(departAuDessus(1000, 300, 1440), 700);
+  assert.equal(departAuDessus(120, 320, 390), AIR);
+  assert.equal(departAuDessus(400, 374, 390), AIR);
 });

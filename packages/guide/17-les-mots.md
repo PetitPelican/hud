@@ -3,6 +3,7 @@
 | Mot | Ce que ça veut dire |
 |---|---|
 | **Agent** | un assistant qui travaille dans un dossier, avec un rôle et une mémoire |
+| **CTO** | l'agent déjà en place, qui prépare ton ordinateur et t'aide à créer les autres |
 | **Session** | une conversation avec un agent, dans son dossier ; le guide dit aussi « conversation » |
 | **Conversations** | un échange hors de tout projet |
 | **Service** | Claude, Antigravity ou OpenCode : ce qui fournit les modèles |
@@ -18,7 +19,7 @@
 | **Garde** | un automatisme qui refuse un geste ou te demande ton accord |
 | **Fiche métier**, **profil** | ce qui prépare l'agent pour un métier, choisi à la création |
 | **Compétence** | un savoir-faire qu'on appelle au besoin |
-| **Connecteur**, **service branché** | l'accès à un autre logiciel |
+| **Service branché** | l'accès à un autre logiciel |
 | **Sous-agent** | un aide temporaire lancé par un agent pour un morceau du travail |
 | **Équipe** | plusieurs agents sur un projet, avec une mémoire commune |
 | **Atelier** | l'ensemble de tes agents, et la page qui sert à s'en occuper |

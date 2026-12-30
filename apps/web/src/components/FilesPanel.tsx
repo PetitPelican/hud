@@ -178,7 +178,7 @@ export function FilesPanel({ sessionId, tick }: { sessionId: string; tick: numbe
             <path d={fileGlyph(e.name)} fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span className="min-w-0 flex-1 truncate">{e.name}</span>
-          {badge && <span className={`shrink-0 font-mono text-[10px] font-medium ${badge.cls}`}>{badge.txt}</span>}
+          {badge && <span className={`shrink-0 font-mono text-2xs font-medium ${badge.cls}`}>{badge.txt}</span>}
         </button>
       );
     });
@@ -248,9 +248,9 @@ export function FilesPanel({ sessionId, tick }: { sessionId: string; tick: numbe
                   >
                     <span className="flex items-center justify-between gap-2 text-xs font-medium">
                       <span className="truncate">{e.name}</span>
-                      {badge && <span className={`font-mono text-[10px] ${badge.cls}`}>{badge.txt}</span>}
+                      {badge && <span className={`font-mono text-2xs ${badge.cls}`}>{badge.txt}</span>}
                     </span>
-                    <span className="truncate font-mono text-[10px] text-muted">{e.path}</span>
+                    <span className="truncate font-mono text-2xs text-muted">{e.path}</span>
                   </button>
                 );
               })}

@@ -4,14 +4,14 @@ import SwiftUI
 
 private let forges: [(id: String, name: String)] = [
     ("github", "GitHub"), ("gitlab", "GitLab"), ("gerrit", "Gerrit"), ("bitbucket", "Bitbucket"),
-    ("azure", "Azure DevOps"), ("other", "Git distant"), ("local", "Local seul"),
+    ("azure", "Azure DevOps"), ("other", "Git distant"), ("local", "Sur ce poste seulement"),
 ]
 
 private func forgeName(_ id: String) -> String { forges.first { $0.id == id }?.name ?? id }
 
 private func dirtyText(_ repo: GitRepo) -> String {
     let n = repo.dirty ?? 0
-    return n > 0 ? "\(n) modif(s)" : "Propre"
+    return n > 0 ? Labels.pluriel(n, "modification") : "Tout est enregistré"
 }
 
 struct ReposSettings: View {
@@ -36,7 +36,7 @@ struct ReposSettings: View {
 
     var body: some View {
         SettingsList(title: "Dépôts Git", intro: repos.map { all in
-            let dirty = all.count { dirtyText($0) != "Propre" }
+            let dirty = all.count { ($0.dirty ?? 0) > 0 }
             return "\(all.count) dépôt\(all.count > 1 ? "s" : "")" + (dirty > 0 ? ", dont \(dirty) avec des changements." : ".")
         } ?? "Les dépôts que tes agents touchent.") {
             if let repos {

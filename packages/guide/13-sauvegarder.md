@@ -22,18 +22,20 @@ GitHub **privé**, à toi.
 
 **La première fois**, une petite fenêtre te guide :
 
-1. crée sur GitHub un dépôt **privé et vide**, réservé à ça ;
-2. la fenêtre te fait créer une « application GitHub » : suis ses étapes, dont la case « Enable
-   Device Flow », puis « Save changes » ;
-3. n'autorise cette application que sur ce dépôt. Si le dépôt est public, ou si tu en autorises
-   plusieurs, rien ne part.
+1. sur la page GitHub déjà remplie, clique « Create GitHub App » : HUD se crée un accès à toi
+   seul, sur ton compte ;
+2. choisis **un seul** dépôt, **privé et vide**. Tu n'en as pas ? « Créer un dépôt » ouvre une
+   page déjà remplie ;
+3. reviens dans HUD : il vérifie, puis dit qu'il est relié. Si le dépôt ne convient pas, il dit
+   pourquoi.
+
+La clé de cet accès reste sur ton ordinateur, protégée par Windows. Elle n'ouvre que ce dépôt.
 
 **À chaque envoi** :
 
 1. coche les agents à garder ;
 2. regarde « Ce qui part », puis « Envoyer la sauvegarde » ;
-3. valide sur GitHub le code affiché. Il en faut un nouveau à chaque fois : HUD ne garde pas
-   l'accès.
+3. relis dans la petite fenêtre, puis « Envoyer ».
 
 **Rien ne part sans ton clic.** L'envoi n'est pas automatique : pense à le refaire.
 

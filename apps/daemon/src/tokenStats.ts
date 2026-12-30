@@ -2,6 +2,7 @@
 // Combine deux sources exactes :
 // 1. Les événements `turn_complete` de HUD (Antigravity et tout agent dont le pont fournit `usage`).
 // 2. Les journaux `.jsonl` horodatés de Claude Code (`~/.claude/projects` et comptes additionnels).
+import { anciennes } from "./vider.ts";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Store } from "./store.ts";
@@ -111,6 +112,7 @@ export function computeTokenStats(
     }
     if (s.providerSessionId) bySessionFile.set(s.providerSessionId, { id: s.id, title: s.title });
     if (s.providerSessions?.claude) bySessionFile.set(s.providerSessions.claude, { id: s.id, title: s.title });
+    for (const c of anciennes(store, s.id, "claude")) bySessionFile.set(c, { id: s.id, title: s.title });
   }
 
   const map = new Map<string, AgentTokenStat>();

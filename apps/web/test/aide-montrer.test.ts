@@ -1,13 +1,13 @@
 // L'écran ouvert, « Montre-le-moi » sans affichage, les pages proposées, ce qui manque au poste.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ecranOuvert, PAGES_PAR_ECRAN, texteDemande, type VuDeLEcran } from "../src/lib/aide-ecran.ts";
 import { apresClic, chemin, dejaOuvert, etapeVisible, type Element } from "../src/lib/aide-montrer.ts";
 import { chercher } from "../src/lib/aide-recherche.ts";
 import { manques } from "../src/lib/prerequis.ts";
-import { placeAuDessus } from "../src/components/aide/useAuDessus.ts";
+import { placeCarte } from "../src/components/aide/usePlaceCarte.ts";
 
 const DOSSIER = join(import.meta.dirname, "../../../packages/guide");
 const elements = JSON.parse(readFileSync(join(DOSSIER, "aide/elements.json"), "utf8")) as Element[];
@@ -27,6 +27,15 @@ test("l'écran ouvert : une valeur de la liste, par priorité", () => {
   assert.deepEqual(vus, ["conversation", "conversation-longue", "forfait-bas", "vide", "demande", "atelier", "reglages"]);
   assert.deepEqual([...vus].sort(), ecrans.map((e) => e.ecran).sort());
   assert.deepEqual(Object.keys(PAGES_PAR_ECRAN).sort(), [...vus].sort());
+});
+
+test("chaque écran : trois questions, dont une qui se montre, et deux pages qui existent", () => {
+  const pages = new Set(readdirSync(DOSSIER).filter((f) => /^\d\d-.*\.md$/.test(f)).map((f) => f.slice(0, 2)));
+  for (const e of ecrans) {
+    assert.equal(e.questions.length, 3, e.ecran);
+    assert.equal(e.questions.filter((q) => q.montre).length, 1, e.ecran);
+  }
+  for (const ids of Object.values(PAGES_PAR_ECRAN)) for (const id of ids) assert.ok(pages.has(id), id);
 });
 
 test("le texte d'une demande est recopié comme donnée, borné", () => {
@@ -62,9 +71,26 @@ test("une page déjà ouverte ne se montre pas : on y est", () => {
   assert.equal(dejaOuvert("atelier-roles", false, "roles"), false);
 });
 
-test("la carte se pose au-dessus d'une demande ; sans place, elle ne mord que sur le haut", () => {
-  assert.deepEqual(placeAuDessus({ bas: 830, demande: 540, haut: 64 }), { monter: 298, hauteur: 468 });
-  assert.deepEqual(placeAuDessus({ bas: 800, demande: 200, haut: 64 }), { monter: 516, hauteur: 220 });
+test("au téléphone, la feuille garde sa place, même devant une demande", () => {
+  const tel = { largeur: 390, fenetre: { l: 390, h: 830 } };
+  const d = (top: number, left = 0, right = 390) => ({ left, right, top, bottom: top + 200 });
+  assert.equal(placeCarte(tel), null, "sans demande, sa place naturelle");
+  assert.equal(placeCarte({ ...tel, demande: d(540) }), null);
+  assert.equal(placeCarte({ ...tel, demande: d(200) }), null);
+});
+
+test("la carte se pose à 8 px du pied de la barre, ou pend sous le « n » de l'en-tête", () => {
+  const large = { largeur: 400, fenetre: { l: 1280, h: 800 } };
+  const pied = { left: 0, right: 290, top: 750, bottom: 800 };
+  const demande = (left: number, top = 500) => ({ left, right: 1100, top, bottom: 740 });
+  assert.deepEqual(placeCarte({ ...large, pied }), { left: 8, bottom: 58, hauteur: 660 });
+  assert.deepEqual(placeCarte({ ...large, pied, demande: demande(300) }), { left: 8, bottom: 308, hauteur: 484 }, "elle monte au-dessus d'une demande qu'elle couvrirait");
+  assert.deepEqual(placeCarte({ ...large, pied, demande: demande(420) }), { left: 8, bottom: 58, hauteur: 660 }, "à côté, elle ne bouge pas");
+  assert.deepEqual(placeCarte({ ...large, pied, demande: demande(300, 100) }), { left: 8, bottom: 572, hauteur: 220 }, "sans place, elle garde de quoi se lire");
+  const tete = { left: 1200, right: 1236, top: 10, bottom: 46 };
+  assert.deepEqual(placeCarte({ ...large, tete }), { left: 836, top: 54, hauteur: 660 });
+  assert.deepEqual(placeCarte({ ...large, tete, demande: demande(300) }), { left: 836, top: 54, hauteur: 438 });
+  assert.equal(placeCarte({ ...large, tete: { ...tete, right: 1279 } })!.left, 872, "jamais hors de l'écran");
 });
 
 test("les pages proposées : celles de la question d'abord, les places restantes pour l'écran", () => {
@@ -83,7 +109,7 @@ test("ce qui manque au poste se dit avec son geste", () => {
   assert.deepEqual(p("absent").map((m) => m.nom), ["Python 3.9 ou plus manque"]);
   assert.equal(p("ancien", "ok", "3.8")[0]!.nom, "Python 3.8 est trop ancien");
   assert.deepEqual(p("ok", "absent").map((m) => m.nom), ["Git manque"]);
-  for (const m of [...p("muet", "absent"), ...p("absent")]) assert.match(m.geste, /relance HUD/);
+  for (const m of [...p("muet", "absent"), ...p("absent")]) assert.match(m.geste, /vérifie à nouveau/);
 });
 
 test("l'ordre des couches est fixé avant tout composant : sinon la base de Tailwind écrase leurs feuilles", () => {

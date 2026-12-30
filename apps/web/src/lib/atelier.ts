@@ -35,7 +35,7 @@ export const PAGES: Readonly<Record<Entree, Page>> = {
   accueil: { titre: "Accueil", phrase: "Ce qui demande ton attention, et ce que tu peux faire ici." },
   agents: { titre: "Agents", phrase: "Ouvre un agent pour voir ce qu'il sait et régler comment il travaille." },
   outils: { titre: "Outils", phrase: "Ce que tes agents savent faire." },
-  modeles: { titre: "Modèles", phrase: "Compare la qualité, la vitesse et le prix." },
+  modeles: { titre: "Modèles", phrase: "Compare la qualité, la vitesse et le prix, effort par effort." },
   sauvegarde: { titre: "Sauvegarde", phrase: "Une copie de tes agents et de leur mémoire, dans un dépôt privé à toi." },
   entretien: { titre: "Entretien", phrase: "HUD vérifie que tes agents tournent bien." },
   avance: { titre: "Avancé", phrase: "Pour comprendre ou régler plus finement. Rien ici n'est nécessaire au quotidien." },

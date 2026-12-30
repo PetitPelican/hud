@@ -1,12 +1,12 @@
 // « À faire » : la todo de l'agent, en court dans Suivi, en entier dans sa page (forme de Designer, 29/12/2026).
 // Le fichier de l'agent reste la seule source : chaque geste part au service, qui rend la liste relue.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { TodoArchive, TodoGeste, TodoLigne, TodoReponse, TodoVue } from "../../../../packages/protocol/src/todo.ts";
-import type { PlanEntry } from "../../../../packages/protocol/src/index.ts";
+import type { TodoArchive, TodoDormante, TodoGeste, TodoLigne, TodoReponse, TodoVue } from "../../../../packages/protocol/src/todo.ts";
+import type { PlanEntry, Question } from "../../../../packages/protocol/src/index.ts";
 import { ecrireTexte, lireTexte } from "../lib/brouillons.ts";
 import { ecart, placeAuLacher } from "../lib/reordonner.ts";
 import { useRelecture } from "../lib/relecture.ts";
-import { memeQuestion } from "../lib/questions.ts";
+import { memeQuestion, sansPosees } from "../lib/questions.ts";
 import { api, useStore } from "../lib/store.ts";
 import { avantDe, avecListe, DE_SESSION, parEtat } from "../lib/todo.ts";
 import { Carte, Rubrique, VoirPlus } from "./Parallele.tsx";
@@ -18,6 +18,7 @@ const BOUTON = `h-[30px] whitespace-nowrap rounded-lg border px-[11px] text-meta
 const PLEIN = `${BOUTON} border-line bg-raised text-ink`;
 const NU = `${BOUTON} border-transparent text-muted hover:text-ink`;
 const ENSUITE = 8;
+const AUCUNE: TodoDormante[] = [];
 
 type Vue = TodoVue | { erreur: string };
 type Dit = { texte: string; annule?: string; erreur?: boolean };
@@ -84,7 +85,10 @@ export function useTodo(sessionId: string | null, tick: unknown, plan: PlanEntry
     if (r) recu(r);
   }, [base, envoyer, recu]);
 
-  return { sessionId, lignes, presente, ecrivable, erreur: vue && "erreur" in vue ? vue.erreur : null, dit, occupe, faire, annuler, apercu, archiver };
+  const sommeil = (vue && "lignes" in vue && vue.sommeil) || AUCUNE;
+  const sommeilErreur = (vue && "lignes" in vue && vue.sommeilErreur) || null;
+
+  return { sessionId, lignes, sommeil, sommeilErreur, presente, ecrivable, erreur: vue && "erreur" in vue ? vue.erreur : null, dit, occupe, faire, annuler, apercu, archiver };
 }
 
 const Repere = ({ l, court }: { l: TodoLigne; court: boolean }) => {
@@ -391,17 +395,18 @@ function Ajouter({ todo }: { todo: Todo }) {
 
 const Erreur = ({ todo }: { todo: Todo }) => (todo.erreur ? <p className="px-2.5 py-1.5 text-meta text-bad">La todo ne se lit pas : {todo.erreur}</p> : null);
 
-/** Dans Suivi : ce qui attend, la tâche en cours, les trois suivantes. */
-export function AFaire({ todo, travaille, voirTout }: { todo: Todo; travaille: boolean; voirTout: () => void }) {
+/** Dans Suivi : ce qui attend, la tâche en cours, les trois suivantes. `asks` : les questions déjà montrées au-dessus. */
+export function AFaire({ todo, asks, travaille, voirTout }: { todo: Todo; asks: readonly { questions: Question[] }[]; travaille: boolean; voirTout: () => void }) {
   const L = useLignes(todo, false, travaille);
   if (!todo.presente) return null;
   const e = parEtat(todo.lignes);
+  const attend = sansPosees(e.attend, asks);
   const reste = Math.max(0, e.suite.length - 3) + e.comm.length;
   return (
     <Rubrique
       titre="À faire"
       cote={
-        todo.lignes.length > 0 && (
+        (todo.lignes.length > 0 || todo.sommeil.length > 0) && (
           <button type="button" onClick={voirTout} className={`rounded-md text-xs text-muted hover:text-ink max-sm:min-h-10 ${FOCUS}`}>
             Tout voir
           </button>
@@ -411,11 +416,11 @@ export function AFaire({ todo, travaille, voirTout }: { todo: Todo; travaille: b
       <div ref={L.racine}>
         <Carte>
           <Erreur todo={todo} />
-          {L.lignes(e.attend)}
+          {L.lignes(attend)}
           {L.lignes(e.cours)}
           {e.suite.length > 0 && <div className="relative flex flex-col">{L.lignes(e.suite.slice(0, 3), true)}</div>}
           {reste > 0 && <VoirPlus onClick={voirTout}>{reste > 1 ? `Et ${reste} autres` : "Et une autre"}</VoirPlus>}
-          {todo.ecrivable && !e.attend.length && !e.cours.length && !e.suite.length && <Ajouter todo={todo} />}
+          {todo.ecrivable && !attend.length && !e.cours.length && !e.suite.length && <Ajouter todo={todo} />}
         </Carte>
       </div>
     </Rubrique>
@@ -484,12 +489,75 @@ function Repliee({ titre, ls, rendre }: { titre: string; ls: TodoLigne[]; rendre
   );
 }
 
+/** « 2026-12-30 » : « 30/12 ». */
+const jourCourt = (le: string) => `${le.slice(8, 10)}/${le.slice(5, 7)}`;
+
+/** Ce que le paquet a rangé faute de mouvement : replié, un « Reprendre » par bloc. */
+function EnSommeil({ todo }: { todo: Todo }) {
+  const [ouvert, setOuvert] = useState(false);
+  const [tout, setTout] = useState(false);
+  const liste = useRef<HTMLDivElement>(null);
+  const viser = useRef<{ i: number; ls: TodoDormante[] } | null>(null);
+  const ls = todo.sommeil;
+  const vues = tout ? ls : ls.slice(0, ENSUITE);
+  // La ligne reprise s'en va : la main passe à celle qui prend sa place.
+  useLayoutEffect(() => {
+    const v = viser.current;
+    if (!v || todo.occupe || v.ls === ls) return;
+    const boutons = liste.current?.querySelectorAll<HTMLButtonElement>("[data-reprendre]");
+    boutons?.[Math.min(v.i, boutons.length - 1)]?.focus();
+    viser.current = null;
+  }, [ls, todo.occupe]);
+  return (
+    <div ref={liste}>
+      <Pli ouvert={ouvert} basculer={() => setOuvert(!ouvert)} titre="En sommeil" n={ls.length} />
+      {ouvert && (
+        <Carte>
+          <ul>
+            {vues.map((d, i) => (
+              <li key={`${d.cle}#${i}`} className="flex items-start gap-2 rounded-lg py-1 pr-1 pl-2.5 hover:bg-hover">
+                <span className="min-w-0 flex-1 py-1 text-sm [overflow-wrap:anywhere]">
+                  {d.t}
+                  <small className="mt-px block text-xs leading-[17px] text-muted doigt:text-meta">
+                    {d.etapes === undefined ? "" : `Chantier de ${d.etapes} étape${d.etapes > 1 ? "s" : ""} · `}en sommeil depuis le {jourCourt(d.le)}
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  data-reprendre
+                  disabled={todo.occupe}
+                  aria-label={`Reprendre : ${d.t}`}
+                  onClick={() => {
+                    viser.current = { i, ls };
+                    void todo.faire({ type: "reprendre", cle: d.cle });
+                  }}
+                  className={`${PLEIN} shrink-0`}
+                >
+                  Reprendre
+                </button>
+              </li>
+            ))}
+          </ul>
+          {ls.length > vues.length && <VoirPlus onClick={() => setTout(true)}>Voir les {ls.length - vues.length} suivantes</VoirPlus>}
+        </Carte>
+      )}
+    </div>
+  );
+}
+
 /** La page « À faire », dans la barre comme le détail d'un sous-agent. */
 export function PageAFaire({ todo, travaille, retour }: { todo: Todo; travaille: boolean; retour: () => void }) {
   const L = useLignes(todo, true, travaille);
   const [tout, setTout] = useState(false);
   const e = parEtat(todo.lignes);
   const vues = tout ? e.suite : e.suite.slice(0, ENSUITE);
+  // La dernière reprise emporte la section et son bouton : la main revient en tête de la page.
+  const tete = useRef<HTMLButtonElement>(null);
+  const dormait = useRef(todo.sommeil.length);
+  useEffect(() => {
+    if (dormait.current && !todo.sommeil.length && !todo.occupe && document.activeElement === document.body) tete.current?.focus();
+    if (!todo.occupe) dormait.current = todo.sommeil.length;
+  }, [todo.sommeil, todo.occupe]);
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const el = ev.target as HTMLElement | null;
@@ -503,7 +571,7 @@ export function PageAFaire({ todo, travaille, retour }: { todo: Todo; travaille:
   return (
     <div ref={L.racine} className="flex flex-col gap-6">
       <div className="flex flex-col items-start gap-2">
-        <button type="button" onClick={retour} className={`-mt-1.5 -ml-0.5 inline-flex h-[30px] items-center gap-1.5 rounded-lg pr-2 pl-1 text-meta text-muted hover:bg-hover hover:text-ink max-sm:h-10 ${FOCUS}`}>
+        <button ref={tete} type="button" onClick={retour} className={`-mt-1.5 -ml-0.5 inline-flex h-[30px] items-center gap-1.5 rounded-lg pr-2 pl-1 text-meta text-muted hover:bg-hover hover:text-ink max-sm:h-10 ${FOCUS}`}>
           <Trait d={D.gauche} />
           Suivi
         </button>
@@ -527,7 +595,8 @@ export function PageAFaire({ todo, travaille, retour }: { todo: Todo; travaille:
           {todo.ecrivable && <Ajouter todo={todo} />}
         </Carte>
       </Rubrique>
-      {(e.comm.length > 0 || e.fini.length > 0) && (
+      {todo.sommeilErreur && <p className="px-2.5 text-meta text-bad">Le sommeil ne se lit pas : {todo.sommeilErreur}</p>}
+      {(e.comm.length > 0 || e.fini.length > 0 || todo.sommeil.length > 0) && (
         <section className="flex flex-col gap-0.5">
           {e.comm.length > 0 && <Repliee titre="Commencées, laissées de côté" ls={e.comm} rendre={(ls) => L.lignes(ls)} />}
           {e.fini.length > 0 && (
@@ -536,6 +605,7 @@ export function PageAFaire({ todo, travaille, retour }: { todo: Todo; travaille:
               <Archiver todo={todo} total={todo.lignes.length} />
             </>
           )}
+          {todo.sommeil.length > 0 && <EnSommeil todo={todo} />}
         </section>
       )}
     </div>

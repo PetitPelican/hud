@@ -21,7 +21,7 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["fenêtre étroite", ET
           await p.cliquer(new RegExp(`^${onglet}`), "[role=tab]");
           await tient(onglet);
         }
-        await p.cliquer(/^(Réglages$|Paramètres de HUD)/);
+        await p.cliquer(/^Réglages$/);
         for (const r of REGLAGES) {
           await p.cliquer(new RegExp(`^${r}`), "nav[aria-label='Catégories de réglages'] button");
           await tient(`Réglages, ${r}`);

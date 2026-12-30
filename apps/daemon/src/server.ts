@@ -12,6 +12,8 @@ import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply }
 import type { WebSocket } from "ws";
 import { Ailleurs } from "./ailleurs.ts";
 import { monterAide } from "./aide-routes.ts";
+import { monterCto } from "./cto-routes.ts";
+import type { Sondes } from "./prerequis.ts";
 import { Envoi } from "./envoi.ts";
 import { claudeCli, providerCommand, type Config } from "./config.ts";
 import { AccountProfileStore } from "./accountProfiles.ts";
@@ -66,7 +68,7 @@ import { ChangerPoste,
   HarnaisToolRunRequest,
   MajAgentRequest,
   ImageInput,
-  QuestionAnswer,
+  AnswerInput,
   ProviderId,
   UpdateAgentToolsRequest,
   type NormalizedEvent,
@@ -118,6 +120,8 @@ function originHost(origin: string): string | null {
 }
 
 export type ServerDeps = {
+  /** Ce qui regarde Python et Git sur le poste (essais). */
+  sondes?: Sondes;
   config: Config;
   manager: SessionManager;
   providers?: () => ProviderInfo[];
@@ -149,7 +153,7 @@ export type ServerDeps = {
   reseauPrive?: ReseauPrive;
 };
 
-export async function buildServer({ config, manager, providers: listProviders = providers, push = {}, usage, antigravityUsage, opencodeUsage, accounts, claudeAppDir = findClaudeAppDir, antigravityDb = findAntigravityDb, terminals = new Terminals(), remote, homeDir, onStop, connexions = new Connexions(join(config.dataDir, "connexions")), reseauPrive }: ServerDeps): Promise<FastifyInstance> {
+export async function buildServer({ config, manager, providers: listProviders = providers, push = {}, usage, antigravityUsage, opencodeUsage, accounts, claudeAppDir = findClaudeAppDir, antigravityDb = findAntigravityDb, terminals = new Terminals(), remote, homeDir, onStop, connexions = new Connexions(join(config.dataDir, "connexions")), reseauPrive, sondes }: ServerDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   // Un message peut porter quatre images de cinq mégaoctets, écrites en texte : d'où la taille admise sur le fil.
   await app.register(fastifyWebsocket, { options: { maxPayload: 32 * 1024 * 1024 } });
@@ -564,6 +568,16 @@ export async function buildServer({ config, manager, providers: listProviders = 
     }
   });
 
+  // Vider la conversation : la même fiche, une session neuve du moteur. Le fil garde tout.
+  app.post("/api/sessions/:id/vider", async (req, reply) => {
+    const id = (req.params as any).id as string;
+    try {
+      return await manager.vider(id);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
   app.post("/api/sessions/:id/compact", async (req, reply) => {
     const id = (req.params as any).id as string;
     try {
@@ -806,14 +820,15 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return a;
   };
   app.addHook("onClose", async () => {
-    for (const a of profileAccs.values()) a.close();
+    await Promise.all([...profileAccs.values()].map((a) => a.close()));
   });
   const who = (req: FastifyRequest): ProviderId | null => {
     const p = ProviderId.safeParse((req.params as { provider?: unknown }).provider);
     return p.success ? p.data : null;
   };
   // La conversation d'aide : hors des sessions de HUD, sans outil (aide.ts).
-  monterAide(app, { dataDir: config.dataDir, roots: config.roots, version: VERSION, sessions: () => manager.list(), comptes: () => acc.connus(), command: () => providerCommand("claude", profileStore.envFor("claude")) });
+  monterCto(app, manager, config.roots, sondes);
+  monterAide(app, { poste: { lire: () => manager.lirePoste(sondes), installer: () => manager.installerPaquet(sondes) }, dataDir: config.dataDir, roots: config.roots, version: VERSION, sessions: () => manager.list(), comptes: () => acc.connus(), command: () => providerCommand("claude", profileStore.envFor("claude")) });
   app.get("/api/accounts", async (req) => ({ accounts: await acc.list((req.query as { fresh?: string } | undefined)?.fresh === "1") }));
 
   // Multi-comptes (profils Claude / Antigravity) + relevé de consommation par compte (fonctionne aussi en Remote Control).
@@ -861,7 +876,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
       const etat = await accFor(prof.id).logout(prof.provider);
       if (!prof.id.endsWith("-default") && etat.connected === false) {
         profileStore.remove(prof.id);
-        profileAccs.get(prof.id)?.close();
+        await profileAccs.get(prof.id)?.close();
         profileAccs.delete(prof.id);
       }
       return etat;
@@ -917,7 +932,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     const pid = (req.params as { pid: string }).pid;
     try {
       profileStore.remove(pid);
-      profileAccs.get(pid)?.close();
+      await profileAccs.get(pid)?.close();
       profileAccs.delete(pid);
       return { ok: true, ...profileStore.state(), usages: profileStore.cachedUsages() };
     } catch (e) {
@@ -1223,7 +1238,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     try {
       if (path.startsWith(ARTIFACT_PREFIX)) {
         const sub = artifactSubpath(path);
-        const artDir = manager.artifactDir(s.id);
+        const artDir = manager.artifactDir(s.id, sub ?? undefined);
         if (!sub || !artDir) return reply.code(400).send({ error: "artefact introuvable" });
         const view = describe(artDir, sub, previews.grant(s.id, s.cwd) + ARTIFACT_PREFIX);
         return { ...view, path: ARTIFACT_PREFIX + view.path };
@@ -1239,7 +1254,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   const cibleSurDisque = (s: { id: string; cwd: string }, raw: string): string | null => {
     if (raw.startsWith(ARTIFACT_PREFIX)) {
       const sub = artifactSubpath(raw);
-      const artDir = manager.artifactDir(s.id);
+      const artDir = manager.artifactDir(s.id, sub ?? undefined);
       if (!sub || !artDir) return null;
       try {
         return locate(artDir, sub).abs;
@@ -1299,7 +1314,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     try {
       if (rel.startsWith(ARTIFACT_PREFIX)) {
         const sub = artifactSubpath(rel);
-        const artDir = manager.artifactDir(grant.sessionId);
+        const artDir = manager.artifactDir(grant.sessionId, sub ?? undefined);
         if (!sub || !artDir) return absent();
         found = locate(artDir, sub);
       } else {
@@ -1545,11 +1560,17 @@ export async function buildServer({ config, manager, providers: listProviders = 
     if (typeof requestId !== "string" || typeof optionId !== "string") return reply.code(400).send({ error: "demande incomplète" });
     return act(req.params.id, reply, () => manager.resolvePermission(req.params.id, requestId, optionId));
   });
-  app.post<{ Params: { id: string } }>("/api/sessions/:id/answer", async (req, reply) => {
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/answer", { bodyLimit: 32 * 1024 * 1024 }, async (req, reply) => {
     const { requestId, answers } = (req.body ?? {}) as { requestId?: unknown; answers?: unknown };
-    const parsed = answers === null ? { success: true as const, data: null } : QuestionAnswer.array().max(12).safeParse(answers);
+    const parsed = answers === null ? { success: true as const, data: null } : AnswerInput.array().max(12).safeParse(answers);
     if (typeof requestId !== "string" || !parsed.success) return reply.code(400).send({ error: "réponse illisible" });
     return act(req.params.id, reply, () => manager.resolveQuestion(req.params.id, requestId, parsed.data));
+  });
+  // Une réponse gardée mais jamais partie : la même repart, sans rien ressaisir.
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/answer/resend", async (req, reply) => {
+    const { requestId } = (req.body ?? {}) as { requestId?: unknown };
+    if (typeof requestId !== "string") return reply.code(400).send({ error: "réponse illisible" });
+    return act(req.params.id, reply, () => manager.renvoyerReponse(req.params.id, requestId));
   });
   // Un message envoyé sans fil ouvert (notification, menu Partager) : ses images pèsent plus que la limite commune.
   app.post<{ Params: { id: string } }>("/api/sessions/:id/prompt", { bodyLimit: 32 * 1024 * 1024 }, async (req, reply) => {
@@ -1566,8 +1587,9 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // L'état d'avant, par session : on ne prévient qu'à un changement qui le mérite.
   const lastStatus = new Map<string, string>(manager.list().map((s) => [s.id, s.status]));
   const onStatus = (s: SessionSummary) => {
-    const what = worthTelling(lastStatus.get(s.id), s.status);
-    lastStatus.set(s.id, s.status);
+    const etat = s.compactage ? "idle" : s.status; // un compactage de HUD n'est pas un travail : sa fin ne s'annonce pas
+    const what = worthTelling(lastStatus.get(s.id), etat);
+    lastStatus.set(s.id, etat);
     if (!what || !manager.devices().length) return;
     void tell({ title: s.title, body: `${NAMES[s.provider]} ${what}`, tag: s.id, sessionId: s.id });
     void tellPhones(s, what).catch(() => {
@@ -1704,7 +1726,12 @@ export async function buildServer({ config, manager, providers: listProviders = 
           case "permission":
             return manager.resolvePermission(msg.sessionId, msg.requestId, msg.optionId);
           case "answer":
-            return manager.resolveQuestion(msg.sessionId, msg.requestId, msg.answers);
+            try {
+              return manager.resolveQuestion(msg.sessionId, msg.requestId, msg.answers);
+            } catch (e) {
+              // Le refus dit de quelle question il parle : sa carte revient avec ce motif, images comprises.
+              return send(ws, { type: "error", message: (e as Error).message, sessionId: msg.sessionId, requestId: msg.requestId });
+            }
           case "dismiss":
             return manager.resolveQuestion(msg.sessionId, msg.requestId, null);
           case "cancel":

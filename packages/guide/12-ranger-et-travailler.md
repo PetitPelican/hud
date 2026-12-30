@@ -19,7 +19,7 @@ agents ont écrites ; elles s'ouvrent sans quitter HUD.
 
 ## Le code
 
-- **Modifications** (`Ctrl+Maj+D`) montre ce qui a changé. Il faut que le dossier soit suivi
+- **Fichiers modifiés** (`Ctrl+Maj+D`) montre ce qui a changé. Il faut que le dossier soit suivi
   par Git.
 - **Copie isolée**, au démarrage d'une session, fait travailler l'agent dans une copie du
   projet, sur une branche à part : rien ne bouge chez toi tant que tu n'as pas fusionné. Utile

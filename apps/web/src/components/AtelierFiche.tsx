@@ -79,7 +79,7 @@ function SesOutils({ agent }: { agent: HarnaisAgentStatus }) {
         )}
         <p className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted">
           <span>Moins il en a, plus il est rapide. Effet à sa prochaine session.</span>
-          <button type="button" onClick={() => ouvrirPage("agent", { cwd: agent.cwd, partie: "outils" })} className="text-ink hover:underline">
+          <button type="button" onClick={() => ouvrirPage("agent", { cwd: agent.cwd, partie: "outils" })} className="min-h-6 text-ink hover:underline pointer-coarse:min-h-11">
             Voir le détail
           </button>
         </p>

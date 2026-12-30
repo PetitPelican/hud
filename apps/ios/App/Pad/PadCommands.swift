@@ -23,7 +23,7 @@ struct PadCommands: Commands {
             Group {
                 Button("Rechercher") { pad.searching = true }.keyboardShortcut("k")
                 Button("Joindre des fichiers") { pad.attach += 1 }.keyboardShortcut("u")
-                Button("Modifications ou suivi") { toggle(isCode ? .changes : .follow, else: .follow) }.keyboardShortcut("j")
+                Button("Fichiers modifiés ou suivi") { toggle(isCode ? .changes : .follow, else: .follow) }.keyboardShortcut("j")
                 Button("Terminal") { if isCode { toggle(.terminal, else: nil) } }.keyboardShortcut("`", modifiers: .control)
                 Button("Session précédente") { step(-1) }.keyboardShortcut(.upArrow, modifiers: .option)
                 Button("Session suivante") { step(1) }.keyboardShortcut(.downArrow, modifiers: .option)
@@ -87,7 +87,7 @@ struct ShortcutsSettings: View {
     private static let groups: [[(String, [(String, [String])])]] = [
         [
             ("Répondre à un agent", [("Autoriser", ["⌘", "↵"]), ("Toujours, pour la session", ["⌥", "⌘", "A"]), ("Refuser", ["⌥", "⌘", "N"])]),
-            ("Dans la session", [("Joindre des fichiers", ["⌘", "U"]), ("Modifications ou suivi", ["⌘", "J"]), ("Terminal", ["⌃", "`"]), ("Fermer le panneau", ["⌘", "."])]),
+            ("Dans la session", [("Joindre des fichiers", ["⌘", "U"]), ("Fichiers modifiés ou suivi", ["⌘", "J"]), ("Terminal", ["⌃", "`"]), ("Fermer le panneau", ["⌘", "."])]),
         ],
         [
             ("Aller ailleurs", [("Rechercher", ["⌘", "K"]), ("Nouvelle session", ["⌘", "N"]), ("Session précédente", ["⌥", "↑"]), ("Session suivante", ["⌥", "↓"]), ("Réglages", ["⌘", ","])]),

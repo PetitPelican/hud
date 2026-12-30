@@ -92,24 +92,38 @@ export function causeReponse(statut: number): CausePoste {
 const adresse = (morceaux: string[]) => morceaux.map(encodeURIComponent).join("/");
 const genre = (r: Response) => (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
 
+/** Une connexion ouverte : sa clé, et l'adresse où le poste a répondu. */
+export type Ouverte = { cle: string; url: string };
+
 /** Les connexions d'appareil ouvertes sur les postes distants, une par poste, en mémoire. */
 export class ConnexionsDistantes {
-  private ouvertes = new Map<string, Promise<string>>();
+  private ouvertes = new Map<string, Promise<Ouverte>>();
   private cle = (h: RemoteHostSecret) => `${h.id} ${h.url}`;
   readonly acces: AccesReseau;
 
-  constructor(acces: AccesReseau = new AccesReseau(null)) {
+  private readonly corriger: (id: string, url: string) => boolean;
+
+  constructor(acces: AccesReseau = new AccesReseau(null), corriger: (id: string, url: string) => boolean = () => false) {
     this.acces = acces;
+    this.corriger = corriger;
   }
 
   /** La connexion en cours, ouverte au besoin ; plusieurs demandes à la fois n'en ouvrent qu'une. */
-  prendre(h: RemoteHostSecret): Promise<string> {
+  prendre(h: RemoteHostSecret): Promise<Ouverte> {
     const cle = this.cle(h);
     const deja = this.ouvertes.get(cle);
     if (deja) return deja;
     const p = this.ouvrir(h);
     this.ouvertes.set(cle, p);
-    p.catch(() => this.oublier(h, p));
+    p.then(
+      (o) => {
+        // L'adresse a été corrigée : la connexion se retrouve sous la nouvelle.
+        if (o.url === h.url || this.ouvertes.get(cle) !== p) return;
+        this.ouvertes.delete(cle);
+        this.ouvertes.set(this.cle({ ...h, url: o.url }), p);
+      },
+      () => this.oublier(p),
+    );
     return p;
   }
 
@@ -123,14 +137,14 @@ export class ConnexionsDistantes {
 
   /** Essaie un accès changé ; accepté, sa connexion remplace celle d'avant. */
   async essayer(h: RemoteHostSecret): Promise<void> {
-    const cle = await this.ouvrir(h);
+    const o = await this.ouvrir(h);
     await this.fermer(h);
-    this.ouvertes.set(this.cle(h), Promise.resolve(cle));
+    this.ouvertes.set(this.cle({ ...h, url: o.url }), Promise.resolve(o));
   }
 
   /** Celle-ci ne vaut plus rien (expirée, fermée là-bas) : la suivante sera neuve. */
-  oublier(h: RemoteHostSecret, p: Promise<string>): void {
-    if (this.ouvertes.get(this.cle(h)) === p) this.ouvertes.delete(this.cle(h));
+  oublier(p: Promise<Ouverte>): void {
+    for (const [cle, q] of this.ouvertes) if (q === p) this.ouvertes.delete(cle);
   }
 
   /** Fermer là-bas ce qu'on y a ouvert ; un poste éteint la laissera expirer. */
@@ -139,13 +153,32 @@ export class ConnexionsDistantes {
     if (!p) return;
     this.ouvertes.delete(this.cle(h));
     try {
-      await this.acces.fetch(h, `${h.url}/api/logout`, { method: "POST", headers: { ...cfHeaders(h), authorization: `Bearer ${await p}` }, redirect: "manual", signal: AbortSignal.timeout(3000) });
+      const { cle, url } = await p;
+      await this.acces.fetch(h, `${url}/api/logout`, { method: "POST", headers: { ...cfHeaders(h), authorization: `Bearer ${cle}` }, redirect: "manual", signal: AbortSignal.timeout(3000) });
     } catch {
       /* poste injoignable : la connexion expire d'elle-même */
     }
   }
 
-  private async ouvrir(h: RemoteHostSecret): Promise<string> {
+  /** Ouvre le poste ; « non publié » à une adresse avec un port, on le cherche à son adresse publiée, et elle est gardée. */
+  private async ouvrir(h: RemoteHostSecret): Promise<Ouverte> {
+    try {
+      return { cle: await this.connecter(h), url: h.url };
+    } catch (e) {
+      const url = causeDe(e) === "non-publie" ? await this.acces.adressePubliee(h) : null;
+      if (!url) throw e;
+      const cle = await this.connecter({ ...h, url });
+      // La connexion est bonne : une liste de postes illisible ne la rend pas « injoignable », l'adresse sera recherchée.
+      try {
+        this.corriger(h.id, url);
+      } catch (e) {
+        console.warn(`adresse du poste « ${h.name} » trouvée mais pas gardée : ${(e as Error).message}`);
+      }
+      return { cle, url };
+    }
+  }
+
+  private async connecter(h: RemoteHostSecret): Promise<string> {
     const r = await this.acces.fetch(h, `${h.url}/api/login`, {
       method: "POST",
       headers: { ...cfHeaders(h), "content-type": "application/json" },
@@ -170,22 +203,23 @@ export class ConnexionsDistantes {
   async demander(h: RemoteHostSecret, chemin: string, init: { method?: string; headers?: Record<string, string>; body?: string; delai: number }): Promise<Response> {
     for (let essai = 0; ; essai++) {
       const p = this.prendre(h);
-      const r = await this.acces.fetch(h, h.url + chemin, {
+      const { cle, url } = await p;
+      const r = await this.acces.fetch({ ...h, url }, url + chemin, {
         method: init.method ?? "GET",
-        headers: { ...init.headers, ...cfHeaders(h), authorization: `Bearer ${await p}` },
+        headers: { ...init.headers, ...cfHeaders(h), authorization: `Bearer ${cle}` },
         body: init.body,
         redirect: "manual", // un renvoi emporterait les en-têtes d'accès vers une autre adresse
         signal: AbortSignal.timeout(init.delai),
       });
       if (r.status !== 401 || essai) return r;
-      this.oublier(h, p);
+      this.oublier(p);
       await r.body?.cancel();
     }
   }
 }
 
 export function monterRelais(app: FastifyInstance, hosts: HostStore, suivreFil: (ws: WebSocket, req: FastifyRequest) => void, reseau: ReseauPrive | null = null): ConnexionsDistantes {
-  const connexions = new ConnexionsDistantes(new AccesReseau(reseau));
+  const connexions = new ConnexionsDistantes(new AccesReseau(reseau), (id, url) => hosts.corrigerAdresse(id, url));
 
   app.all("/api/host/:hid/*", async (req, reply) => {
     const h = hosts.get((req.params as { hid: string }).hid);
@@ -265,12 +299,13 @@ export function monterRelais(app: FastifyInstance, hosts: HostStore, suivreFil: 
     const echec = (e: unknown) => refuser(causeDe(e));
     const ouvrir = async (essai: number) => {
       const p = connexions.prendre(h);
-      const cle = await p;
+      const { cle, url } = await p;
+      const wsUrl = hostWsUrl({ ...h, url });
       if (client.readyState !== 1) return;
       const port = await connexions.acces.mandataire(h);
       if (client.readyState !== 1) return;
-      const agent = port === null ? undefined : agentMandataire(port, hostWsUrl(h));
-      const ws = new WsClient(hostWsUrl(h), { headers: { ...cfHeaders(h), authorization: `Bearer ${cle}` }, maxPayload: 32 * 1024 * 1024, handshakeTimeout: DELAI_FIL, ...(agent ? { agent } : {}) });
+      const agent = port === null ? undefined : agentMandataire(port, wsUrl);
+      const ws = new WsClient(wsUrl, { headers: { ...cfHeaders(h), authorization: `Bearer ${cle}` }, maxPayload: 32 * 1024 * 1024, handshakeTimeout: DELAI_FIL, ...(agent ? { agent } : {}) });
       amont = ws;
       let refuse = false;
       ws.on("unexpected-response", (_r, res) => {
@@ -278,7 +313,7 @@ export function monterRelais(app: FastifyInstance, hosts: HostStore, suivreFil: 
         const deHud = (res.headers["content-type"] ?? "").startsWith("application/json");
         ws.terminate();
         if (res.statusCode !== 401 || essai) return void connexions.causeDeReponse(h, res.statusCode!, deHud).then(refuser, echec);
-        connexions.oublier(h, p);
+        connexions.oublier(p);
         ouvrir(1).catch(echec);
       });
       ws.on("open", () => {
@@ -294,7 +329,7 @@ export function monterRelais(app: FastifyInstance, hosts: HostStore, suivreFil: 
         if (refuse || !ouvert) return;
         // 4401 : la connexion ouverte là-bas est finie, pas celle de cet écran ici. Il revient, sous une neuve.
         if (code === 4401) {
-          connexions.oublier(h, p);
+          connexions.oublier(p);
           return finir(1012, "connexion au poste distant à refaire");
         }
         finir([1005, 1006, 1015].includes(code) || code < 1000 || code >= 5000 ? 1011 : code);

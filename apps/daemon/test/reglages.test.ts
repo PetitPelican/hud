@@ -31,6 +31,9 @@ const haiku = { service: "claude" as const, id: "haiku" };
 let dir: string;
 let projets: Project[];
 before(() => {
+  // Lancés par un agent de HUD, ces essais héritent de ses réglages de sous-agents : l'agent d'essai part sans eux.
+  delete process.env.CLAUDE_CODE_SUBAGENT_MODEL;
+  delete process.env.CLAUDE_CODE_SUBAGENT_EFFORT;
   dir = mkdtempSync(join(tmpdir(), "hud-reglages-"));
   projets = ["nova", "atlas"].map((name) => {
     mkdirSync(join(dir, name));

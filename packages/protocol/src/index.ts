@@ -48,9 +48,6 @@ export const Question = z.object({
 });
 export type Question = z.infer<typeof Question>;
 
-/** La réponse à UNE question : les libellés choisis, et le texte libre s’il y en a. */
-export const QuestionAnswer = z.object({ selected: z.array(z.string().max(200)).max(24).default([]), other: z.string().max(8000).optional() });
-export type QuestionAnswer = z.infer<typeof QuestionAnswer>;
 
 export const Questions = z.array(Question).min(1).max(12);
 
@@ -65,6 +62,14 @@ export type Attachment = z.infer<typeof Attachment>;
 /** Une image telle que l'écran l'envoie avec un message. */
 export const ImageInput = z.object({ mimeType: z.string().max(40), data: z.string().max(7_200_000), name: z.string().max(200).optional() });
 export type ImageInput = z.infer<typeof ImageInput>;
+
+/** La réponse à UNE question : les libellés choisis, le texte libre s’il y en a, et ses images, gardées par le service. */
+export const QuestionAnswer = z.object({ selected: z.array(z.string().max(200)).max(24).default([]), other: z.string().max(8000).optional(), attachments: z.array(Attachment).optional() });
+export type QuestionAnswer = z.infer<typeof QuestionAnswer>;
+
+/** La même réponse telle que l'écran l'envoie : ses images portent leur contenu. */
+export const AnswerInput = z.object({ selected: QuestionAnswer.shape.selected, other: QuestionAnswer.shape.other, images: z.array(ImageInput).max(6).optional() });
+export type AnswerInput = z.infer<typeof AnswerInput>;
 
 /** L'auteur d'un message que l'humain n'a pas écrit : une autre session (rapport d'une fille, ou message de sa famille). */
 export const MessageFrom = z.object({ id: z.string(), title: z.string(), kind: z.enum(["report", "message"]) });
@@ -140,17 +145,19 @@ export const Payloads = {
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     clientId: z.string().optional(),
+    /** La question à laquelle ce message répond : le fil le montre sur la ligne de la réponse, pas en bulle. */
+    repond: z.string().optional(),
     /** Parti avec d'autres demandes, en un seul message : son lot, son rang et le nombre de demandes. */
     lot: z.object({ id: z.string(), rang: z.number(), total: z.number() }).optional(),
   }),
   /** Un message écrit pendant que l'agent travaillait : il partira quand le tour sera fini. */
   /** `info` : un message d'agent marqué « information » ; il n'appelle pas de travail tout de suite. `muet` : au bout d'une suite d'informations qui se répondent, il ne réveille personne. */
-  message_queued: z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), clientId: z.string().optional(), info: z.boolean().optional(), muet: z.boolean().optional(), answer: z.boolean().optional() }),
+  message_queued: z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), clientId: z.string().optional(), info: z.boolean().optional(), muet: z.boolean().optional(), answer: z.boolean().optional(), repond: z.string().optional() }),
   /** Le message en attente est parti (il devient alors un message ordinaire), a été retiré, ou s'est perdu à l'arrêt du service. */
   message_unqueued: z.object({ queueId: z.string(), reason: z.enum(["sent", "cancelled", "lost"]) }),
   /** État complet de la file d'attente après édition, réordonnancement, pause ou vidage. */
   queue_updated: z.object({
-    queued: z.array(z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), info: z.boolean().optional(), muet: z.boolean().optional(), answer: z.boolean().optional(), /** Décoché par l'humain : il part seul. */ seul: z.boolean().optional() })),
+    queued: z.array(z.object({ queueId: z.string(), text: z.string(), attachments: z.array(Attachment).optional(), from: MessageFrom.optional(), info: z.boolean().optional(), muet: z.boolean().optional(), answer: z.boolean().optional(), repond: z.string().optional(), /** Décoché par l'humain : il part seul. */ seul: z.boolean().optional() })),
     paused: z.boolean(),
     /** Avant le 28/12 : un interrupteur pour toute la file. Lu dans les anciens fils, plus jamais écrit. */
     unParUn: z.boolean().optional(),
@@ -208,6 +215,11 @@ export const Payloads = {
     toolCallId: z.string().optional(),
     /** Le délai après lequel elle se met de côté, compté depuis l'heure de l'événement ; absent : jamais. */
     deferAfterMs: z.number().positive().optional(),
+    /**
+     * La réponse peut porter des images. `false` : cet agent ne les lit pas. Absent : le service qui a posé la
+     * question ne sait pas les joindre (version plus ancienne), l'écran n'en envoie pas.
+     */
+    images: z.boolean().optional(),
   }),
   question_resolved: z.object({
     requestId: z.string(),
@@ -234,13 +246,16 @@ export const Payloads = {
     stopReason: z.string(),
     durationMs: z.number(),
     usage: z.record(z.string(), z.number()).optional(),
+    /** Arrêté par HUD pour remettre la réponse de l'humain à une question : ce n'est pas une interruption. */
+    reponse: z.boolean().optional(),
   }),
   session_info: z.object({
     title: z.string().optional(),
     model: z.string().optional(),
     mode: z.string().optional(),
   }),
-  error: z.object({ message: z.string() }),
+  /** `enCours` : un avertissement en route, le tour continue. */
+  error: z.object({ message: z.string(), enCours: z.boolean().optional() }),
   /**
    * Un message d'avant le cockpit, relu dans la conversation reprise (app Claude).
    * `notice` : un avis glissé comme message (session liée, commande, hook…), replié au fil.
@@ -376,6 +391,12 @@ export const SessionSummary = z.object({
   queuePaused: z.boolean().optional(),
   /** Son dernier tour s'est arrêté : une erreur, ou la limite du forfait. Effacé au message suivant. */
   halted: z.enum(["error", "limit"]).optional(),
+  /** « running », mais seulement pour un compactage lancé par HUD : dans la liste, il est au repos. */
+  compactage: z.boolean().optional(),
+  /** La conversation du CTO, le premier agent. */
+  cto: z.boolean().optional(),
+  /** Le harnais n'est pas posé chez lui : il reste en Manuel, et l'écran le dit. */
+  gardesManquantes: z.boolean().optional(),
   /** Pendant qu'il travaille : ce qu'il est en train de faire, pour l'animer. */
   doing: z.enum(["think", "write", "execute", "read", "search", "edit", "fetch"]).optional(),
   /** Ce qu'il laisse tourner en fond, même son tour fini ("serve" : une page servie, calme). */
@@ -607,6 +628,9 @@ export const CreateSession = z.object({
   isolate: z.boolean().optional(),
 });
 export type CreateSession = z.infer<typeof CreateSession>;
+
+/** Créer le CTO : le moteur seul se choisit, le dossier et le nom sont ceux de HUD. */
+export const CreateCto = z.object({ provider: ProviderId }).strict();
 
 export const ProviderInfo = z.object({
   id: ProviderId,
@@ -1183,7 +1207,7 @@ export const SauvegardeEtat = z.object({
   preparation: SauvegardeResultat.nullable(),
   /** La dernière tentative d'envoi, lue dans le journal du paquet (l'envoi part de sa propre fenêtre, pas du service). */
   envoi: SauvegardeJournal.nullable(),
-  /** L'app et le dépôt GitHub reliés ; `null` : jamais relié. Aucun secret : l'accès naît et meurt à chaque envoi. */
+  /** L'app et le dépôt GitHub reliés ; `null` : jamais relié. La clé de l'app reste sur le poste, jamais ici. */
   relie: SauvegardeRelie.nullable().default(null),
   /** Le dernier geste dans la fenêtre d'envoi, abouti ou non. */
   geste: SauvegardeGeste.nullable().default(null),
@@ -1300,7 +1324,7 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("queue_together"), sessionId: z.string(), queueId: z.string(), ensemble: z.boolean() }),
   z.object({ type: z.literal("queue_clear"), sessionId: z.string() }),
   z.object({ type: z.literal("permission"), sessionId: z.string(), requestId: z.string(), optionId: z.string() }),
-  z.object({ type: z.literal("answer"), sessionId: z.string(), requestId: z.string(), answers: z.array(QuestionAnswer).max(12) }),
+  z.object({ type: z.literal("answer"), sessionId: z.string(), requestId: z.string(), answers: z.array(AnswerInput).max(12) }),
   z.object({ type: z.literal("dismiss"), sessionId: z.string(), requestId: z.string() }),
   z.object({ type: z.literal("cancel"), sessionId: z.string() }),
   /** Arrête un sous-agent, et lui seul. */
@@ -1324,7 +1348,8 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sessions"), sessions: z.array(SessionSummary) }),
   z.object({ type: z.literal("sections"), sections: z.array(Section) }),
   z.object({ type: z.literal("session"), session: SessionSummary }),
-  z.object({ type: z.literal("error"), message: z.string(), sessionId: z.string().optional(), clientId: z.string().optional() }),
+  /** `requestId` : la réponse à cette question a été refusée ; sa carte revient avec ce motif. */
+  z.object({ type: z.literal("error"), message: z.string(), sessionId: z.string().optional(), clientId: z.string().optional(), requestId: z.string().optional() }),
   /** Le service a reçu l'envoi `clientId` : l'écran n'a plus à le renvoyer. */
   z.object({ type: z.literal("ack"), sessionId: z.string(), clientId: z.string() }),
   z.object({ type: z.literal("pong") }),

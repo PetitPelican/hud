@@ -1,6 +1,7 @@
 // Onglet Santé : de la mesure du paquet (`harnais mesure --json`) aux lignes du tableau.
 // Logique pure, sans React, pour être testée telle quelle.
 import type { HarnaisMesure, HarnaisMesureAgent } from "../../../../packages/protocol/src/index.ts";
+import { pluriel } from "../../../../packages/protocol/src/mots.ts";
 
 export type LigneSante = {
   key: string;
@@ -45,7 +46,7 @@ function lignePour(a: HarnaisMesureAgent, paquet: string | null): LigneSante {
   const alertes: string[] = [];
   if (versionAlerte) alertes.push(servie === null ? "aucune version servie" : `version servie ${servie} ≠ ${paquet}`);
   if (a.battement !== "vivant") alertes.push(a.battement === "jamais" ? "aucun battement" : "crochets muets");
-  if (a.erreurs_7j.length > 0) alertes.push(`${a.erreurs_7j.length} erreur(s) en 7 j`);
+  if (a.erreurs_7j.length > 0) alertes.push(`${pluriel(a.erreurs_7j.length, "erreur")} en 7 j`);
   if (leurre.kind === "echec") alertes.push(`leurre : ${leurre.echecs.join(", ")}`);
 
   return {

@@ -1,8 +1,8 @@
-// Onglet « Monitoring » d'Outils & Atelier : les vérifications du CTO, leur état, la fraîcheur de leur dernier
+// « Vérifications », dans la page Mesures de l'Atelier : les vérifications du CTO, leur état, la fraîcheur de leur dernier
 // résultat ; un bouton les lance à la main, un écart ne part vers un agent que sur le clic (forme de Designer, 22/12).
 import { useEffect, useRef, useState } from "react";
 import { texteEcart, type EnvoiEcart, type MonitoringReport, type ResultatVerification, type Verification } from "../../../../packages/protocol/src/index.ts";
-import { dateCourte, depuis, dureeS, etatVerif, fraicheur, frequenceTexte, heureCourte, ilYA, instant, resumeMonitoring, type EtatVerif } from "../lib/monitoring.ts";
+import { dateCourte, depuis, dureeS, etatVerif, frequenceTexte, heureCourte, ilYA, instant, resumeMonitoring, type EtatVerif } from "../lib/monitoring.ts";
 import { usePick } from "../lib/store.ts";
 
 const Svg = ({ children, size = 16, className = "" }: { children: React.ReactNode; size?: number; className?: string }) => (
@@ -48,9 +48,11 @@ const Lecture = () => (
 );
 
 const PIC: Record<Exclude<EtatVerif, "pas_livree">, () => React.ReactElement> = { bon: PicBon, mauvais: PicMauvais, jamais: PicJamais, pas_mesure: PicPasMesure, vieux: PicAlarme };
-const ETAT_TEXTE: Record<Exclude<EtatVerif, "pas_livree">, string> = { bon: "Vérifié bon", mauvais: "Vérifié mauvais", jamais: "Jamais lancée", pas_mesure: "Pas mesuré", vieux: "Sans résultat récent" };
-const ETAT_TON: Record<Exclude<EtatVerif, "pas_livree">, string> = { bon: "text-ok", mauvais: "text-bad", jamais: "text-muted", pas_mesure: "text-muted", vieux: "font-semibold text-bad" };
-const ancienEtat = (r: ResultatVerification) => (r.etat === "bon" ? "vérifié bon" : r.etat === "mauvais" ? "vérifié mauvais" : "pas mesuré");
+const ETAT_TEXTE: Record<Exclude<EtatVerif, "pas_livree">, string> = { bon: "Bonne", mauvais: "À corriger", jamais: "Jamais lancée", pas_mesure: "Pas mesuré", vieux: "Sans résultat récent" };
+/** Le rouge des mots, tiré vers l'encre : lisible sur son fond rosé en clair comme en sombre. */
+const ROUGE = "text-[color-mix(in_srgb,var(--bad)_80%,var(--ink))]";
+const ETAT_TON: Record<Exclude<EtatVerif, "pas_livree">, string> = { bon: "text-ok", mauvais: ROUGE, jamais: "text-muted", pas_mesure: "text-muted", vieux: `font-semibold ${ROUGE}` };
+const ancienEtat = (r: ResultatVerification) => (r.etat === "bon" ? "bonne" : r.etat === "mauvais" ? "à corriger" : "pas mesuré");
 /** Le nom court d'un agent d'écart : le dernier segment d'un chemin. */
 const agentCourt = (a: string) => a.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || a;
 
@@ -61,7 +63,7 @@ function Bouton({ plein, onClick, disabled, title, children }: { plein?: boolean
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border pr-[11px] pl-[9px] text-xs font-medium transition-colors disabled:cursor-default ${
+      className={`inline-flex h-7 pointer-coarse:h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border pr-[11px] pl-[9px] text-xs font-medium transition-colors disabled:cursor-default ${
         plein ? "border-ink bg-ink text-bg hover:opacity-90" : "border-line bg-raised text-ink hover:bg-hover disabled:text-muted disabled:hover:bg-raised"
       }`}
     >
@@ -121,10 +123,10 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
 
   const pastille = (n: number, label: string, pic: React.ReactNode, alarme = false) => (
     <span
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full py-1 pr-2.5 pl-[7px] text-xs ${n === 0 ? "bg-surface text-muted opacity-55" : alarme ? "bg-bad/15 text-bad" : "bg-surface text-muted"}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full py-1 pr-2.5 pl-[7px] text-xs ${n === 0 ? "bg-surface text-muted" : alarme ? `bg-bad/15 ${ROUGE}` : "bg-surface text-muted"}`}
     >
       {pic}
-      <b className={`font-semibold tabular-nums ${n > 0 && alarme ? "text-bad" : "text-ink"}`}>{n}</b> {label}
+      <b className={`font-semibold tabular-nums ${n > 0 && alarme ? ROUGE : "text-ink"}`}>{n}</b> {label}
     </span>
   );
 
@@ -133,7 +135,6 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
     const e = etatVerif(v, r, maintenant) as Exclude<EtatVerif, "pas_livree">;
     const Pic = PIC[e];
     const t = r ? instant(r.quand) : null;
-    const f = fraicheur(v, r, maintenant);
     const depliable = Boolean(r && (r.ecarts.length > 0 || r.pas_mesure.length > 0));
     const ouvert = depliable && ouverts.has(v.nom);
     const cours = enCours(v.nom);
@@ -148,14 +149,15 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
     const frequenceTitre = v.frequence_h > 0 ? `Attendu ${frequenceTexte(v.frequence_h)} ; alarme au-delà de ${2 * v.frequence_h} h sans résultat` : undefined;
     return (
       <div key={v.nom} className="border-line [&+&]:border-t">
-        <div className={`flex items-start gap-2.5 py-3 pr-3.5 pl-2 ${ouvert ? "bg-sel" : ""}`}>
+        {/* Au téléphone, le texte prend la largeur et l'état passe dessous avec son geste. */}
+        <div className={`flex items-start gap-2.5 py-3 pr-3.5 pl-2 max-md:flex-wrap ${ouvert ? "bg-sel" : ""}`}>
           <button
             type="button"
             onClick={basculer}
             disabled={!depliable}
             aria-expanded={depliable ? ouvert : undefined}
             aria-label={depliable ? (ouvert ? "Replier les écarts" : "Déplier les écarts") : undefined}
-            className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center text-muted disabled:invisible"
+            className="-m-1 mt-[-2px] grid h-6 w-6 shrink-0 place-items-center text-muted disabled:invisible pointer-coarse:-mx-2 pointer-coarse:-mt-3 pointer-coarse:h-11 pointer-coarse:w-9"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className={ouvert ? "" : "-rotate-90"}>
               <path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -165,9 +167,8 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
             <Pic />
           </span>
           <div className="min-w-0 flex-1">
-            <div className="font-mono text-[12.5px] text-ink">{v.nom}</div>
-            <div className="mt-px text-[13px] text-ink/82">{v.libelle}</div>
-            <div className="mt-[3px] flex flex-wrap items-center gap-3 text-xs text-muted">
+            <div className="text-sm font-medium text-ink">{v.libelle}</div>
+            <div title={frequenceTitre} className="mt-[3px] flex flex-wrap items-center gap-3 text-xs text-muted">
               <span>
                 {frequenceTexte(v.frequence_h)} ·{" "}
                 {r && t !== null ? (
@@ -182,18 +183,12 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
                   "aucun passage"
                 )}
               </span>
-              {f && (
-                <span title={frequenceTitre} className="relative h-1 w-[72px] shrink-0 rounded-sm bg-ink/14">
-                  <i className={`absolute inset-y-0 left-0 rounded-sm ${f.ton === "gris" ? "bg-muted" : f.ton === "ambre" ? "bg-accent" : "bg-bad"}`} style={{ width: `${(f.part * 100).toFixed(1)}%` }} />
-                  <b className="absolute -top-[3px] left-1/2 h-2.5 w-px bg-muted opacity-60" />
-                </span>
-              )}
             </div>
             {erreurs[v.nom] && <div className="mt-1 text-xs text-bad">{erreurs[v.nom]}</div>}
           </div>
-          <span className={`mt-1.5 shrink-0 whitespace-nowrap text-right text-xs ${ETAT_TON[e]}`}>
+          <div className="contents max-md:flex max-md:basis-full max-md:items-center max-md:justify-between max-md:gap-2.5 max-md:pl-9">
+          <span className={`mt-1.5 shrink-0 whitespace-nowrap text-right text-xs max-md:mt-0 ${ETAT_TON[e]}`}>
             {ETAT_TEXTE[e]}
-            {e === "mauvais" && r && r.ecarts.length > 0 && ` · ${r.ecarts.length} écart${r.ecarts.length > 1 ? "s" : ""}`}
           </span>
           {cours !== null ? (
             <Bouton disabled>
@@ -206,6 +201,7 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
               Lancer
             </Bouton>
           )}
+          </div>
         </div>
         {ouvert && r && (
           <div className="flex flex-col gap-1.5 bg-sel pt-1.5 pr-3.5 pb-3 pl-11">
@@ -214,11 +210,11 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
               const fait = envois[`${v.nom}|${r.quand}|${i}`] ?? rep.envois[v.nom]?.[String(i)];
               const nomCible = cible?.nom ?? ec.destinataire;
               return (
-                <div key={i} className="flex items-center gap-3 rounded-[10px] bg-surface px-3 py-2.5">
+                <div key={i} className="flex items-center gap-3 rounded-[10px] bg-surface px-3 py-2.5 max-md:flex-col max-md:items-start max-md:gap-1.5">
                   <span className="shrink-0 rounded-md bg-raised px-[7px] py-0.5 text-2xs font-medium text-muted ring-1 ring-line">{agentCourt(ec.agent)}</span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 max-md:flex-none">
                     <p className="text-[13px] text-ink">{ec.constat}</p>
-                    <p className="text-xs text-muted">Geste proposé : {ec.geste}</p>
+                    <p className="text-xs text-muted">{ec.geste}</p>
                   </div>
                   {fait ? (
                     <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-muted">
@@ -258,9 +254,9 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
   return (
     <div className="flex flex-col gap-3.5">
       <div>
-        <p className="text-sm font-medium text-ink">Monitoring du harnais</p>
+        <p className="text-sm font-medium text-ink">Vérifications</p>
         <p className="mt-0.5 text-xs text-muted">
-          Les {rep.liste.length || 14} vérifications du CTO. Tu les lances ici, à la main. Un écart ne part vers un agent que sur ton clic.
+          Tu les lances ici. Rien n'est envoyé à un agent sans ton clic.
         </p>
       </div>
 
@@ -272,13 +268,13 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
             <div className="flex flex-col">
               <span className="text-xs text-muted">Dernier passage</span>
               <span className="text-[22px] leading-tight font-semibold tracking-[-0.01em] tabular-nums text-ink">{dernier ? ilYA(maintenant - dernier.quand) : "jamais"}</span>
-              <span className="whitespace-nowrap text-xs text-muted">{dernier ? `${dateCourte(dernier.quand)}, ${dernier.noms.join(" et ")}` : "rien n'a encore été lancé sur ce poste"}</span>
+              <span className="whitespace-nowrap text-xs text-muted">{dernier ? dateCourte(dernier.quand) : "rien n'a encore été lancé sur ce poste"}</span>
             </div>
             <div className="flex flex-wrap justify-end gap-1.5">
-              {pastille(comptes.bon, "bon", <PicBon />)}
-              {pastille(comptes.mauvais, "mauvais", <PicMauvais />)}
+              {pastille(comptes.bon, comptes.bon > 1 ? "bonnes" : "bonne", <PicBon />)}
+              {pastille(comptes.mauvais, "à corriger", <PicMauvais />)}
               {pastille(comptes.jamais, comptes.jamais > 1 ? "jamais lancées" : "jamais lancée", <PicJamais />)}
-              {pastille(comptes.vieux, "sans résultat récent", <PicAlarme />, true)}
+              {comptes.vieux > 0 && pastille(comptes.vieux, "sans résultat récent", <PicAlarme />, true)}
             </div>
           </div>
 
@@ -286,11 +282,11 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
             const r = rep.resultats[v.nom]!;
             const t = instant(r.quand) ?? maintenant;
             return (
-              <div key={v.nom} className="flex items-center gap-3 rounded-[14px] border border-bad/40 bg-[color-mix(in_srgb,var(--bad)_8%,var(--raised))] px-3.5 py-3">
+              <div key={v.nom} className="flex items-center gap-3 max-md:flex-wrap rounded-[14px] border border-bad/40 bg-[color-mix(in_srgb,var(--bad)_8%,var(--raised))] px-3.5 py-3">
                 <PicAlarme />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-medium text-bad">
-                    {v.nom} n'a plus de résultat depuis {depuis(maintenant - t)}.
+                <div className="min-w-0 flex-1 max-md:basis-[calc(100%-2.5rem)]">
+                  <p className={`text-[13px] font-medium ${ROUGE}`}>
+                    {v.libelle} : plus de résultat depuis {depuis(maintenant - t)}.
                   </p>
                   <p className="text-xs text-muted">
                     Attendue {frequenceTexte(v.frequence_h)} : au-delà de {2 * v.frequence_h} h, son constat n'est plus à jour.
@@ -299,16 +295,13 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
                 {enCours(v.nom) === null && (
                   <Bouton plein onClick={() => void lancer(v.nom)}>
                     <Lecture />
-                    Lancer {v.nom}
+                    Lancer
                   </Bouton>
                 )}
               </div>
             );
           })}
 
-          <h3 className="mt-1.5 text-[13px] font-medium text-muted">
-            Livrées <span className="ml-1 tabular-nums">{livrees.length}</span>
-          </h3>
           {livrees.length > 0 && <div className="overflow-hidden rounded-[14px] border border-line bg-bg">{livrees.map(ligne)}</div>}
 
           {pasLivrees.length > 0 && (
@@ -318,11 +311,10 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
               </h3>
               <div className="overflow-hidden rounded-[14px] border border-line bg-bg">
                 {pasLivrees.map((v) => (
-                  <div key={v.nom} className="flex h-[31px] items-center gap-2.5 border-line px-3.5 text-[12.5px] text-muted [&+&]:border-t">
+                  <div key={v.nom} className="flex h-[31px] items-center gap-2.5 border-line px-3.5 text-[12.5px] text-muted max-md:h-auto max-md:flex-wrap max-md:py-2 [&+&]:border-t">
                     <span className="w-[18px] text-right text-[11.5px] tabular-nums opacity-80">{v.numero}</span>
-                    <span className="w-[92px] shrink-0 truncate font-mono text-xs">{v.nom}</span>
-                    <span className="min-w-0 flex-1 truncate">{v.libelle}</span>
-                    <span className="w-[110px] shrink-0 text-xs">{frequenceTexte(v.frequence_h)}</span>
+                    <span className="min-w-0 flex-1 truncate max-md:whitespace-normal">{v.libelle}</span>
+                    <span className="w-[110px] shrink-0 text-xs max-md:w-auto">{frequenceTexte(v.frequence_h)}</span>
                     <span className="shrink-0 rounded-full border border-dashed border-line px-2 py-px text-[11.5px]">pas encore livrée</span>
                   </div>
                 ))}

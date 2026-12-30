@@ -88,7 +88,13 @@ export type PlanDoc = SubmittedPlan & { requestId: string; state: "proposed" | "
 export type Ask = {
   requestId: string;
   questions: Question[];
+  /** La réponse peut porter des images ; `false` : l'agent ne les lit pas ; absent : service plus ancien. */
+  images?: boolean;
   resolved?: { outcome: "answered" | "dismissed" | "cancelled"; answers?: QuestionAnswer[]; late?: boolean };
+  /** Sa réponse est partie dans un message (images, ou réponse tardive) : ce que l'agent a lu, et où en est l'envoi. */
+  envoi?: { texte: string; etat: "attente" | "parti" | "perdu"; queueId?: string };
+  /** Répondue plus tard : sa ligne est là où la réponse est partie, plus bas. */
+  ailleurs?: true;
   /** Mise de côté après ce délai sans réponse : l'agent a continué sans l'humain, la question attend encore. */
   deferred?: number;
   /** L'heure de la question, puis celle de sa mise de côté (celles du service). */
@@ -135,12 +141,16 @@ export type Item =
   | { kind: "assistant"; key: string; text: string }
   /** Un avis glissé dans la conversation (session liée, commande, hook) : une ligne repliée, qui se déplie. */
   | { kind: "notice"; key: string; tag: string; text: string }
+  /** La conversation a été vidée ici : l'agent ne garde rien de ce qui est au-dessus. */
+  | { kind: "vidage"; key: string }
+  /** La pose du harnais chez le CTO : une seule carte, à la place où elle a commencé. */
+  | { kind: "harnais"; key: string; etat: "en_cours" | "pose" | "en_place" | "echec"; raison?: string; detail?: string }
   | { kind: "tools"; key: string; tools: Tool[] }
   /** Le lancement d'un sous-agent : son nom, et de quoi ouvrir son détail. */
   | { kind: "subagent"; key: string; id: string; title: string }
   /** Un plan auquel l'humain a répondu : son nom et la réponse, et son texte au dépliage. */
   | { kind: "plan"; key: string; plan: PlanDoc }
-  | { kind: "error"; key: string; message: string }
+  | { kind: "error"; key: string; message: string; enCours?: boolean }
   /** Une demande que le cockpit a refusée d'office (une conversation sort de son rôle) : le motif, et ce que l'agent voulait faire. */
   | { kind: "refused"; key: string; message: string; title: string }
   | { kind: "turn_end"; key: string; stopReason: string; durationMs: number }
@@ -278,6 +288,22 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
     return idx;
   };
 
+  type QuestionVue = Extract<Item, { kind: "question" }>;
+  /** La ligne d'une question, la plus récente : une réponse tardive la redonne plus bas. */
+  const ligneQuestion = (requestId: unknown): number => (typeof requestId === "string" ? items.findLastIndex((it) => it.kind === "question" && it.requestId === requestId) : -1);
+  const noterEnvoi = (requestId: unknown, etat: "attente" | "parti" | "perdu", texte?: string, queueId?: string): boolean => {
+    const i = ligneQuestion(requestId);
+    if (i < 0) return false;
+    const q = ownItem<QuestionVue>(i);
+    q.envoi = { texte: texte ?? q.envoi?.texte ?? "", etat, ...(queueId ? { queueId } : {}) };
+    return true;
+  };
+  /** Une réponse remise tout de suite ne passe pas par la file à l'écran : sa ligne la dit déjà. */
+  const enLigne = (requestId: unknown): boolean => {
+    const q = items[ligneQuestion(requestId)];
+    return q?.kind === "question" && q.resolved?.outcome === "answered" && !q.resolved.late;
+  };
+
   for (let i = first; i < events.length; i++) {
     const e = events[i]!;
     if (e.seq <= lastSeq) continue;
@@ -299,6 +325,15 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
           u.text = u.blocs.map((b) => b.text).filter(Boolean).join("\n\n");
           const toutes = u.blocs.flatMap((b) => b.attachments ?? []);
           if (toutes.length) u.attachments = toutes;
+        } else if (noterEnvoi(p.repond, "parti", String(p.text ?? ""))) {
+          // La réponse à une question : une seule trace, sa ligne. Tardive, elle se lit là où elle est partie.
+          const qi = ligneQuestion(p.repond);
+          const q = items[qi] as QuestionVue;
+          if (q.resolved?.late && qi < items.length - 1) {
+            ownItem<QuestionVue>(qi).ailleurs = true;
+            const { ailleurs: _a, ...ici } = q;
+            pushItem({ ...ici, key });
+          }
         } else
           pushItem({
             kind: "user",
@@ -434,7 +469,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
             toolIndex = null; // les indices ont bougé : recalcul paresseux si besoin
           }
         }
-        const ask: Ask = { requestId: p.requestId, questions: p.questions, askedAt: e.timestamp, ...(p.deferAfterMs ? { deferAfterMs: p.deferAfterMs } : {}) };
+        const ask: Ask = { requestId: p.requestId, questions: p.questions, askedAt: e.timestamp, ...(p.deferAfterMs ? { deferAfterMs: p.deferAfterMs } : {}), ...(typeof p.images === "boolean" ? { images: p.images } : {}) };
         pushItem({ kind: "question", key, ...ask });
         asks = [...asks, ask];
         break;
@@ -457,11 +492,21 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
       case "turn_complete":
         closeThinking(e.timestamp);
         if (asks.some((x) => x.deferred === undefined && !x.delaissee)) asks = asks.map((x) => (x.deferred === undefined ? { ...x, delaissee: true } : x));
-        pushItem({ kind: "turn_end", key, stopReason: p.stopReason, durationMs: p.durationMs });
+        if (p.stopReason === "cancelled_unsent") {
+          const q = items.findLast((it) => it.kind === "question" || it.kind === "user" || it.kind === "assistant");
+          if (q?.kind === "question" && q.envoi?.etat === "parti") noterEnvoi(q.requestId, "perdu");
+        }
+        // Le tour que HUD arrête pour remettre une réponse n'a pas été interrompu.
+        pushItem({ kind: "turn_end", key, stopReason: p.reponse === true ? "reponse" : p.stopReason, durationMs: p.durationMs });
         running = false;
         pending = [];
         break;
       case "error":
+        // Un avertissement en route ne finit rien : l'agent travaille toujours.
+        if (p.enCours) {
+          pushItem({ kind: "error", key, message: p.message, enCours: true });
+          break;
+        }
         closeThinking(e.timestamp);
         pushItem({ kind: "error", key, message: p.message });
         running = false;
@@ -477,9 +522,18 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         suggestion = typeof p.text === "string" && p.text ? p.text : null;
         break;
       case "message_queued":
+        noterEnvoi(p.repond, "attente", String(p.text ?? ""), String(p.queueId));
+        if (enLigne(p.repond)) break;
         queued = [...queued, { queueId: p.queueId, text: p.text, ...(Array.isArray(p.attachments) && p.attachments.length ? { attachments: p.attachments } : {}), ...(readFrom(p.from) ? { from: readFrom(p.from)! } : {}), ...(p.info === true ? { info: true as const } : {}), ...(p.muet === true ? { muet: true as const } : {}) }];
         break;
       case "message_unqueued": {
+        // Retirée ou perdue avant de partir : sa ligne le dit, et propose de la renvoyer.
+        const repond = p.reason === "sent" ? undefined : items.find((it) => it.kind === "question" && it.envoi?.etat === "attente" && it.envoi.queueId === p.queueId);
+        if (repond?.kind === "question") {
+          noterEnvoi(repond.requestId, "perdu");
+          queued = queued.filter((x) => x.queueId !== p.queueId);
+          break;
+        }
         const q = queued.find((x) => x.queueId === p.queueId);
         queued = queued.filter((x) => x.queueId !== p.queueId);
         // Parti : il revient en message ordinaire. Retiré : il disparaît. Perdu : il reste au fil, marqué.
@@ -491,7 +545,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
       }
       case "queue_updated":
         if (Array.isArray(p.queued)) {
-          queued = p.queued.map((x: any) => ({
+          queued = p.queued.filter((x: any) => !enLigne(x.repond)).map((x: any) => ({
             queueId: String(x.queueId),
             text: String(x.text ?? ""),
             ...(Array.isArray(x.attachments) && x.attachments.length ? { attachments: x.attachments } : {}),
@@ -509,7 +563,34 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         // La conversation d'avant le cockpit (app Claude) : des messages, sans tour en cours.
         // Un avis glissé comme message (session liée, commande, hook) se replie sur une ligne,
         // y compris ceux relus avant ce tri, rangés alors comme messages de l'humain.
+        if (/^(en_cours|pose|en_place|echec)$/.test(p?.harnaisCto?.etat)) {
+          const i = items.findIndex((x) => x.kind === "harnais");
+          const avant = items[i] as Extract<Item, { kind: "harnais" }> | undefined;
+          const dit = (v: unknown) => typeof v === "string" && v !== "";
+          const carte = { kind: "harnais" as const, key: avant?.key ?? key, etat: p.harnaisCto.etat, ...(dit(p.harnaisCto.raison) ? { raison: p.harnaisCto.raison } : {}), ...(dit(p.harnaisCto.detail) ? { detail: p.harnaisCto.detail } : {}) };
+          // Relancée après un échec, elle redescend là où la nouvelle pose commence : sa suite se lit sans remonter le fil.
+          if (avant?.etat === "echec" && carte.etat === "en_cours") {
+            items.splice(i, 1);
+            owned.clear();
+            toolIndex = null;
+            pushItem(carte);
+          } else if (avant) items[i] = carte;
+          else pushItem(carte);
+          break;
+        }
         if (typeof p?.text !== "string" || !p.text) break;
+        if (p.videe === true) {
+          closeThinking(e.timestamp);
+          pushItem({ kind: "vidage", key });
+          // Tout repart avec elle : contexte, plan, proposition ; ce qui avait tourné à côté quitte la barre.
+          usage = null;
+          plan = null;
+          planDoc = null;
+          suggestion = null;
+          agents = agents.map((a) => (a.efface ? a : { ...a, efface: true }));
+          commandes = commandes.map((c) => (c.efface ? c : { ...c, efface: true }));
+          break;
+        }
         const tag = p.role === "assistant" ? null : noticeTag(p.text);
         if (tag === "silent") break;
         if (tag || p.role === "notice") pushItem({ kind: "notice", key, tag: tag ?? "avis", text: p.text });

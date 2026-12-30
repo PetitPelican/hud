@@ -1,5 +1,6 @@
-// Une animation par geste, les mêmes que sur iPhone : d'un coup d'œil, on sait ce que fait l'agent. La réflexion
-// garde le logo de HUD ; le programme resté en fond a la sienne, en violet.
+// Une animation par famille de gestes, les mêmes que sur iPhone, une seule à la fois : l'invite pour une commande, les
+// lignes pour une lecture, la loupe, le globe pour le web, le logo de HUD pour le reste, l'orbite violette quand seul un
+// programme tourne en fond. Le geste exact se lit en mots. Une page servie ne bouge pas (choix de l'humain, 30/12).
 import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { HudLoader } from "./HudLoader.tsx";
 
@@ -18,65 +19,64 @@ export const VERB: Record<Activity, string> = {
 };
 
 // Un méridien de la face visible, d'un bord du globe à l'autre (mêmes courbes que sur iPhone).
-const MERIDIANS = [-90, -60, -30, 0, 30, 60, 90].map((a) => {
+const MERIDIENS = [-90, -60, -30, 0, 30, 60, 90].map((a) => {
   const x = +(9 + 9.33 * Math.sin((a * Math.PI) / 180)).toFixed(2);
   return `M9 2C${x} 2 ${x} 16 9 16`;
 });
 
-export function ActivityGlyph({ kind, size = 14 }: { kind: Activity; size?: number }) {
-  if (kind === "think") return <HudLoader size={size} />;
+const DESSINS = { execute: "commande", read: "lecture", search: "loupe", fetch: "globe" } as const;
+
+function AuTravail({ kind, size, mots, fixe, halo }: { kind: Activity; size: number; mots: string; fixe: boolean; halo: boolean }) {
+  const signe = kind in DESSINS ? DESSINS[kind as keyof typeof DESSINS] : "logo";
   // Le globe s'anime dans le dessin lui-même : la règle CSS « sans mouvement » ne l'arrête pas, on le fait ici.
-  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const color = kind === "task" ? "text-task" : kind === "serve" ? "text-ok" : kind === "fetch" ? "text-live" : "text-accent";
+  const tourne = !fixe && !(typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   return (
-    <svg width={size} height={size} viewBox="0 0 18 18" role="img" aria-label={VERB[kind]} className={`act act-${kind} shrink-0 ${color}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <title>{VERB[kind]}</title>
-      {kind === "write" && [4, 9, 14].map((x) => <circle key={x} cx={x} cy="10" r="1.7" fill="currentColor" stroke="none" />)}
-      {kind === "execute" && (
-        <>
-          <path d="M3 5l4.5 4L3 13" />
-          <path className="cursor" d="M9.5 13H15" />
-        </>
+    <span role="img" aria-label={mots} title={mots} className="inline-flex shrink-0">
+      {signe === "logo" ? (
+        <HudLoader size={size} fixe={fixe} halo={halo} />
+      ) : (
+        <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden className={`${fixe ? "" : `act-${signe}`} ${signe === "globe" ? "text-live" : "text-signe"}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          {signe === "commande" && (
+            <>
+              <path d="M3 5l4.5 4L3 13" />
+              <path className="cursor" d="M9.5 13H15" />
+            </>
+          )}
+          {signe === "lecture" && [5, 9, 13].map((y, i) => <path key={y} d={`M3 ${y}H${i === 2 ? 11 : 15}`} />)}
+          {signe === "loupe" && (
+            <g>
+              <circle cx="7.5" cy="7.5" r="4" />
+              <path d="M10.4 10.4l2.5 2.5" />
+            </g>
+          )}
+          {signe === "globe" && (
+            <>
+              <circle cx="9" cy="9" r="7" fill="currentColor" fillOpacity="0.18" />
+              <g strokeWidth="1.1">
+                <path d="M2 9h14" />
+                {[0, 1].map((i) => (
+                  <path key={i} d={MERIDIENS[i === 0 ? 3 : 1]}>
+                    {tourne && <animate attributeName="d" dur="1.8s" begin={`${-0.9 * i}s`} repeatCount="indefinite" values={MERIDIENS.join(";")} />}
+                  </path>
+                ))}
+              </g>
+            </>
+          )}
+        </svg>
       )}
-      {kind === "read" && [5, 9, 13].map((y, i) => <path key={y} d={`M3 ${y}H${i === 2 ? 11 : 15}`} />)}
-      {kind === "search" && (
-        <g>
-          <circle cx="7.5" cy="7.5" r="4" />
-          <path d="M10.4 10.4l2.5 2.5" />
-        </g>
-      )}
-      {kind === "edit" && (
-        <>
-          <path className="pen" d="M3 12l6-8" strokeWidth="2.6" />
-          <path d="M3 15h9" />
-        </>
-      )}
-      {kind === "fetch" && (
-        <>
-          <circle cx="9" cy="9" r="7" fill="currentColor" fillOpacity="0.18" />
-          <g strokeWidth="1.1">
-            <path d="M2 9h14" />
-            {[0, 1].map((i) => (
-              <path key={i} d={MERIDIANS[i === 0 ? 3 : 1]}>
-                {!still && <animate attributeName="d" dur="1.8s" begin={`${-0.9 * i}s`} repeatCount="indefinite" values={MERIDIANS.join(";")} />}
-              </path>
-            ))}
-          </g>
-        </>
-      )}
-      {kind === "task" && (
-        <>
-          <circle cx="9" cy="9" r="7" strokeOpacity="0.3" />
-          <circle cx="9" cy="9" r="2.6" fill="currentColor" stroke="none" />
-          <circle className="moon" cx="9" cy="2" r="2.1" fill="currentColor" stroke="none" />
-        </>
-      )}
-      {kind === "serve" && (
-        <>
-          <circle className="wave" cx="9" cy="9" r="6.5" strokeWidth="1.4" strokeOpacity={still ? "0.45" : undefined} />
-          <circle cx="9" cy="9" r="2.6" fill="currentColor" stroke="none" />
-        </>
-      )}
+    </span>
+  );
+}
+
+export function ActivityGlyph({ kind, size = 14, fixe = false, halo = true, suite = "" }: { kind: Activity; size?: number; fixe?: boolean; halo?: boolean; suite?: string }) {
+  const mots = VERB[kind] + suite;
+  if (kind !== "task" && kind !== "serve") return <AuTravail kind={kind} size={size} mots={mots} fixe={fixe} halo={halo} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" role="img" aria-label={mots} className={`shrink-0 ${kind === "task" ? "text-task" : "text-ok"} ${kind === "task" && !fixe ? "act-task" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6">
+      <title>{mots}</title>
+      <circle cx="9" cy="9" r={kind === "task" ? 7 : 6.2} strokeOpacity={kind === "task" ? 0.3 : 0.45} />
+      <circle cx="9" cy="9" r="2.6" fill="currentColor" stroke="none" />
+      {kind === "task" && <circle className="moon" cx="9" cy="2" r="2.1" fill="currentColor" stroke="none" />}
     </svg>
   );
 }

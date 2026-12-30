@@ -9,5 +9,5 @@ export function etatParcours(p: HarnaisParcours): { fini: boolean; etiquette: st
   const fini = !p.current && p.total > 0 && p.done >= p.total;
   return fini
     ? { fini, etiquette: `Parcours fini ${p.done}/${p.total}`, texte: `${p.title} — plus rien en cours : à fermer, ou ouvrir le chantier suivant` }
-    : { fini, etiquette: `Parcours ${p.done}/${p.total}`, texte: p.current ?? p.title };
+    : { fini, etiquette: `Étape ${Math.min(p.done + 1, p.total)} sur ${p.total}`, texte: p.current ?? p.title };
 }

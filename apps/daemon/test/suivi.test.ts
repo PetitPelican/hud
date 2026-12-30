@@ -790,3 +790,16 @@ test("un agent passé sur Antigravity ne crée jamais de doublon Claude si son t
   assert.equal(mgr.adoptOutside({ ...d, conversation: "autre-conv-claude" }, new Set()), null);
   assert.equal(store.listSessions().length, before);
 });
+
+test("répondre à un agent suivi avec une image : la réponse se colle en message, chemin de l'image compris", async () => {
+  suivi.start();
+  const s = mgr.list().find((x) => x.outside)!;
+  mgr.asking(s.id, openQuestion(JSON.stringify(demande))!);
+  assert.equal((events.find((e) => e.type === "question_request") as any).payload.images, true);
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  mgr.resolveQuestion(s.id, "toolu_q1", [{ selected: ["Rouge"], images: [{ mimeType: "image/png", data: png }] }]);
+  await until(() => events.some((e) => e.type === "question_resolved"), "la réponse résolue");
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /→ Rouge ; image jointe[\s\S]*images.*\.png$/);
+  assert.ok(!sent[0]!.includes(REDEMANDE), "sa propre réponse n'a pas à être redemandée");
+});

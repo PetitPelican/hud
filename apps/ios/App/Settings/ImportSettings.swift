@@ -57,9 +57,9 @@ struct ImportSettings: View {
 
     private func summary(_ p: ClaudeImportPreview) -> String {
         let names = p.sections ?? []
-        var text = "\(p.sessions) session(s) trouvée(s) dans \(names.count) section(s)"
+        var text = Labels.pluriel(p.sessions, "session trouvée", "sessions trouvées") + " dans " + Labels.pluriel(names.count, "section")
         if !names.isEmpty { text += " (\(names.joined(separator: ", ")))" }
-        if let cli = p.cliSessions, cli > 0 { text += " · dont \(cli) session(s) CLI (terminal / tmux)" }
+        if let cli = p.cliSessions, cli > 0 { text += " · dont " + Labels.pluriel(cli, "session") + " CLI (terminal / tmux)" }
         return text + "."
     }
 
@@ -84,7 +84,7 @@ struct ImportSettings: View {
                     }
                 } header: { Group {
                     HStack {
-                        Text("\(conversations.count) conversation(s) dans tes dossiers autorisés")
+                        Text(Labels.pluriel(conversations.count, "conversation") + " dans tes dossiers autorisés")
                         Spacer()
                         Button(allChosen ? "Rien" : "Tout cocher") {
                             chosen = allChosen ? [] : Set(conversations.filter { $0.imported != true }.map(\.id))
@@ -179,7 +179,7 @@ struct ImportSettings: View {
         Task {
             error = await settingsAttempt {
                 let r = try await client.importClaude(includeCli: includeCli)
-                done = "Import terminé : \(r.created) ajoutée(s), \(r.updated) mise(s) à jour, \(r.sections ?? 0) section(s) créée(s)."
+                done = "Import terminé : " + [Labels.pluriel(r.created, "ajoutée"), Labels.pluriel(r.updated, "mise à jour", "mises à jour"), Labels.pluriel(r.sections ?? 0, "section créée", "sections créées")].joined(separator: ", ") + "."
             }
             busy = false
         }
@@ -195,7 +195,7 @@ struct ImportSettings: View {
             error = await settingsAttempt {
                 let r = try await client.importAntigravity(ids: ids, mergeInto: links)
                 let linked = r.linked ?? 0
-                done = "\(linked) reliée(s), \(r.created) ajoutée(s), \(max(0, r.updated - linked)) mise(s) à jour."
+                done = [Labels.pluriel(linked, "reliée"), Labels.pluriel(r.created, "ajoutée"), Labels.pluriel(max(0, r.updated - linked), "mise à jour", "mises à jour")].joined(separator: ", ") + "."
                 try await readConversations(client)
                 chosen = []
             }

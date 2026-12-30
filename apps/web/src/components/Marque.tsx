@@ -10,7 +10,7 @@ export function Marque({ service, size = 12, className = "" }: { service: Servic
   const p = { width: size, height: size, role: "img" as const, "aria-label": NOM[service] };
   if (service === "claude")
     return (
-      <svg {...p} viewBox="0 0 16 16" className={`shrink-0 text-accent ${className}`}>
+      <svg {...p} viewBox="0 0 16 16" className={`shrink-0 text-signe ${className}`}>
         <path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" />
       </svg>
     );

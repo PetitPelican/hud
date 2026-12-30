@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { baseName, emptyTimeline, reduce, reduceAll, summarize, thinkingSeconds, toolLabel, type Item } from "../src/lib/timeline.ts";
-import { delaiLu, enAttente, toAnswers, toggle } from "../src/lib/questions.ts";
+import { decoupeErreur } from "../src/lib/fil.ts";
+import { commencee, delaiLu, enAttente, obstacleImages, toAnswers, toggle } from "../src/lib/questions.ts";
+import { ClientMessage, Payloads } from "../../../packages/protocol/src/index.ts";
 import type { EventType, NormalizedEvent } from "../../../packages/protocol/src/index.ts";
 
 let seq = 0;
@@ -162,6 +164,51 @@ test("une question attend dans le fil et sur la carte ; répondue, elle garde ce
   tl = reduce(tl, ev("question_resolved", { requestId: "q1", outcome: "answered", answers: [{ selected: ["Vert"] }] }));
   assert.equal(tl.asks.length, 0);
   assert.deepEqual((tl.items[tl.items.length - 1] as any).resolved, { outcome: "answered", answers: [{ selected: ["Vert"] }] });
+});
+
+const REP = "Ma réponse à la question que tu m'avais posée. Quelle couleur ? → Vert ; image jointe.";
+const imagee = { selected: ["Vert"], attachments: [{ id: "i1", mimeType: "image/png" }] };
+const vues = (tl: ReturnType<typeof reduceAll>) => tl.items.filter((i) => !(i.kind === "question" && i.ailleurs) && !(i.kind === "turn_end" && i.stopReason === "reponse")).map((i) => i.kind);
+const ligne = (tl: ReturnType<typeof reduceAll>) => tl.items.findLast((i) => i.kind === "question") as Extract<Item, { kind: "question" }>;
+
+test("une réponse avec image ne laisse qu'une trace : ni bulle, ni « Interrompu », ni message en attente", () => {
+  fresh();
+  let tl = reduceAll([ev("user_message", { text: "go" }), ev("question_request", { requestId: "q1", questions: Q }), ev("question_resolved", { requestId: "q1", outcome: "answered", answers: [imagee] }), ev("message_queued", { queueId: "f1", text: REP, answer: true, repond: "q1" }), ev("queue_updated", { queued: [{ queueId: "f1", text: REP, repond: "q1" }], paused: false })]);
+  assert.equal(tl.queued.length, 0);
+  assert.deepEqual(ligne(tl).envoi, { texte: REP, etat: "attente", queueId: "f1" });
+  tl = reduceAll([ev("turn_complete", { stopReason: "cancelled", reponse: true, durationMs: 5 }), ev("message_unqueued", { queueId: "f1", reason: "sent" }), ev("user_message", { text: REP, repond: "q1" }), ev("assistant_text_delta", { text: "Vu." })], tl);
+  assert.deepEqual(vues(tl), ["user", "question", "assistant"]);
+  assert.deepEqual(ligne(tl).envoi, { texte: REP, etat: "parti" });
+  assert.equal(tl.running, true);
+  // Un vrai arrêt, lui, se dit toujours.
+  tl = reduce(tl, ev("turn_complete", { stopReason: "cancelled", durationMs: 5 }));
+  assert.equal((tl.items.at(-1) as any).stopReason, "cancelled");
+});
+
+test("une réponse qui n'est pas partie se dit sur sa ligne : retirée, perdue, ou coupée avant le départ", () => {
+  const debut = () => (fresh(), [ev("question_request", { requestId: "q1", questions: Q }), ev("question_resolved", { requestId: "q1", outcome: "answered", answers: [imagee] })]);
+  for (const reason of ["cancelled", "lost"]) {
+    const tl = reduceAll([...debut(), ev("message_queued", { queueId: "f1", text: REP, repond: "q1" }), ev("message_unqueued", { queueId: "f1", reason })]);
+    assert.equal(ligne(tl).envoi!.etat, "perdu");
+    assert.deepEqual(vues(tl), ["question"], "sans bulle barrée à côté");
+  }
+  let tl = reduceAll([...debut(), ev("user_message", { text: REP, repond: "q1" }), ev("turn_complete", { stopReason: "cancelled_unsent", durationMs: 1 })]);
+  assert.equal(ligne(tl).envoi!.etat, "perdu");
+  tl = reduceAll([ev("user_message", { text: REP, repond: "q1" }), ev("turn_complete", { stopReason: "end_turn", durationMs: 1 })], tl);
+  assert.equal(ligne(tl).envoi!.etat, "parti", "renvoyée");
+});
+
+test("une réponse tardive se lit là où elle est partie, une seule fois", () => {
+  fresh();
+  const tl = reduceAll([
+    ev("question_request", { requestId: "q1", questions: Q }),
+    ev("assistant_text_delta", { text: "Je continue." }),
+    ev("question_resolved", { requestId: "q1", outcome: "answered", late: true, answers: [{ selected: ["Vert"] }] }),
+    ev("user_message", { text: REP, repond: "q1" }),
+    ev("assistant_text_delta", { text: "Vert, donc." }),
+  ]);
+  assert.deepEqual(vues(tl), ["assistant", "question", "assistant"]);
+  assert.equal(new Set(tl.items.map((i) => i.key)).size, tl.items.length);
 });
 
 test("une question mise de côté reste à répondre, marquée comme telle sur la carte et dans le fil", () => {
@@ -509,4 +556,48 @@ test("des demandes parties ensemble font une seule bulle, numérotée, chacune a
   assert.deepEqual(lot.attachments, [img]);
   assert.equal((tl.items[1] as any).from.title, "Harness");
   assert.equal((tl.items[2] as any).blocs, undefined);
+});
+
+test("une image jointe répond à elle seule, part avec l'option et le texte, et commence la réponse", () => {
+  const q = [{ question: "Quelle couleur ?", multiSelect: false, options: [{ label: "Vert" }] }];
+  const image = { mimeType: "image/png", data: "AAAA", key: "k", url: "blob:x", size: 3 };
+  assert.deepEqual(toAnswers(q, [{ selected: [], other: "" }], [[image]]), [{ selected: [], images: [{ mimeType: "image/png", data: "AAAA" }] }]);
+  assert.equal(commencee([{ selected: [], other: "" }], [[image]]), true);
+  assert.equal(commencee([{ selected: [], other: "" }], [[]]), false);
+});
+
+test("sans capacité annoncée, l'écran dit pourquoi l'image ne se joint pas", () => {
+  assert.equal(obstacleImages(true), null);
+  assert.match(obstacleImages(false)!, /ne lit pas les images/);
+  assert.match(obstacleImages(undefined)!, /plus ancien/);
+});
+
+test("le protocole garde les images d'une réponse et la capacité annoncée par la question", () => {
+  const images = [{ mimeType: "image/png", data: "AAAA" }];
+  const m = ClientMessage.parse({ type: "answer", sessionId: "s", requestId: "r", answers: [{ selected: [], images }] });
+  assert.deepEqual(m.type === "answer" && m.answers[0]!.images, images);
+  const q = { question: "Quoi ?", options: [] };
+  assert.equal(Payloads.question_request.parse({ requestId: "r", questions: [q], images: true }).images, true);
+  assert.equal(Payloads.question_resolved.parse({ requestId: "r", outcome: "answered", answers: [{ selected: [], attachments: [{ id: "a", mimeType: "image/png", size: 1 }] }] }).answers![0]!.attachments!.length, 1);
+});
+
+test("conversation vidée : le repère reste au fil, et les compteurs repartent", () => {
+  fresh();
+  const tl = reduceAll([
+    ev("user_message", { text: "avant" }),
+    ev("context_usage", { used: 90000, size: 350000 }),
+    ev("plan", { entries: [{ content: "à faire", status: "pending" }] }),
+    ev("turn_complete", { stopReason: "end_turn", durationMs: 10 }),
+    ev("history", { role: "notice", videe: true, text: "<conversation-videe>Conversation vidée.</conversation-videe>" }),
+  ], emptyTimeline());
+  assert.deepEqual(tl.items.map((i) => i.kind), ["user", "turn_end", "vidage"]);
+  assert.equal(tl.usage, null);
+  assert.equal(tl.plan, null);
+});
+
+test("un avertissement en route laisse le tour en cours : ni arrêt, ni « Le tour s'est arrêté »", () => {
+  fresh();
+  const tl = reduceAll([ev("user_message", { text: "x" }), ev("error", Payloads.error.parse({ message: "Conversation neuve", enCours: true }))]);
+  assert.deepEqual([tl.running, (tl.items.at(-1) as any).enCours], [true, true]);
+  assert.equal(decoupeErreur("Conversation neuve", true).suite, "");
 });

@@ -20,7 +20,11 @@ export type TodoLigne = {
   etape?: string;
 };
 
-export type TodoVue = { presente: false } | { presente: true; lignes: TodoLigne[] };
+/** Un bloc rangé en sommeil (`todo-sommeil.md`) : une tâche ou un chantier entier ; `le` : le jour de la mise en sommeil. */
+export type TodoDormante = { cle: string; t: string; le: string; etapes?: number };
+
+/** `sommeil` : absent quand rien ne dort ; `sommeilErreur` : le fichier est là et ne se lit pas. */
+export type TodoVue = { presente: false } | { presente: true; lignes: TodoLigne[]; sommeil?: TodoDormante[]; sommeilErreur?: string };
 
 const cle = z.string().regex(/^(p:)?[0-9a-f]{16}$/);
 export const TodoGeste = z.discriminatedUnion("type", [
@@ -30,6 +34,7 @@ export const TodoGeste = z.discriminatedUnion("type", [
   z.object({ type: z.literal("premier"), cle }),
   z.object({ type: z.literal("maintenant"), cle }),
   z.object({ type: z.literal("retirer"), cle }),
+  z.object({ type: z.literal("reprendre"), cle }),
 ]);
 export type TodoGeste = z.infer<typeof TodoGeste>;
 

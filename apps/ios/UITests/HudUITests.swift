@@ -104,7 +104,7 @@ final class HudUITests: XCTestCase {
         launch(connect: true)
         wait(text("À suivre"), "les agents qui attendent")
         shot("02-agents")
-        XCTAssertTrue(button("Remote Control").exists, "le bouton Remote Control ne se voit pas")
+        XCTAssertTrue(button("Accès à distance").exists, "le bouton Accès à distance ne se voit pas")
 
         // Le tiroir : tous les agents, puis les réglages ; toucher un agent l'ouvre.
         tap("Menu")
@@ -1154,7 +1154,7 @@ final class HudUITests: XCTestCase {
         fichier.tap()
         look("84-fichier-ouvert")
         app.buttons["BackButton"].firstMatch.tap()
-        tap("Modifications")
+        tap("Fichiers modifiés")
         wait(starting("panier.js"), "la différence")
         look("85-diff")
         tap("Terminal")
@@ -1291,7 +1291,7 @@ final class HudUITests: XCTestCase {
 
         settings()
         look("50-reglages")
-        let sujets = ["Comptes", "Agents et défauts", "Profils et contexte", "Connecteurs et plug-ins", "Importer et ranger", "Dépôts Git", "Accès distant", "Apparence", "Système et notifications"]
+        let sujets = ["Comptes", "Agents et défauts", "Profils et contexte", "Services branchés et extensions", "Importer et ranger", "Dépôts Git", "Accès distant", "Apparence", "Système et notifications"]
         for (i, sujet) in sujets.enumerated() {
             if !button(sujet).isHittable { app.swipeUp() }
             tap(sujet)
@@ -1317,7 +1317,7 @@ final class HudUITests: XCTestCase {
         tap("Agents")
         open("web")
         wait(button("Plus d'actions"), "le fil")
-        for (i, entree) in ["Suivi", "Fichiers", "Modifications", "Terminal"].enumerated() {
+        for (i, entree) in ["Suivi", "Fichiers", "Fichiers modifiés", "Terminal"].enumerated() {
             tap("Plus d'actions")
             wait(starting(entree), "entrée \(entree)")
             XCTAssertFalse(button("Contexte").exists, "le contexte est dans le rond, pas dans le menu")
@@ -1331,7 +1331,7 @@ final class HudUITests: XCTestCase {
                 look("78-fichier-ouvert")
                 back()
             }
-            if entree == "Modifications" { wait(starting("panier.js"), "la différence") }
+            if entree == "Fichiers modifiés" { wait(starting("panier.js"), "la différence") }
             tap("Fermer")
         }
         for (i, entree) in ["Réglages de la session", "Exporter la conversation"].enumerated() {

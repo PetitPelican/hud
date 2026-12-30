@@ -1,10 +1,11 @@
 // La carte d'un livrable, la seule du fil : titre, sorte, et la miniature coupée par le bas (Designer, `fil-pro`).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { FileView } from "../lib/files.ts";
 import { NOM_SORTE, premieresLignes, sorteDeNom, titreDuTexte, type Livrable, type Sorte } from "../lib/fil.ts";
 import { documentMiniature, MINIATURE_MAX } from "../lib/miniature.ts";
 import { remoteUrl, useStore } from "../lib/store.ts";
 import { baseName } from "../lib/timeline.ts";
+import { Montres, useAvis } from "./Avis.tsx";
 import { D, Trait } from "./Pictos.tsx";
 
 const IMAGE_MAX = 4_000_000;
@@ -85,17 +86,13 @@ export function CarteLivrable({ l, sid }: { l: Livrable; sid: string | null }) {
   const view = fiche && fiche !== "rate" ? fiche : null;
   const sorte: Sorte = l.plan !== undefined ? "plan" : view ? (view.kind === "html" ? "page" : view.kind === "markdown" || view.kind === "text" ? "document" : view.kind === "binary" ? "fichier" : view.kind) : sorteDeNom(l.path!);
   const titre = l.titre ?? (view?.text ? titreDuTexte(view.text, sorte) : undefined) ?? baseName(l.path ?? "Plan");
+  const montres = useContext(Montres);
+  const m = l.montre ? montres.get(l.cle) : undefined;
+  // Seule la dernière version montrée d'un fichier porte les boutons.
+  const avis = useAvis(m?.montre === l.montre ? m : null, sid, montres);
   return (
     <div className="@container min-w-0">
-      <div ref={ref} data-livrable className={`group/lv relative flex h-[84px] w-full items-center overflow-hidden rounded-[14px] border bg-raised transition-colors max-md:h-[88px] ${ouverte ? "border-ink/22" : "border-line hover:border-ink/22"}`}>
-        <div className="min-w-0 flex-1 pr-4 pl-[18px] max-md:pr-3 max-md:pl-4">
-          <div className="truncate text-[15px] leading-[22px] font-medium text-ink max-md:text-[16px]">{titre}</div>
-          <div className="truncate text-[13px] leading-5 text-muted max-md:text-[14px]">{NOM_SORTE[sorte]}</div>
-        </div>
-        {/* Colonne étroite (aperçu et arborescence ouverts) : le titre garde la place. */}
-        <div className={`mr-[18px] h-[66px] @max-[330px]:hidden w-[148px] shrink-0 self-end overflow-hidden rounded-t-lg border border-b-0 border-line bg-bg transition-transform duration-200 ease-out motion-reduce:translate-y-0 motion-reduce:transition-none max-md:mr-3.5 max-md:h-[68px] max-md:w-[108px] ${ouverte ? "" : "translate-y-1 group-focus-within/lv:translate-y-0 group-hover/lv:translate-y-0"}`}>
-          {(proche || l.plan !== undefined) && <Miniature sorte={sorte} fiche={fiche} plan={l.plan} />}
-        </div>
+      <div ref={ref} data-livrable className={`group/lv relative w-full overflow-hidden rounded-[14px] border bg-raised transition-colors ${ouverte ? "border-ink/22" : "border-line hover:border-ink/22"}`}>
         <button
           type="button"
           aria-label={`Ouvrir ${titre}`}
@@ -103,6 +100,21 @@ export function CarteLivrable({ l, sid }: { l: Livrable; sid: string | null }) {
           onClick={() => (l.path ? useStore.getState().openFile(l.path) : setDeplie(!deplie))}
           className="absolute inset-0 cursor-pointer rounded-[14px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         />
+        {/* Large : titre, avis, miniature sur une ligne. Colonne étroite ou téléphone : les avis passent dessous. */}
+        <div className="pointer-events-none grid grid-cols-[minmax(0,1fr)_auto] items-center @min-[560px]:grid-cols-[minmax(0,1fr)_auto_auto]">
+          <div className="flex h-[82px] min-w-0 flex-col justify-center pr-4 pl-[18px] max-md:h-[86px] max-md:pr-3 max-md:pl-4">
+            <div className="truncate text-[15px] leading-[22px] font-medium text-ink max-md:text-[16px]">{titre}</div>
+            <div className="truncate text-[13px] leading-5 text-muted max-md:text-[14px]">{NOM_SORTE[sorte]}</div>
+          </div>
+          {/* Colonne étroite (aperçu et arborescence ouverts) : le titre garde la place. */}
+          <div className="flex h-full items-end overflow-hidden @max-[330px]:hidden @min-[560px]:col-start-3">
+            <div className={`mr-[18px] h-[66px] w-[148px] shrink-0 overflow-hidden rounded-t-lg border border-b-0 border-line bg-bg transition-transform duration-200 ease-out motion-reduce:translate-y-0 motion-reduce:transition-none max-md:mr-3.5 max-md:h-[68px] max-md:w-[108px] ${ouverte ? "" : "translate-y-1 group-focus-within/lv:translate-y-0 group-hover/lv:translate-y-0"}`}>
+              {(proche || l.plan !== undefined) && <Miniature sorte={sorte} fiche={fiche} plan={l.plan} />}
+            </div>
+          </div>
+          {avis?.gestes && <div className="pointer-events-auto relative col-span-2 flex border-t border-line px-3 py-2.5 doigt:pb-3 @min-[560px]:col-span-1 @min-[560px]:col-start-2 @min-[560px]:row-start-1 @min-[560px]:border-0 @min-[560px]:py-0 @min-[560px]:pr-4 @min-[560px]:pl-0">{avis.gestes}</div>}
+        </div>
+        {avis?.mot && <div className="relative border-t border-line px-3.5 py-3 @min-[560px]:border-0 @min-[560px]:pt-0 @min-[560px]:pb-3.5 @min-[560px]:pl-[18px]">{avis.mot}</div>}
       </div>
       {!l.path && deplie && <PlanDeplie texte={l.plan ?? ""} />}
     </div>

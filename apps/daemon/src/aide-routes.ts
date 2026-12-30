@@ -3,11 +3,11 @@
 import { basename, dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { Aide, type AideOptions } from "./aide.ts";
-import { lirePrerequis } from "./prerequis.ts";
+import type { Sondes } from "./prerequis.ts";
 import { lireGuide, type EtatAide, type Guide } from "./aide-lecture.ts";
 import type { ProviderCommand } from "./config.ts";
 import { findHarnaisRoot, findProfilsDir, inspectAgentHarnais, readHarnaisVersion, readProfileSheets } from "./harnais.ts";
-import type { AideEchange } from "../../../packages/protocol/src/aide.ts";
+import type { AideEchange, Prerequis } from "../../../packages/protocol/src/aide.ts";
 import type { AccountState, SessionSummary } from "../../../packages/protocol/src/index.ts";
 
 const SYSTEMES: Partial<Record<NodeJS.Platform, string>> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
@@ -37,6 +37,8 @@ export type AideRoutes = {
   command: () => ProviderCommand;
   /** Pour les essais. */
   options?: Partial<AideOptions>;
+  /** Python, Git et le paquet harnais ; et le geste qui obtient ce dernier. */
+  poste: { lire: () => Promise<Prerequis>; installer: () => Promise<Prerequis> };
 };
 
 export function monterAide(app: FastifyInstance, d: AideRoutes): void {
@@ -59,7 +61,16 @@ export function monterAide(app: FastifyInstance, d: AideRoutes): void {
   const aide = new Aide({ command: d.command, dir: join(d.dataDir, "aide"), guide: () => (guide ??= lireGuide()), etat, ...d.options });
   app.addHook("onClose", () => aide.close());
 
-  app.get("/api/prerequis", () => lirePrerequis());
+  app.get("/api/prerequis", () => d.poste.lire());
+
+  // Le paquet harnais, sur un clic. Sans corps : rien de ce qui part en ligne de commande ne vient de la demande.
+  app.post("/api/prerequis/harnais", async (_req, reply) => {
+    try {
+      return await d.poste.installer();
+    } catch (e) {
+      return reply.code(409).send({ error: (e as Error).message });
+    }
+  });
 
   app.post("/api/aide/question", async (req, reply) => {
     const b = (req.body ?? {}) as { conversation?: unknown; question?: unknown; historique?: unknown; ecran?: unknown; demande?: unknown };

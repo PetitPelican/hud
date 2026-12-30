@@ -71,7 +71,7 @@ struct AgentsView: View {
                     if editing == .active {
                         Button("OK") { withAnimation { editing = .inactive } }.fontWeight(.semibold).foregroundStyle(Color.accentText)
                     } else {
-                        Button("Remote Control", systemImage: "antenna.radiowaves.left.and.right") { remote = true }
+                        Button("Accès à distance", systemImage: "antenna.radiowaves.left.and.right") { remote = true }
                             .foregroundStyle(store.unreachable ? Color.amber : Color.ink)
                         Button("Rechercher", systemImage: "magnifyingglass") { searching = true }.foregroundStyle(Color.ink)
                         ArrangementMenu(naming: $naming, editing: $editing)
@@ -113,17 +113,12 @@ struct ListCaption: View {
     }
 }
 
-/// En-tête distinct des épinglés : icône épingle ambre, jamais repliable, hors des sections (26/12).
+/// En-tête distinct des épinglés : jamais repliable, hors des sections (26/12).
 struct PinnedCaption: View {
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "pin.fill")
-                .font(.caption)
-                .foregroundStyle(Color.amber)
-            Text("Épinglés")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.ink.opacity(0.85))
-        }
+        Text("Épinglés")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.ink.opacity(0.85))
         .listRowSeparator(.hidden).listRowBackground(Color.clear)
         .listRowInsets(.init(top: 14, leading: 20, bottom: 4, trailing: 20))
     }
@@ -230,7 +225,7 @@ struct FolderLine: View {
                     Text(block.title).lineLimit(1)
                 }.fontWeight(pad == nil ? .semibold : .regular)
                 Spacer()
-                if folded, block.rows.contains(where: { $0.session.working }) { Spinner() }
+                if folded, block.rows.contains(where: { $0.session.busy }) { Spinner() }
             }
             .frame(minHeight: height)
             .contentShape(.rect)
@@ -377,7 +372,7 @@ struct SessionLine: View {
                 }
                 Spacer()
                 // À l'iPad, l'anneau est en tête de ligne.
-                if pad == nil || !flat || !s.working { StateMark(session: s, unread: store.seen.unread(s)) }
+                if pad == nil || !flat || !s.busy { StateMark(session: s, unread: store.seen.unread(s)) }
                 if pad != nil { AgentLogo(provider: s.provider) }
             }
             .padding(.leading, CGFloat(row.depth) * 20 + indent)
@@ -386,7 +381,7 @@ struct SessionLine: View {
         }
         // Le nom d'abord : l'anneau est en tête à l'écran, pas pour la lecture à voix haute.
         .accessibilityLabel([row.label, row.detail].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityValue([providerName(s.provider), s.waits ? StateMark.word(s) : flat && s.working ? "Travaille" : StateMark.stuck(s) ?? (s.inBackground ? "Tâche de fond" : s.serving ? "Page servie" : "")].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityValue([providerName(s.provider), s.waits ? StateMark.word(s) : flat && s.busy ? "Travaille" : StateMark.stuck(s) ?? (s.inBackground ? "Tâche de fond" : s.serving ? "Page servie" : "")].filter { !$0.isEmpty }.joined(separator: ", "))
         .buttonStyle(.plain)
         .modifier(SessionActions(session: s) {
             title = s.title
@@ -397,7 +392,7 @@ struct SessionLine: View {
 
     @ViewBuilder private func mark(_ s: Session) -> some View {
         if s.waits { Circle().fill(Color.amber).frame(width: 9, height: 9).accessibilityHidden(true) }
-        else if s.working { Spinner() }
+        else if s.busy { Spinner() }
         else { Color.clear.frame(width: 14, height: 14) }
     }
 
@@ -410,23 +405,17 @@ struct SessionLine: View {
         var body: some View {
             if session.waits {
                 Text(Self.word(session)).font(.subheadline).foregroundStyle(Color.accentText)
-            } else if session.working {
-                HStack(spacing: 6) {
-                    if session.inBackground { ActivityGlyph(kind: "task", size: 16) }
-                    else if session.serving { ActivityGlyph(kind: "serve", size: 16) }
-                    ActivityGlyph(kind: session.doing ?? "think")
-                }
+            } else if session.busy {
+                // Un seul signe : ce qui reste en fond se lit au pied du fil.
+                CalmActivity(kind: session.doing ?? "think") { ActivityGlyph(kind: $0) }
             } else if let halted = session.halted {
                 Text(halted == "limit" ? "Limite" : "Erreur").font(.subheadline).foregroundStyle(Color.bad)
             } else if session.queuePaused == true {
                 Text("En pause").font(.subheadline).foregroundStyle(Color.muted)
-            } else if session.inBackground || session.serving {
-                HStack(spacing: 6) {
-                    ActivityGlyph(kind: session.inBackground ? "task" : "serve", size: 16)
-                    if unread { Circle().fill(Color.live).frame(width: 9, height: 9).accessibilityLabel("Fini") }
-                }
             } else if unread {
                 Circle().fill(Color.live).frame(width: 9, height: 9).accessibilityLabel("Fini")
+            } else if session.inBackground || session.serving {
+                ActivityGlyph(kind: session.inBackground ? "task" : "serve", size: 16)
             } else if pad == nil {
                 // Au repos : l'anneau vide, comme dans l'app Claude.
                 Circle().strokeBorder(Color.muted.opacity(0.7), lineWidth: 1.5).frame(width: 11, height: 11).accessibilityHidden(true)

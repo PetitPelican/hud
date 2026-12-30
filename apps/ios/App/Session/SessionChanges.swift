@@ -58,7 +58,7 @@ struct SessionChangesView: View {
         .environment(\.defaultMinListRowHeight, 12)
         .scrollContentBackground(.hidden)
         .ground()
-        .navigationTitle("Modifications")
+        .navigationTitle("Fichiers modifiés")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Actualiser", systemImage: "arrow.clockwise") { Task { await load() } }.fontWeight(.light).foregroundStyle(Color.ink) } }
         .refreshable { await load() }
         .task(id: session?.status) { await load() }

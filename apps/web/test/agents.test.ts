@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { completeCommand, matchCommands, shortDescription, slashQuery } from "../src/lib/commands.ts";
 import { fileSize, looksLike } from "../src/lib/files.ts";
-import { keyBytes, pushObstacle } from "../src/lib/push.ts";
+import { keyBytes, pushHint, pushObstacle } from "../src/lib/push.ts";
 import { emptyTimeline, planProgress, reduce, reduceAll } from "../src/lib/timeline.ts";
 import type { Command, EventType, NormalizedEvent } from "../../../packages/protocol/src/index.ts";
 
@@ -124,4 +124,12 @@ test("la description d'une commande tient sur une ligne : sa première phrase, c
   const longue = shortDescription({ name: "x", description: "mot ".repeat(80) }, 40);
   assert.equal(longue.length <= 40, true);
   assert.equal(longue.endsWith("…"), true);
+});
+
+test("la ligne des notifications dit pourquoi l'appareil ne peut pas, jamais « pas possible » tout court", () => {
+  assert.equal(pushHint("unsupported", "Il faut l'adresse en HTTPS."), "Il faut l'adresse en HTTPS.");
+  assert.match(pushHint("unsupported", null), /service de fond/);
+  assert.match(pushHint("blocked", null), /navigateur/);
+  assert.equal(pushHint(null, null), "Vérification…");
+  assert.match(pushHint("off", null), /écran fermé/);
 });

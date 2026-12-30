@@ -63,12 +63,20 @@ test("au repos, une fenêtre de 30 000 jetons se compacte une fois, après l'ina
   try {
     const s = await mgr.create({ provider: "claude", cwd: dir, title: "Lourde" });
     const vu = suivre(mgr, s.id);
+    const fiches: { status: string; compactage?: boolean; t: number }[] = [];
+    mgr.on("session", (f: { id: string; status: string; compactage?: boolean }) => f.id === s.id && fiches.push({ status: f.status, compactage: f.compactage, t: Date.now() }));
     await mgr.prompt(s.id, "contexte 30000");
     await vu.attendre("le tour compacté", () => vu.tours().length >= 2);
     const finTour = vu.tours()[0]!.t;
     const depart = vu.compactages()[0]!.t;
     assert.ok(depart - finTour >= DUREE_MS - 20, `parti après ${depart - finTour} ms, avant l'inactivité`);
     assert.equal(vu.avis().length, 1, "l'avis du compactage s'affiche");
+    // Pendant ce tour, la liste le sait : ce n'est pas un travail. Ensuite, sa date est celle de son dernier vrai tour.
+    const pendant = fiches.filter((f) => f.status === "running" && f.t >= depart);
+    assert.ok(pendant.length > 0 && pendant.every((f) => f.compactage === true), "le compactage de HUD est annoncé comme tel");
+    assert.ok(fiches.filter((f) => f.t < depart && f.status === "running").every((f) => !f.compactage), "un vrai tour ne l'est jamais");
+    await vu.attendre("la fin du compactage", () => mgr.get(s.id)?.status === "idle" && !mgr.get(s.id)?.compactage);
+    assert.ok(mgr.get(s.id)!.updatedAt < depart, "il ne remonte pas dans la liste");
     // Plusieurs fois la durée encore : rien d'autre ne part.
     await pause(4 * DUREE_MS);
     assert.equal(vu.compactages().length, 1);

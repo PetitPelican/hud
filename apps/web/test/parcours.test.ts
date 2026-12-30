@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { etatParcours } from "../src/lib/parcours.ts";
 
 test("parcours en cours : l'étape en cours, sinon le titre", () => {
-  assert.deepEqual(etatParcours({ title: "Chantier", current: "Étape 2", done: 1, total: 3 }), { fini: false, etiquette: "Parcours 1/3", texte: "Étape 2" });
-  assert.deepEqual(etatParcours({ title: "Chantier", current: null, done: 1, total: 3 }), { fini: false, etiquette: "Parcours 1/3", texte: "Chantier" });
+  assert.deepEqual(etatParcours({ title: "Chantier", current: "Étape 2", done: 1, total: 3 }), { fini: false, etiquette: "Étape 2 sur 3", texte: "Étape 2" });
+  assert.deepEqual(etatParcours({ title: "Chantier", current: null, done: 1, total: 3 }), { fini: false, etiquette: "Étape 2 sur 3", texte: "Chantier" });
 });
 
 test("parcours fini : dit qu'il n'y a plus rien en cours, au lieu de le montrer comme actif", () => {

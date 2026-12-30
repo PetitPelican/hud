@@ -1,6 +1,7 @@
 // La section « À suivre », en haut de la liste : tout agent qui n'est pas au repos y monte, et retourne dans sa section
 // quand il n'y a plus rien à en attendre (demandé le 29/12/2026 ; forme et règles de Designer).
 import type { Project, Section, SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import { etatListe } from "./etat.ts";
 import { place, type Group } from "./groups.ts";
 import { unread, type Seen } from "./seen.ts";
 
@@ -65,16 +66,17 @@ export function avancer(suivi: Suivi | null, sessions: SessionSummary[], seen: S
   };
   for (const s of sessions) {
     const la = suivi?.etats[s.id];
-    if (s.status === "waiting_question") etats[s.id] = "question";
-    else if (s.status === "waiting_permission") etats[s.id] = "accord";
-    else if (s.status === "error") etats[s.id] = "erreur";
+    const etat = etatListe(s);
+    if (etat === "waiting_question") etats[s.id] = "question";
+    else if (etat === "waiting_permission") etats[s.id] = "accord";
+    else if (etat === "error") etats[s.id] = "erreur";
     // Son tour est fini, mais un sous-agent travaille encore pour lui : il n'a pas rendu la main.
-    else if (s.status === "running" || (s.status === "idle" && s.sousAgents > 0)) monter(s.id, "travail");
+    else if (etat === "running" || (etat === "idle" && s.sousAgents > 0)) monter(s.id, "travail");
     // Fini : à relire ; ouvert, il est « Lu » sur-le-champ, et garde sa place tant que sa conversation est à l'écran.
-    else if (s.status === "idle" && unread(s, seen, false)) etats[s.id] = "fini";
+    else if (etat === "idle" && unread(s, seen, false)) etats[s.id] = "fini";
     // Lu, mais ses essais tournent encore : il reprendra seul à leur fin. Une page servie, elle, reste allumée sans rien promettre.
-    else if (s.status === "idle" && s.tasks?.some((t) => t.kind !== "serve")) monter(s.id, "commande");
-    else if (s.status === "idle" && la && ouvertes.includes(s.id)) etats[s.id] = "lu";
+    else if (etat === "idle" && s.tasks?.some((t) => t.kind !== "serve")) monter(s.id, "commande");
+    else if (etat === "idle" && la && ouvertes.includes(s.id)) etats[s.id] = "lu";
   }
   const suite = suivi && memes(suivi.etats, etats) && memes(suivi.attente, attente) ? suivi : { etats, attente };
   const debuts = Object.values(attente);

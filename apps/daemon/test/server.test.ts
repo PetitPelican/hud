@@ -295,6 +295,7 @@ test("une question de l'agent se répond par le fil, depuis un autre écran ; un
   tel.say({ type: "answer", sessionId: s.id, requestId: q.event.payload.requestId, answers: [{ selected: ["SQLite"] }] });
   const err = (await tel.until((m) => m.type === "error")) as any;
   assert.match(err.message, /une réponse par question/);
+  assert.equal(err.requestId, q.event.payload.requestId, "le refus dit de quelle question il parle");
   tel.say({ type: "answer", sessionId: s.id, requestId: q.event.payload.requestId, answers: [{ selected: ["SQLite"] }, { selected: ["Questions", "Aperçu"] }] });
   await pc.until(isEvent("turn_complete"));
   assert.ok(pc.got.some((m: any) => m.type === "event" && m.event.type === "assistant_text_delta" && m.event.payload.text.includes('"q1":"1","q2":["2","3"]')));
