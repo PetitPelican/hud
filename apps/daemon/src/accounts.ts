@@ -215,6 +215,12 @@ export class Accounts {
     return c;
   }
 
+  /** Un relevé parti après cet instant : celui qui était déjà en route a pu lire le compte d'avant la connexion. */
+  private async releveNeuf(p: ProviderId): Promise<AccountState> {
+    await this.checking.get(p);
+    return this.check(p);
+  }
+
   private base(p: ProviderId, installed: boolean, detail: string | null): AccountState {
     return { provider: p, name: NAMES[p], installed, connected: null, method: null, email: null, organization: null, version: null, detail, checkedAt: this.now(), login: null };
   }
@@ -317,7 +323,7 @@ export class Accounts {
     login.state = { ...login.state, status, message, acceptsCode: false };
     if (login.child) void tuerArbre(login.child);
     login.conn?.close();
-    void this.check(p);
+    void this.releveNeuf(p);
   }
 
   private loginClaude(login: Login): void {
@@ -422,7 +428,7 @@ export class Accounts {
         conn.close();
         await Promise.race([conn.done, new Promise((r) => setTimeout(r, 2500))]);
       }
-      return this.check(p);
+      return this.releveNeuf(p);
     }
     if (p === "opencode") {
       const c = this.opencode();
@@ -435,14 +441,14 @@ export class Accounts {
         const r = await run(c.cmd, ["auth", "logout", "opencode", x.id], this.t());
         if (r.code !== 0) throw new Error("La déconnexion a échoué : " + (lastLine(sansDecor(r.out)) || "sans message"));
       }
-      return this.check(p);
+      return this.releveNeuf(p);
     }
     const c = this.opts.claude();
     if (!c.ok) throw new Error(c.reason);
     const out = await this.claudeArgs(c.cmd, ["auth", "logout"]);
     const r = await run(out.cmd, out.args, this.t());
     if (r.code !== 0) throw new Error("La déconnexion a échoué : " + (lastLine(r.out) || "sans message"));
-    return this.check(p);
+    return this.releveNeuf(p);
   }
 
   close(): void {

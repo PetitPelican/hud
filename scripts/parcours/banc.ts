@@ -212,9 +212,13 @@ export class Page {
       const ici = await this.place(nom, selecteur);
       const pareil = ici !== null && avant === `${ici.x},${ici.y}`;
       avant = ici ? `${ici.x},${ici.y}` : "";
-      return pareil ? ici : null;
+      if (!pareil) return null;
+      // La souris dessus, il doit encore y être : un voisin arrivé entre-temps l'aurait poussé, et recevrait le clic.
+      await this.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: ici.x, y: ici.y });
+      const encore = await this.place(nom, selecteur);
+      return encore && `${encore.x},${encore.y}` === avant ? encore : null;
     });
-    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await this.cdp("Input.dispatchMouseEvent", { type, x, y, ...(type === "mouseMoved" ? {} : { button: "left", clickCount: 1 }) });
+    for (const type of ["mousePressed", "mouseReleased"]) await this.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
   }
 
   /** Écrit dans un champ, au clavier. */

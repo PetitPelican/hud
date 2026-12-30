@@ -786,6 +786,9 @@ function connect(): void {
   };
 }
 
+/** Les gestes faits sur chaque compte (connexion, code, annulation) : une lecture partie avant l'un d'eux ne compte plus. */
+const gestesCompte = new Map<string, number>();
+
 /** Déjà dit au service, pour ne pas le redire à chaque nouvelle. */
 const told = new Map<string, number>();
 
@@ -1177,21 +1180,27 @@ export const useStore = create<State>((set, get) => ({
   profileAccounts: {},
   loadProfileAccount: async (id, fresh) => {
     const hote = get().activeHostId;
+    const gestes = gestesCompte.get(id) ?? 0;
     try {
       const s = await api<AccountState>(`/api/account-profiles/${encodeURIComponent(id)}/account` + (fresh ? "?fresh=1" : ""));
       // Une réponse arrivée après un changement de poste parle d'un autre poste.
       if (get().activeHostId !== hote) return;
+      // Une lecture partie avant un geste sur ce compte dit l'état d'avant : la rendre effacerait la connexion en cours.
+      if ((gestesCompte.get(id) ?? 0) !== gestes) return;
       set({ profileAccounts: { ...get().profileAccounts, [id]: s } });
     } catch {
       /* le service ne répond pas : on garde le dernier état */
     }
   },
   profileAccount: async (id, action, code) => {
+    const geste = () => gestesCompte.set(id, (gestesCompte.get(id) ?? 0) + 1);
+    geste();
     try {
       const s = await api<AccountState>(`/api/account-profiles/${encodeURIComponent(id)}/${action}`, {
         method: "POST",
         body: JSON.stringify(action === "code" ? { code } : {}),
       });
+      geste();
       set({ profileAccounts: { ...get().profileAccounts, [id]: s } });
       return null;
     } catch (e) {

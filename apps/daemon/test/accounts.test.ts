@@ -350,3 +350,16 @@ test("un agent qui n'est pas l'adaptateur garde le détour par --cli", async () 
   assert.equal(await claudeCli({ command: process.execPath, args: ["fake-agent.mjs"] }), null);
   assert.equal(await claudeCli({ command: "agy", args: [] }), null);
 });
+
+test("la connexion finie se relit pour de bon, même si un relevé d'avant était encore en route", async () => {
+  const { a } = comptes({ FAKE_LOGIN_AUTO: "1" });
+  await a.one("claude");
+  let finir = (_: unknown) => {};
+  const vieux = new Promise((ok) => (finir = ok)).finally(() => (a as any).checking.delete("claude"));
+  (a as any).checking.set("claude", vieux);
+  await a.login("claude");
+  await until(async () => (a as any).view("claude").login?.status === "done");
+  finir(null);
+  await until(async () => (a as any).view("claude").connected === true);
+  a.close();
+});

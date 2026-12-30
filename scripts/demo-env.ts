@@ -62,7 +62,7 @@ export function prepareDemo(): string {
   if (process.env.COCKPIT_DEMO_CLAUDE !== "reel") {
     // Le dossier personnel que le service et le paquet lisent pour la liste des mots à ne jamais envoyer : jamais la
     // vraie en démo. Le vrai Claude, lui, a besoin du sien.
-    process.env.HOME = join(home, "maison");
+    process.env.HOME = process.env.USERPROFILE = join(home, "maison");
     process.env.COCKPIT_AGENT_CLAUDE = JSON.stringify([process.execPath, join(import.meta.dirname, "..", "apps", "daemon", "test", "fake-agent.mjs")]);
     // Le faux Claude se dit connecté tant que ce fichier existe : Réglages, Comptes le montre et le change.
     // Il démarre connecté, comme un poste en service.

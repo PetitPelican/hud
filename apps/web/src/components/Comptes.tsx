@@ -62,7 +62,7 @@ function Jauge({ j }: { j: JaugeCompte }) {
 }
 
 /** Un compte connecté : adresse et forfait, jauges, geste. Les limites par modèle se déplient d'un clic sur les jauges. */
-function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait }: { p: AccountProfileItem; s: AccountState; usage: Usage | null; plusieurs: boolean; actif: boolean; conseille: boolean; onFait: () => void }) {
+function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascule }: { p: AccountProfileItem; s: AccountState; usage: Usage | null; plusieurs: boolean; actif: boolean; conseille: boolean; onFait: () => void; onBascule: () => void }) {
   const { activateAccountProfile, profileAccount, loadAccountProfiles, sessions } = usePick("activateAccountProfile", "profileAccount", "loadAccountProfiles", "sessions");
   const [demande, setDemande] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -126,7 +126,13 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait }: { p: 
         </div>
         <div className={`flex items-end gap-1.5 md:flex-col ${!actif ? "max-md:order-4 max-md:col-span-2 max-md:flex-row-reverse max-md:items-center max-md:justify-between" : "max-md:self-start"}`}>
           {!actif && (
-            <button type="button" disabled={busy} onClick={() => void geste(() => activateAccountProfile(p.id))} className={conseille ? PLEIN : DISCRET}>
+            <button type="button" disabled={busy} onClick={() =>
+                void geste(async () => {
+                  const e = await activateAccountProfile(p.id);
+                  if (!e) onBascule();
+                  return e;
+                })
+              } className={conseille ? PLEIN : DISCRET}>
               Utiliser ce compte
             </button>
           )}
@@ -282,6 +288,7 @@ function CarteAgent({ service }: { service: ProviderId }) {
   const [busy, setBusy] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const [vientDeSeConnecter, setVient] = useState(false);
+  const [bascule, setBascule] = useState(false);
   const cle = profils.map((p) => p.id).join(" ");
 
   useEffect(() => {
@@ -388,7 +395,7 @@ function CarteAgent({ service }: { service: ProviderId }) {
 
   const plusieurs = connectes.length > 1;
   const auBout = epuise(consommation(actif), Date.now());
-  const ajout = plusieursComptes(service) && !enCours;
+  const ajout = plusieursComptes(service) && !enCours && !arrive;
   const boutonAjouter = (
     <button type="button" data-ajouter={service} disabled={busy} onClick={() => void connecter()} className={DISCRET + " max-md:hidden"}>
       <span aria-hidden>+</span> Ajouter un compte {nom}
@@ -397,9 +404,19 @@ function CarteAgent({ service }: { service: ProviderId }) {
   return (
     <Carte service={service} etat="ok" mot={plusieurs ? `${connectes.length} comptes connectés` : "Connecté"} geste={ajout && boutonAjouter}>
       {connectes.map((p) => (
-        <LigneCompte key={p.id} p={p} s={etat(p.id)!} usage={consommation(p.id)} plusieurs={plusieurs} actif={p.id === actif} conseille={(auBout && !epuise(consommation(p.id), Date.now())) || etat(actif)?.connected === false} onFait={() => void loadUsage(true)} />
+        <LigneCompte key={p.id} p={p} s={etat(p.id)!} usage={consommation(p.id)} plusieurs={plusieurs} actif={p.id === actif} conseille={(auBout && !epuise(consommation(p.id), Date.now())) || etat(actif)?.connected === false} onFait={() => void loadUsage(true)} onBascule={() => setBascule(true)} />
       ))}
       {enCours && <Connexion id={enCours.id} s={etat(enCours.id)!} ajout onAnnule={() => void annuler(enCours.id)} />}
+      {bascule && service === "claude" && (
+        <p role="status" className={DEDANS + " text-[13px] text-muted"}>
+          Chaque agent passe sur ce compte à son prochain message, avec sa conversation et ses outils.
+        </p>
+      )}
+      {!enCours && arrive && (
+        <p role="status" className={DEDANS + " text-[13px] text-muted"}>
+          Connexion reçue, vérification du compte…
+        </p>
+      )}
       {vientDeSeConnecter && <Reprise service={service} />}
       {note}
       {ajout && (

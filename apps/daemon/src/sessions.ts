@@ -161,6 +161,8 @@ type Live = {
   lastUpdate: number;
   /** Les variables de contexte et de sous-agents avec lesquelles il est parti (Claude seul) : changées, il repart. */
   reglagesEnv?: string;
+  /** Le compte Claude pris au lancement, tel que `compteDe` le rend. */
+  compte?: string;
   /**
    * La version du paquet d'outils de cet agent (Claude seul), qu'il garde jusqu'à son arrêt : d'abord celle qu'il doit
    * prendre à son départ, puis celle qu'il annonce avoir chargée.
@@ -327,6 +329,10 @@ export type ManagerOptions = {
   journalMs?: number;
   /** La version du paquet d'outils que Claude prendra en démarrant dans un dossier, avec le compte donné. */
   versionPrise?: (cwd: string, dossierClaude?: string) => string | null;
+  /** Le dossier du compte Claude choisi, s'il n'est pas celui de la machine. */
+  compteActif?: () => string | undefined;
+  /** Avant de lancer un Claude sous un compte : ce dossier a sa conversation et ses outils (`compte-partage.ts`). */
+  preparerCompte?: (dossierClaude: string | undefined, conversation: string | null) => Promise<void>;
   /** Où dire à la garde du harnais ce qui attend dans chaque file ; sans ce dossier, rien ne s'écrit. */
   filesDir?: string;
   /** Comment écrire dans le terminal d'un agent ouvert hors de HUD (essais). */
@@ -801,14 +807,14 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
-   * Ses réglages de démarrage ont changé depuis qu'il tourne : il repart sur la même conversation, avant le message.
+   * Ses réglages de démarrage ou son compte ont changé depuis qu'il tourne : il repart sur la même conversation, avant le message.
    * Jamais pendant que ses sous-agents ou une commande travaillent : il faudra alors un message de plus.
    */
   private repartirSiRegle(id: string): void {
     const live = this.live.get(id);
     const row = this.store.getSession(id);
     if (!live || !row || row.provider !== "claude" || this.outside.has(id) || this.connecting.has(id)) return;
-    if (live.reglagesEnv === JSON.stringify(this.envClaude(row))) return;
+    if (live.compte === this.compteDe(id) && live.reglagesEnv === JSON.stringify(this.envClaude(row))) return;
     if (live.paralleles.auTravail().length || this.hasBackgroundCommand(id, live)) return;
     clearTimeout(live.idleTimer);
     clearInterval(live.suiviJournal?.timer);
@@ -1245,6 +1251,7 @@ export class SessionManager extends EventEmitter {
   private async doConnect(id: string): Promise<Live> {
     const row = this.store.getSession(id);
     if (!row) throw new Error("session inconnue");
+    const compte = this.compteDe(id);
     const cmd = this.command(row.provider);
     if (!cmd.ok) throw new Error(cmd.reason);
     const policy = resolveAgentPolicy(this.contextPolicy(), row.cwd, row.title);
@@ -1267,6 +1274,7 @@ export class SessionManager extends EventEmitter {
               },
             }
           : cmd.cmd;
+    if (row.provider === "claude") await this.opts.preparerCompte?.(launchCmd.env?.CLAUDE_CONFIG_DIR, row.providerSessionId);
     const paquet = this.paquetPris(row);
     const conn = new AcpConnection(launchCmd, row.cwd);
     const t = this.opts.initTimeoutMs ?? 60000;
@@ -1294,7 +1302,7 @@ export class SessionManager extends EventEmitter {
       // L'adaptateur de Claude l'annonce au premier niveau de la réponse (`_meta.steering.supported`, lu le 28/12/2026).
       const steering = init?._meta?.steering?.supported === true;
       const live: Live = { conn, providerSessionId: sid ?? "", pending: new Map(), turnStart: null, images, steering, quota: Boolean(init?.agentCapabilities?.quota), asks: new Map(), booleans: new Set(), fenetres: new Map(), lastUpdate: Date.now(), paquet, paralleles: this.suivreParalleles(id, row.provider), openExecTools: new Set(), bgTools: new Set() };
-      if (reglagesEnv) live.reglagesEnv = JSON.stringify(reglagesEnv);
+      if (reglagesEnv) Object.assign(live, { reglagesEnv: JSON.stringify(reglagesEnv), compte });
       // Pendant une reprise, l'agent rejoue l'historique : on l'a déjà, on ne l'écoute pas.
       // Sauf la première fois pour une session reprise de l'app Claude : ses messages d'avant viennent au fil.
       let replaying = false;
@@ -2288,6 +2296,11 @@ export class SessionManager extends EventEmitter {
     if (dir === undefined) return env;
     const { CLAUDE_CONFIG_DIR: _, ...rest } = env;
     return dir ? { ...rest, CLAUDE_CONFIG_DIR: dir } : rest;
+  }
+
+  /** Le dossier du compte Claude que cet agent prendrait en démarrant maintenant ; vide : celui de la machine. */
+  private compteDe(id: string): string {
+    return this.onAccount(id, { CLAUDE_CONFIG_DIR: this.opts.compteActif?.() }).CLAUDE_CONFIG_DIR ?? "";
   }
 
   private renamed(): string[] {
@@ -3379,9 +3392,10 @@ export class SessionManager extends EventEmitter {
     const main = this.opts.claudeProjectsDir === undefined ? join(homedir(), ".claude", "projects") : this.opts.claudeProjectsDir;
     let claude: Turn[] = [];
     if (sids.claude && main) {
-      for (const root of [main, ...(this.opts.otherProjectsDirs?.() ?? [])]) {
-        const file = findTranscriptFile(row.cwd, sids.claude, root);
-        if (file) claude = claudeTurns(file);
+      // Un agent passé d'un compte à l'autre a une copie de sa conversation dans chacun : la plus récente est la bonne.
+      const copies = [main, ...(this.opts.otherProjectsDirs?.() ?? [])].flatMap((root) => findTranscriptFile(row.cwd, sids.claude!, root) ?? []);
+      for (const file of copies.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)) {
+        claude = claudeTurns(file);
         if (claude.length) break;
       }
     }

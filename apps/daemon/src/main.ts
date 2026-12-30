@@ -5,6 +5,7 @@ import { ecouterReveil, priseReveil } from "./reveil.ts";
 import { join } from "node:path";
 import { discoverClaudeConfigDirs, AccountProfileStore, accountNames } from "./accountProfiles.ts";
 import { Awake } from "./awake.ts";
+import { preparateur } from "./compte-partage.ts";
 import { fichierPort, loadConfig } from "./config.ts";
 import { garderLeService } from "./garde-service.ts";
 import { versionPrise } from "./version-chargee.ts";
@@ -39,8 +40,11 @@ if (deferS !== undefined && !/^\d+$/.test(deferS)) throw new Error(`COCKPIT_QUES
 const silenceS = process.env.COCKPIT_TURN_SILENCE_S;
 if (silenceS !== undefined && !/^\d+$/.test(silenceS)) throw new Error(`COCKPIT_TURN_SILENCE_S doit être un nombre entier de secondes, pas « ${silenceS} »`);
 const otherProjectsDirs = () => discoverClaudeConfigDirs().flatMap((p) => (p.configDir ? [join(p.configDir, "projects")] : []));
+const comptes = new AccountProfileStore(config.dataDir);
 const manager = new SessionManager(store, {
-  accountName: accountNames(new AccountProfileStore(config.dataDir)),
+  accountName: accountNames(comptes),
+  compteActif: () => comptes.envFor("claude").CLAUDE_CONFIG_DIR,
+  preparerCompte: preparateur(comptes, config.dataDir, log),
   otherProjectsDirs,
   versionPrise,
   roots: config.roots,

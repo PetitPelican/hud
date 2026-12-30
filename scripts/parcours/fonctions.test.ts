@@ -283,3 +283,37 @@ test("le réseau privé est éteint tant qu'on ne l'allume pas", () =>
     await p.voir(process.platform === "win32" ? "Relier HUD au réseau privé" : "tailscale serve");
     if (process.platform === "win32") assert.equal(await p.lire<string>(`document.querySelector('[role=switch][aria-label*="réseau privé"], [role=switch]')?.getAttribute('aria-checked')`), "false");
   }));
+
+// Un second compte Claude : une lecture partie avant la connexion revient après elle. Elle ne doit pas l'effacer de
+// l'écran, sinon le compte n'apparaît qu'en rouvrant les Réglages (l'humain, 30/12).
+test("ajouter un compte Claude : il apparaît tout seul, même quand une lecture d'avant arrive en retard", async () => {
+  const deux = await demarrerHud({ env: { FAKE_AUTH_PAR_DOSSIER: "1" } });
+  try {
+    await jouer(deux, "second compte", ORDINATEUR, async (p) => {
+      await p.lire(`(() => {
+        const vrai = window.fetch;
+        let connexion = null;
+        const partie = new Promise((ok) => (connexion = ok));
+        window.fetch = async (u, o) => {
+          const r = await vrai(u, o);
+          if (/account-profiles\\/claude-[0-9a-f]{8}\\/login$/.test(String(u))) setTimeout(connexion, 300);
+          else if (/account-profiles\\/claude-[0-9a-f]{8}\\/account$/.test(String(u)) && !window.retenue) { window.retenue = true; await partie; }
+          return r;
+        };
+      })()`);
+      await p.cliquer(/^(Réglages$|Paramètres de HUD)/);
+      await p.cliquer(/^Comptes/, "nav[aria-label='Catégories de réglages'] button");
+      await p.cliquer(/Ajouter un compte Claude/);
+      await attendre("la lecture en retard rendue", () => p.lire<boolean>("window.retenue === true"));
+      await p.voir("colle-le ici");
+      await new Promise((r) => setTimeout(r, 1000));
+      await p.ecrire("Si elle te donne un code, colle-le ici :", "bon-code");
+      await p.cliquer("Valider");
+      await p.voir("2 comptes connectés");
+      await p.cliquer("Utiliser ce compte");
+      await p.voir("Chaque agent passe sur ce compte à son prochain message");
+    });
+  } finally {
+    await deux.fermer();
+  }
+});

@@ -142,6 +142,8 @@ function aide(id, params) {
   return fin("reçu : " + q);
 }
 
+// FAKE_JOURNAL : chaque conversation a son fichier dans le dossier du compte, comme chez Claude ; absente de ce dossier, elle ne se reprend pas.
+const journal = (sid) => join(process.env.CLAUDE_CONFIG_DIR, "projects", "p", sid + ".jsonl");
 const sessions = new Set((process.env.FAKE_KNOWN || "").split(",").filter(Boolean));
 const OPTIONS = process.env.FAKE_ALWAYS
   ? [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "always", name: "Always", kind: "allow_always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }]
@@ -655,6 +657,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       if (process.env.FAKE_MCP_FILE) writeFileSync(process.env.FAKE_MCP_FILE, JSON.stringify(m.params?.mcpServers ?? null));
       const sid = "faux-" + Math.random().toString(36).slice(2, 10);
       sessions.add(sid);
+      if (process.env.FAKE_JOURNAL) {
+        mkdirSync(join(process.env.CLAUDE_CONFIG_DIR, "projects", "p"), { recursive: true });
+        writeFileSync(journal(sid), "{}\n");
+      }
       // FAKE_CONFIG : comme le connecteur de Claude, le modèle est une option de configuration (ici groupée).
       // FAKE_CONFIG=double : comme Antigravity, l'ancienne liste de modèles ET les options.
       if (process.env.FAKE_CONFIG) ok({ sessionId: sid, modes: MODES, configOptions: configOptions(), ...(process.env.FAKE_CONFIG === "double" ? { models: { availableModels: [{ modelId: "petit-haut", name: "Petit (Haut)" }, { modelId: "petit-bas", name: "Petit (Bas)" }], currentModelId: "petit-haut" } } : {}) });
@@ -665,6 +671,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       return;
     }
     case "session/resume":
+      if (process.env.FAKE_JOURNAL && existsSync(journal(m.params.sessionId))) sessions.add(m.params.sessionId);
       if (process.env.FAKE_LOAD_ANY) sessions.add(m.params.sessionId);
       if (!sessions.has(m.params.sessionId)) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "session inconnue" } });
       return ok(process.env.FAKE_CONFIG ? { modes: MODES, configOptions: configOptions() } : { models: MODELS, modes: MODES });
