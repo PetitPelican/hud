@@ -145,7 +145,7 @@ const action = "grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-hov
 /** `seul` : la conversation est masquée, le panneau prend la place qui reste. */
 export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; tick: number; seul: boolean }) {
   const { openFiles, activeFile, centerLayout, setCenterLayout, openFile, closeFile, closeAllFiles, file, revealFile, openInEditor, panel, set, sessions } = usePick("openFiles", "activeFile", "centerLayout", "setCenterLayout", "openFile", "closeFile", "closeAllFiles", "file", "revealFile", "openInEditor", "panel", "set", "sessions");
-  const { items, queued } = useFilCalme(sessionId);
+  const { items, queued, notes } = useFilCalme(sessionId);
   const [lu, setLu] = useState<{ pour: string; r: State } | null>(null);
   const [source, setSource] = useState(false);
   const [turn, setTurn] = useState(0);
@@ -182,17 +182,6 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
     }
     poseLargeur(gardee);
   }, []);
-
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    window.addEventListener("click", close);
-    window.addEventListener("contextmenu", close);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("contextmenu", close);
-    };
-  }, [ctxMenu]);
 
   const state = lu && lu.pour === activeFile ? lu.r : null;
   useEffect(() => {
@@ -255,7 +244,7 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
     return () => window.removeEventListener("keydown", onKey);
   }, [ctxMenu, aller, set, setCenterLayout, closeAllFiles]);
 
-  const montres = useMontres(sessionId, items, queued);
+  const montres = useMontres(sessionId, items, queued, notes);
   const montre = activeFile ? montres.get(cleFichier(activeFile, cwd)) : null;
   const avis = useAvis(montre, sessionId, montres);
 

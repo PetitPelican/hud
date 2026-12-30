@@ -45,7 +45,7 @@ test("le texte d'une demande est recopié comme donnée, borné", () => {
 });
 
 test("le chemin remonte « apres » ; inconnu, parent inconnu ou boucle : rien", () => {
-  assert.deepEqual(chemin(elements, "atelier-roles")?.map((e) => e.id), ["atelier", "atelier-agents", "atelier-roles"]);
+  assert.deepEqual(chemin(elements, "atelier-roles")?.map((e) => e.id), ["atelier", "atelier-agents", "atelier-defauts", "atelier-roles"]);
   assert.equal(chemin(elements, "autoriser"), null);
   const e = (id: string, apres: string | null): Element => ({ id, apres, nom: id, ou: "", phrase: "" });
   assert.equal(chemin([e("a", "z")], "a"), null);
@@ -60,9 +60,9 @@ test("le chemin remonte « apres » ; inconnu, parent inconnu ou boucle : rien",
 test("un élément absent laisse l'étape où elle est ; déjà visible, on saute en avant ; le clic avance", () => {
   const etapes = chemin(elements, "atelier-roles")!;
   assert.equal(etapeVisible(etapes, 0, () => false), 0);
-  assert.equal(etapeVisible(etapes, 0, (id) => id === "atelier-roles"), 2);
+  assert.equal(etapeVisible(etapes, 0, (id) => id === "atelier-roles"), 3);
   assert.equal(etapeVisible(etapes, 1, (id) => id === "atelier"), 1);
-  assert.deepEqual([apresClic(etapes, 0), apresClic(etapes, 1), apresClic(etapes, 2)], [1, 2, null]);
+  assert.deepEqual([apresClic(etapes, 0), apresClic(etapes, 1), apresClic(etapes, 2), apresClic(etapes, 3)], [1, 2, 3, null]);
 });
 
 test("une page déjà ouverte ne se montre pas : on y est", () => {

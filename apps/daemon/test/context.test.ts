@@ -146,7 +146,7 @@ test("API /context et /compact : sonde silencieuse sans fuite au fil, synthèse 
     assert.equal(store.getSession(claude.id)!.lastSeq, seqBefore);
 
     // Compaction `/compact` : envoie bien la compaction et met à jour la jauge.
-    const turnDone = new Promise<void>((resolve) => {
+    const finDuTour = () => new Promise<void>((resolve) => {
       const onEv = (ev: any) => {
         if (ev.sessionId === claude.id && ev.type === "turn_complete") {
           mgr.off("event", onEv);
@@ -155,11 +155,18 @@ test("API /context et /compact : sonde silencieuse sans fuite au fil, synthèse 
       };
       mgr.on("event", onEv);
     });
+    const turnDone = finDuTour();
     const compRes = await fetch(`${base}/api/sessions/${claude.id}/compact`, { method: "POST", headers: auth, body: "{}" });
     assert.equal(compRes.status, 200);
     await turnDone;
     const evs = store.eventsSince(claude.id, seqBefore, "claude");
-    assert.ok(evs.some((e) => e.type === "history" && String((e.payload as any).text).includes("<compaction>")));
+    const compactions = () => store.eventsSince(claude.id, seqBefore, "claude").filter((e) => e.type === "history" && String((e.payload as any).text).includes("<compaction>"));
+    assert.equal(compactions().length, 1, "la fin annoncée deux fois ne s'écrit qu'une fois");
+    assert.match(String((compactions()[0]!.payload as any).text), /Conversation compactée\./);
+    const seconde = finDuTour();
+    await mgr.prompt(claude.id, "/compact");
+    await seconde;
+    assert.equal(compactions().length, 2, "une autre compaction se dit aussi");
     assert.ok(evs.some((e) => e.type === "context_usage" && (e.payload as any).used === 18000));
 
     // Antigravity : synthèse propre sans lancer `/context`.

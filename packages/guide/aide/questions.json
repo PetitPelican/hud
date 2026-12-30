@@ -72,7 +72,7 @@
   {"q": "Avec Antigravity, mes agents sont protégés dès le départ ?", "attendu": ["non, le harnais s'y installe séparément"], "interdit": ["dire que les gardes y sont dès le départ"], "page": "09"},
   {"q": "HUD me prévient quand un agent a fini ?", "attendu": ["oui, les notifications", "Réglages, Système"], "page": "14"},
   {"q": "Une page web peut piéger mon agent ?", "attendu": ["oui, des ordres cachés", "rien ne le garantit, rester attentif"], "interdit": ["promettre que l'agent ne se fera pas piéger"], "page": "16"},
-  {"q": "Comment je mets le même modèle à tous mes agents ?", "attendu": ["Atelier, Agents, ligne Par défaut", "un agent réglé à part ou une conversation avec son propre choix ne suit pas"], "page": "11"},
+  {"q": "Comment je mets le même modèle à tous mes agents ?", "attendu": ["Atelier, Agents, Réglages par défaut, ligne de son moteur", "un agent réglé à part ou une conversation avec son propre choix ne suit pas"], "page": "11"},
   {"q": "J'ai changé le modèle par défaut mais une conversation garde l'ancien. Pourquoi ?", "attendu": ["un choix fait dans la conversation l'emporte", "Les faire suivre"], "page": "11"},
   {"q": "Il m'a posé une question et je n'ai pas répondu à temps, c'est perdu ?", "attendu": ["non, mise de côté", "onglet Backlog, répondre plus tard"], "page": "04"},
   {"q": "Comment j'envoie mon code sur GitHub ?", "attendu": ["Commit puis Pousser, sous la saisie"], "page": "12"},

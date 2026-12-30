@@ -110,7 +110,10 @@ const ask = (method, params) =>
 const cancelled = new Set();
 /** Les sous-agents au travail, et comment chacun prend son arrêt. */
 const enParallele = new Map();
+/** Les commandes de fond suivies : « vit », ou « sourd » quand l'arrêt échoue. */
+const fonds = new Map();
 let filles = 0;
+let compactions = 0;
 const quotaFailed = new Set();
 /** Ce que le client a annoncé savoir faire. */
 let capacites = null;
@@ -275,6 +278,13 @@ async function prompt(id, params) {
     setTimeout(() => void pair(sid, text), Number(process.env.FAKE_PAIR_MS || 50));
     return;
   }
+  // Le départ raté : la requête est refusée avant que l'agent ait fait quoi que ce soit.
+  if (dit.includes("refus net")) return out({ jsonrpc: "2.0", id, error: { code: -32603, message: "envoi refusé" } });
+  // La limite de quota dite en réponse, sans erreur : l'agent n'a rien pris.
+  if (dit.includes("à sec")) {
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "You've hit your usage limit" } });
+    return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
   // Un tour qui finit sans un mot.
   if (dit.includes("silence")) return void out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   if (dit.includes("plante")) {
@@ -399,7 +409,10 @@ async function prompt(id, params) {
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
   if (text.trim() === "/compact") {
-    update(sid, { sessionUpdate: "compaction_update", compactionId: "c1", status: "completed", summary: "Conversation compactée." });
+    // Comme le vrai connecteur : la fin s'annonce deux fois, le résumé la première seulement.
+    const compactionId = "c" + ++compactions;
+    update(sid, { sessionUpdate: "compaction_update", compactionId, status: "completed", summary: [{ type: "text", text: "Conversation compactée." }] });
+    update(sid, { sessionUpdate: "compaction_update", compactionId, status: "completed" });
     const apres = process.env.FAKE_COMPACT_USED;
     if (apres !== "aucun") update(sid, { sessionUpdate: "usage_update", used: Number(apres || 18000), size: 350000 });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
@@ -438,7 +451,13 @@ async function prompt(id, params) {
   }
   // Une commande en arrière-plan : le protocole n'en dit que le départ.
   if (dit.startsWith("fond")) {
+    // Au client qui annonce « asyncTasks », le vrai connecteur (0.120.1) la suit et sait l'arrêter (relevé du 30/12/2026).
+    const suivi = dit.includes("suivi") && capacites?._meta?.jetbrains?.air?.capabilities?.includes("asyncTasks");
     update(sid, { sessionUpdate: "tool_call", toolCallId: "b1", name: "Bash", title: "npm run dev", kind: "execute", status: "pending", rawInput: { command: "npm run dev", description: "Lance le serveur", run_in_background: true } });
+    if (suivi) {
+      update(sid, { sessionUpdate: "async_task_spawned", asyncTaskId: "bfond1", name: "Lance le serveur", taskType: "shell", description: "Lance le serveur", showInTranscript: false, canStop: true, toolCallId: "b1" });
+      fonds.set("bfond1", dit.includes("sourd") ? "sourd" : "vit");
+    }
     update(sid, { sessionUpdate: "tool_call_update", toolCallId: "b1", status: "completed", _meta: { claudeCode: { toolResponse: { backgroundTaskId: "bfond1", backgroundOutputPath: process.env.FAKE_SORTIE } } } });
     return void out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
@@ -562,6 +581,8 @@ async function prompt(id, params) {
   }
   // Comme l'adaptateur de Claude : pas de proposition au client qui n'a pas annoncé « session.promptSuggestions ».
   if (dit.includes("suggestion") && !capacites?.session?.promptSuggestions) update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "pas de proposition : le client ne les prend pas" } });
+  // Comme l'adaptateur de Claude : l'avis passe pour une réponse chez le client qui n'annonce pas « session.notices ».
+  if (dit.includes("avis de service")) update(sid, capacites?.session?.notices ? { sessionUpdate: "notice", severity: "info", title: "Remote Control connected", description: "Continue ailleurs" } : { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n\n> **Remote Control connected:** Continue ailleurs\n\n" } });
   else if (dit.includes("suggestion")) {
     update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [{ prompt: [{ type: "text", text: "Lance les tests" }] }] });
     update(sid, { sessionUpdate: "prompt_suggestions_update", suggestions: [] });
@@ -588,7 +609,11 @@ async function prompt(id, params) {
 }
 
 let gestes = 0;
-const MODELS ={ availableModels: [{ modelId: "petit", name: "Petit" }, { modelId: "grand", name: "Grand" }], currentModelId: "petit" };
+// FAKE_MODELES : les noms à annoncer, séparés par des virgules ; le premier est en service.
+const NOMS_MODELES = process.env.FAKE_MODELES?.split(",");
+const MODELS = NOMS_MODELES
+  ? { availableModels: NOMS_MODELES.map((name) => ({ modelId: name.toLowerCase().replace(/[ .]/g, "-"), name })), currentModelId: NOMS_MODELES[0].toLowerCase().replace(/[ .]/g, "-") }
+  : { availableModels: [{ modelId: "petit", name: "Petit" }, { modelId: "grand", name: "Grand" }], currentModelId: "petit" };
 const MODES = { availableModes: [{ id: "default", name: "Default" }, ...(process.env.FAKE_GEMINI ? [{ id: "auto", name: "Auto" }] : []), { id: "plan", name: "Plan" }, ...(process.env.FAKE_MODE_LIBRE ? [{ id: "bypassPermissions", name: "Bypass" }] : [])], currentModeId: process.env.FAKE_MODE || "default" };
 const COMMANDES = [
   { name: "goal", description: "Run until the goal is finished.", input: { hint: "le but" } },
@@ -762,6 +787,15 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       glisses.push(recu);
       update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "glissé en cours : " + recu } });
       return ok({ outcome: "injected" });
+    }
+    case "_session/async_task/stop": {
+      const { sessionId, asyncTaskId } = m.params;
+      if (process.env.FAKE_ARRETS) appendFileSync(process.env.FAKE_ARRETS, asyncTaskId + "\n");
+      if (fonds.get(asyncTaskId) === "sourd") return out({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "arrêt impossible" } });
+      if (!fonds.delete(asyncTaskId)) return ok({ stopped: false });
+      update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId, state: "stopped" });
+      update(sessionId, { sessionUpdate: "notice", severity: "info", title: "Task stopped by user", description: "npm run dev." });
+      return ok({ stopped: true });
     }
     case "session/cancel":
       if (enParallele.has(m.params.sessionId)) return enParallele.get(m.params.sessionId)();

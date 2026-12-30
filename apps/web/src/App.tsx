@@ -1,6 +1,7 @@
 // L'assemblage : barre latérale, conversation, barre de saisie, panneau latéral.
 import { PosteDistant } from "./components/PosteDistant.tsx";
 import { direPoste } from "./lib/poste.ts";
+import { ChoixPoste, MarquePosteOuvert } from "./components/MarquePoste.tsx";
 import { Marque } from "./components/Marque.tsx";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BoutonBascule } from "./components/Bascule.tsx";
@@ -14,6 +15,8 @@ import { GitOnglet } from "./components/GitOnglet.tsx";
 import { FilesPanel } from "./components/FilesPanel.tsx";
 import { MoreMenu } from "./components/Menu.tsx";
 import { AccueilConnexion } from "./components/Comptes.tsx";
+import { AlerteConso } from "./components/AlerteConso.tsx";
+import { AvisModele } from "./components/AvisModele.tsx";
 import { AgentSheet, AtelierPage, chargerLeReste, FeuilleCreation, PremierLancement, RevoirAccueil, CreateAgentSheet, ImportSheet, RetourAtelier, SettingsSheet, TerminalPanel, UsageSheet, Garde } from "./components/ALaDemande.tsx";
 import { reprendreDeparts } from "./lib/reglages-service.ts";
 import { UsageGauge } from "./components/Jauge.tsx";
@@ -28,6 +31,8 @@ import { Rail } from "./components/Rail.tsx";
 import { PanneauCasse } from "./components/Panne.tsx";
 import { Beside, Thread } from "./components/Thread.tsx";
 import { useRelecture } from "./lib/relecture.ts";
+import { useEntreeCompte } from "./components/ChoixCompte.tsx";
+import { CompteEnTete } from "./components/CompteAgent.tsx";
 import { entreeRedemarrer } from "./components/Redemarrer.tsx";
 import { announceBackground, fileName, toMarkdown } from "./lib/comfort.ts";
 import { railByDefault, useFilCalme, usePick, useStore, type Panel } from "./lib/store.ts";
@@ -42,6 +47,9 @@ export function App() {
   const { utilisables, aucun, etat: etatService } = useServices();
   const { authed, boot, activeId, splitId, sessions, panel, viewing, openFiles, activeFile, sidebar, theme, compact, logo, notice, set, providers, draftProvider, draftChat, toggleRail, connected, sheet, tab, poste, closeAllFiles } = usePick("authed", "boot", "activeId", "splitId", "sessions", "panel", "viewing", "openFiles", "activeFile", "sidebar", "theme", "compact", "logo", "notice", "set", "providers", "draftProvider", "draftChat", "toggleRail", "connected", "sheet", "tab", "poste", "closeAllFiles");
   const activeHostId = useStore((s) => s.activeHostId);
+  const compte = useEntreeCompte(activeId ? sessions[activeId] : null);
+  // L'application de bureau le lit : une réponse du poste affiché ne se notifie pas, celle d'un autre si.
+  useEffect(() => void (document.documentElement.dataset.poste = activeHostId ?? ""), [activeHostId]);
   // Le mode Atelier : sa page au centre, ni session ni panneau de session.
   const atelier = tab === "atelier" && !poste;
   const causeFil = useStore((s) => s.causeFil);
@@ -214,9 +222,13 @@ export function App() {
               {/* Sous 400 px, sa place va au nom : le service se lit dans son menu, sous la saisie. */}
               <Marque service={session.provider} className="max-[400px]:hidden" />
               {naming === null ? (
-                <h1 onDoubleClick={() => setNaming(session.title)} title="Double-clic pour renommer" className="min-w-0 truncate text-sm font-medium">
-                  {session.title}
-                </h1>
+                // Au téléphone, le compte passe sous le nom : côte à côte, les deux se coupaient.
+                <div className="flex min-w-0 items-center gap-1 max-md:flex-col max-md:items-start max-md:gap-0">
+                  <h1 onDoubleClick={() => setNaming(session.title)} title="Double-clic pour renommer" className="max-w-full min-w-0 truncate text-sm font-medium max-md:leading-tight">
+                    {session.title}
+                  </h1>
+                  <CompteEnTete s={session} />
+                </div>
               ) : (
                 <form
                   className="min-w-0 flex-1"
@@ -229,6 +241,7 @@ export function App() {
                   <input autoFocus value={naming} maxLength={120} onChange={(e) => setNaming(e.target.value)} onBlur={() => setNaming(null)} onKeyDown={(e) => e.key === "Escape" && setNaming(null)} aria-label="Nom de la session" className="w-full max-w-md rounded-lg border border-line bg-raised px-2 py-1 text-sm font-medium" />
                 </form>
               )}
+              <MarquePosteOuvert />
               {session.archived && <span className="shrink-0 rounded-full border border-line px-2 py-0.5 text-xs text-muted">archivée</span>}
               {/* Le « … » à côté du nom, comme dans l'app Claude : les gestes sur la session. */}
               {naming === null && (
@@ -239,6 +252,7 @@ export function App() {
                   items={[
                     { label: "Renommer", icone: "renommer", run: () => setNaming(session.title) },
                     ...(session.kind === "chat" ? [] : [{ label: "Réglages de l'agent…", aide: aide("reglages-agent"), icone: "reglages" as const, run: () => set({ sheet: "agent", reglagesAgent: { cwd: session.cwd, partie: null } }) }]),
+                    ...compte,
                     ...(session.kind === "chat" ? [] : [entreeRedemarrer(session, session.title)]),
                     { label: tl.queuePaused ? "Reprendre la file d'attente" : "Mettre la file d'attente en pause", icone: tl.queuePaused ? "reprendre" : "pause", run: () => useStore.getState().pauseQueue(!tl.queuePaused) },
                     ...(session.provider === "claude"
@@ -352,7 +366,7 @@ export function App() {
         {lost && !poste && (
           <div role="status" className="mx-3 mb-1 shrink-0 rounded-xl border border-bad/40 bg-raised px-4 py-2 text-sm">
             <span className="mr-2 inline-block h-2 w-2 rounded-full bg-bad" aria-hidden />
-            {causeFil === "hors-ligne" || causeFil === "non-publie"
+            {causeFil === "hors-ligne" || causeFil === "non-publie" || causeFil === "muet"
               ? `${direPoste(causeFil, nomPoste).titre}. ${direPoste(causeFil, nomPoste).texte}`
               : "Le service ne répond plus. L'écran se rebranche dès qu'il revient."}
           </div>
@@ -374,6 +388,8 @@ export function App() {
                       ? "Pose ta question. L'agent répond sans toucher à tes projets : il n'exécute rien, et n'écrit que dans le dossier de la conversation — ses pages se retrouvent dans l'onglet Pages."
                       : "Écris ce que tu veux faire. Sous la saisie, choisis qui s'en charge et dans quel dossier."}
                   </p>
+                  {/* Une conversation n'a pas de bloc : elle suit le poste affiché. */}
+                  {!draftChat && <ChoixPoste className="mt-4 justify-center" />}
                   {!draftChat && (
                     <button
                       type="button"
@@ -401,10 +417,13 @@ export function App() {
       {panel === "file" && session && !atelier && viewing && garde("file " + session.id + viewing, null, <FilePanel sessionId={session.id} path={viewing} tick={tick} />)}
       {palette && <Palette onClose={() => setPalette(false)} />}
       {sheet === "usage" && <UsageSheet />}
+      <AlerteConso />
+      <AvisModele />
       {sheet?.startsWith("settings") && <SettingsSheet key={sheet} initialTab={sheet === "settings_remote" ? "remote" : sheet === "settings_comptes" ? "comptes" : sheet === "settings_liste" ? "liste" : sheet === "settings_systeme" ? "system" : undefined} />}
       {sheet === "accueil" && <RevoirAccueil />}
       {sheet === "import" && <ImportSheet />}
-      {sheet === "create_agent" && <CreateAgentSheet />}
+      {/* Changer de poste repart d'un formulaire neuf : ses dossiers et ses profils sont ceux de l'autre machine. */}
+      {sheet === "create_agent" && <CreateAgentSheet key={activeHostId ?? ""} />}
       {sheet === "agent" && <AgentSheet />}
       {premier && <PremierLancement />}
       <HoteAide />

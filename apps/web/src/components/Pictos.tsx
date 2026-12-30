@@ -27,6 +27,7 @@ export const D = {
 
 /** Un pictogramme par entrée des menus, et deux pour deux états (tracés de Designer, 29/12/2026). */
 export const M = {
+  compte: "M8 2.6a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2M3 13.4c.4-2.6 2.4-4 5-4s4.6 1.4 5 4",
   renommer: "M10.2 3.2l2.6 2.6-7.3 7.3H2.9v-2.6zM8.8 4.6l2.6 2.6",
   reglages: "M2.5 5h5.4M11.7 5h1.8M2.5 11h1.8M8.1 11h5.4M7.9 5a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0M4.3 11a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0",
   pause: "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0M6.6 6v4M9.4 6v4",
@@ -55,6 +56,8 @@ export const M = {
   /** Les modèles seulement. Au trait pour ajouter, pleine pour retirer. */
   favori: "M8 1.9l1.85 3.85 4.2.55-3.1 2.95.8 4.2L8 11.4l-3.75 2.05.8-4.2-3.1-2.95 4.2-.55z",
   favorite: "M8 1.9l1.85 3.85 4.2.55-3.1 2.95.8 4.2L8 11.4l-3.75 2.05.8-4.2-3.1-2.95 4.2-.55z",
+  masquer: "M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4M6.4 8a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3 13 13 3",
+  montrer: "M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4M6.4 8a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0",
   monter: "M8 12.8V3.4M4.2 7.2 8 3.4l3.8 3.8",
   descendre: "M8 3.2v9.4M4.2 8.8 8 12.6l3.8-3.8",
 } as const;

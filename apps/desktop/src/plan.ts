@@ -191,11 +191,12 @@ const NAMES: Record<ProviderId, string> = { claude: "Claude", antigravity: "Anti
 /**
  * La notification du système que mérite un changement d'état — la même règle
  * que pour le téléphone. Rien quand l'humain a déjà la fenêtre sous les yeux.
+ * `poste` : le nom de la machine, quand ce n'est pas celle-ci.
  */
-export function toast(before: string | undefined, s: Pick<Seen, "title" | "provider" | "status">, watching: boolean): { title: string; body: string } | null {
+export function toast(before: string | undefined, s: Pick<Seen, "title" | "provider" | "status">, watching: boolean, poste?: string): { title: string; body: string } | null {
   if (watching) return null;
   const what = worthTelling(before, s.status);
-  return what ? { title: s.title, body: `${NAMES[s.provider]} ${what}` } : null;
+  return what ? { title: poste ? `${s.title} · ${poste}` : s.title, body: `${NAMES[s.provider]} ${what}` } : null;
 }
 
 /** Faut-il faire clignoter la fenêtre dans la barre des tâches ? Quand un agent attend, pas quand il a fini. */

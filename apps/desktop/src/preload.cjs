@@ -5,9 +5,9 @@
 // cockpit est celui de cette machine). L'écran ne demande rien à l'application.
 const { ipcRenderer } = require("electron");
 
-ipcRenderer.on("open-session", (_event, sessionId) => {
+ipcRenderer.on("open-session", (_event, sessionId, host) => {
   if (typeof sessionId !== "string") return;
-  window.postMessage({ type: "open-session", sessionId }, window.location.origin);
+  window.postMessage({ type: "open-session", sessionId, host: typeof host === "string" ? host : null }, window.location.origin);
 });
 
 const marks = ["desktop"];

@@ -30,7 +30,7 @@ S'il a mal compris, interromps-le tout de suite. Si tu l'as déjà corrigé deux
 **Attention** : si la saisie est vide et qu'une demande d'autorisation attend, `Ctrl+Entrée`
 **autorise** le geste.
 
-Pour envoyer avec `Ctrl+Entrée` : **Atelier**, **Agents**, bouton **Autres réglages**, « Envoi au
+Pour envoyer avec `Ctrl+Entrée` : **Atelier**, **Agents**, **Réglages par défaut**, bouton **Autres réglages**, « Envoi au
 clavier ». `Entrée` va alors à la ligne, et `Ctrl+Maj+Entrée` envoie tout de suite.
 
 ## Quand il travaille déjà
@@ -60,5 +60,5 @@ attendent ton accord, sont en erreur, ont fini sans que tu aies lu, ou travaille
 ## Pendant qu'il travaille
 
 La barre de droite montre ce qui est en cours, les fichiers modifiés et ce
-qui tourne en parallèle : sous-agents et commandes, que tu peux ouvrir. Un sous-agent en
-cours peut aussi être arrêté seul.
+qui tourne en parallèle : sous-agents et commandes, que tu peux ouvrir. Le carré, au
+bout de sa ligne, arrête l'un d'eux seul : l'agent et les autres continuent.

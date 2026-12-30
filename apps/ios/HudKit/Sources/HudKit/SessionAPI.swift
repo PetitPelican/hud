@@ -565,6 +565,11 @@ public struct SessionLog: Sendable {
             let name = text[a.upperBound..<b.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
             return "Commande " + (name.hasPrefix("/") ? name : "/" + name)
         }
+        // L'avis de l'agent porte son titre, sur sa première ligne.
+        if tag == "avis-agent" {
+            let titre = text.dropFirst("<avis-agent>".count).prefix { $0 != "\n" && $0 != "<" }
+            return titre.isEmpty ? "Avis de l'agent" : String(titre)
+        }
         let known = [
             "side-sessions-event": "Avis de l'app sur les sessions liées", "ci-monitor-event": "Avis du suivi de la CI",
             "local-command-stdout": "Sortie d'une commande", "local-command-stderr": "Erreur d'une commande",

@@ -1,6 +1,7 @@
 // « Montre-le-moi » : le vrai élément s'éclaire et la personne clique elle-même ; le code ne clique jamais à
 // sa place. Absent de l'écran : son nom et où le trouver.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useClicDehors } from "../../lib/clic-dehors.ts";
 import { useAide } from "../../lib/aide.ts";
 import { apresClic, etapeVisible } from "../../lib/aide-montrer.ts";
 import { useStore } from "../../lib/store.ts";
@@ -44,6 +45,9 @@ export function Visite() {
   const visite = useAide((a) => a.visite);
   const [boite, setBoite] = useState<DOMRect | null>(null);
   const etape = visite?.etapes[visite.i];
+  const bulle = useRef<HTMLDivElement>(null);
+  // « Tu y es » n'attend aucun clic : à côté, elle se ferme. En chemin, la personne clique justement ailleurs.
+  useClicDehors(Boolean(visite?.arrive), () => [bulle.current], () => avancer(null));
 
   useEffect(() => {
     if (!visite || !etape) return setBoite(null);
@@ -104,11 +108,11 @@ export function Visite() {
   if (!visite || !etape) return null;
   // La note se pose au-dessus de l'élément, sinon dessous, sans sortir de l'écran.
   const large = 308;
-  const place = boite ? { left: Math.max(10, Math.min(boite.right - large, window.innerWidth - large - 10)), ...(boite.top > 200 ? { bottom: window.innerHeight - boite.top + 14 } : { top: Math.min(boite.bottom + 14, window.innerHeight - 190) }) } : undefined;
+  const place = boite ? { left: Math.max(10, Math.min(boite.right - large, window.innerWidth - large - 10)), ...(boite.top > 200 ? { bottom: window.innerHeight - boite.top + 14 } : { top: Math.min(boite.bottom + 14, window.innerHeight - 230) }) } : undefined;
   return (
     <>
       {boite && <div className="ad-lum" data-lumiere={etape.id} style={{ left: boite.left - 4, top: boite.top - 4, width: boite.width + 8, height: boite.height + 8 }} />}
-      <div className={`ad-bulle ${place ? "" : "libre"}`} style={place} role="status">
+      <div ref={bulle} className={`ad-bulle ${place ? "" : "libre"}`} style={place} role="status">
         <div className="h">
           <b>{boite ? "Clique ici" : visite.arrive ? "Tu y es" : etape.nom}</b>
           <button type="button" onClick={() => avancer(null)} aria-label="Arrêter de montrer">
@@ -117,11 +121,17 @@ export function Visite() {
         </div>
         {!boite && !visite.arrive && <p data-absent={etape.id}>Il n'est pas à l'écran : {etape.ou}.</p>}
         <p>{visite.arrive ? `La page « ${etape.nom} » est déjà ouverte.` : etape.phrase}</p>
-        {visite.etapes.length > 1 && !visite.arrive && (
-          <small>
-            Étape {visite.i + 1} sur {visite.etapes.length}
-          </small>
-        )}
+        <div className="pied">
+          <button type="button" data-retour onClick={() => useAide.getState().revenir()}>
+            <Trait d={D.gauche} size={14} />
+            Retour au guide
+          </button>
+          {visite.etapes.length > 1 && !visite.arrive && (
+            <small>
+              Étape {visite.i + 1} sur {visite.etapes.length}
+            </small>
+          )}
+        </div>
       </div>
     </>
   );

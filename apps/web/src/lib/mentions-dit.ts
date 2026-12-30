@@ -10,7 +10,11 @@ export function avecListe(t: Entete, m: MentionsEtat | null): Entete {
   if (!envoiBloque(m) || t.bouton?.geste !== "envoyer") return t;
   const bouton = { ...t.bouton, eteint: true };
   if (t.ton === "mauvais") return { ...t, bouton };
-  return { ...t, ton: "attention", detail: "Rien ne peut partir sans ta liste de mots à ne jamais envoyer, ci-dessous.", bouton };
+  const dit =
+    m!.etat === "illisible"
+      ? { titre: "La liste des mots à ne jamais envoyer ne se lit pas", detail: `L'envoi est bloqué : ${m!.raison}. HUD ne l'écrase pas : corrige ou supprime ce fichier sur le poste (.claude/harnais-sauvegarde-mentions, dans ton dossier personnel).` }
+      : { titre: "Écris d'abord les mots à ne jamais envoyer", detail: "Des noms de clients, d'employeurs ou de projets. Sans cette liste, rien ne part." };
+  return { ...t, ...dit, ton: "attention", mots: true, bouton };
 }
 
 export function motsDits(n: number): string {

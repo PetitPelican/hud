@@ -1,7 +1,8 @@
 // Le geste le plus récent gagne : un réglage posé sur un agent lève le choix fait à la main dans ses conversations
-// ouvertes. « Par défaut » et les rôles ne lèvent rien ; on compte celles qui gardent le leur, et on sait les faire suivre.
+// ouvertes. Les moteurs et les rôles ne lèvent rien ; on compte celles qui gardent le leur, et on sait les faire suivre.
 import type { RetourConversation } from "../../../packages/protocol/src/reglages.ts";
 import { matchChoice } from "./normalize.ts";
+import { effortPossible } from "./reglages.ts";
 import { catalogue } from "./reglages-catalogue.ts";
 import { reglageDe } from "./reglages-session.ts";
 import type { SessionRow, Store } from "./store.ts";
@@ -9,6 +10,8 @@ import type { SessionRow, Store } from "./store.ts";
 export type Cases = { modele: boolean; effort: boolean };
 /** Vrai d'une session ouverte dans un terminal : HUD ne lui applique rien, elle ne se compte ni ne se lève. */
 export type Ailleurs = (id: string) => boolean;
+/** Vrai d'une session dont le moteur tourne encore avec des réglages d'avant, lus à son démarrage. */
+export type EnRetard = (id: string) => boolean;
 
 export const ouvertes = (store: Store, ailleurs: Ailleurs): SessionRow[] => store.listSessions().filter((s) => !s.archived && !ailleurs(s.id));
 
@@ -55,7 +58,7 @@ export function gardees(store: Store, ailleurs: Ailleurs): { session: SessionRow
     const v = reglageDe(store, s);
     const cases = { modele: false, effort: false };
     const m = v.modele.valeur;
-    if (c.modelManuel && m && m.service === s.provider) {
+    if (c.modelManuel && m) {
       // Une conversation jamais rouverte n'a pas sa liste : celle du service la remplace.
       const liste = s.models.length ? s.models : (connus[s.provider]?.modeles ?? []);
       const voulu = matchChoice(m.id, liste);
@@ -65,7 +68,7 @@ export function gardees(store: Store, ailleurs: Ailleurs): { session: SessionRow
     const e = v.effort.valeur;
     if (c.effortManuel && e) {
       const choix = s.options.find((o) => o.id === "effort")?.choices;
-      const voulu = choix ? matchChoice(e, choix) : e;
+      const voulu = choix ? effortPossible(e, choix) : e;
       cases.effort = Boolean(voulu) && voulu !== (c.effortRendre ?? effortCourant(s));
     }
     if (cases.modele || cases.effort) out.push({ session: s, cases });

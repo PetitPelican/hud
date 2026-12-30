@@ -81,8 +81,8 @@ const appliquer = async (cwd: string, vers = "qa") => {
 const annuler = async (cwd: string) => (await appel("/api/harnais/profil/appliquer", { cwd, annuler: true })).corps;
 /** Ce que l'agent a de réglé à part dans les réglages de l'Atelier. */
 const regleDe = (cwd: string) => chargerReglages(store).agents[agentKey(cwd)];
-const aPart = async (cwd: string, cases: object) => assert.equal((await appel("/api/reglages", { agents: { [cwd]: cases } }, "PUT")).statut, 200);
-const DE_QA = { modele: { service: "claude", id: "grand" }, effort: "haut", plafond: 400_000 };
+const aPart = async (cwd: string, cases: object) => assert.equal((await appel("/api/reglages/moteurs", { agents: { [cwd]: cases } }, "PUT")).statut, 200);
+const DE_QA = { modeles: { claude: "grand" }, effort: "haut", plafond: 400_000 };
 
 test("l'état : la commande absente se dit, un dossier inconnu et une demande sans connexion sont refusés", async () => {
   const cwd = agent("Etat");

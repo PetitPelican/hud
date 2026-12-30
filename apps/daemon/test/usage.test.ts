@@ -1,6 +1,6 @@
 // La consommation du forfait : relue dans la réponse de `/usage` du connecteur de Claude.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -408,7 +408,7 @@ test("par le service : l'annonce d'une session va aux écrans, et chaque service
   const store = new Store(":memory:");
   const mgr = new SessionManager(store, { roots: [dir], command: faux({ FAKE_QUOTA: "52" }) });
   const token = "jeton-d-essai-0123456789abcdef";
-  const usage = new UsageProbe({ command: faux(), dir: join(dir, "ecrans"), vivant: () => mgr.quotaVivant("claude") });
+  const usage = new UsageProbe({ command: faux(), dir: join(dir, "ecrans"), vivant: () => mgr.quotaVivant("claude", "") });
   let finOc = () => {};
   const lente = { read: () => new Promise((r) => (finOc = () => r({ available: false, reason: "lente", plan: null, limits: [], checkedAt: 0 }))) } as unknown as OpencodeUsageProbe;
   const app = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token, roots: [dir], webDir: null }, manager: mgr, usage, opencodeUsage: lente, providers: () => [] });
@@ -427,7 +427,7 @@ test("par le service : l'annonce d'une session va aux écrans, et chaque service
   };
   try {
     await new Promise((r) => ws.addEventListener("open", r));
-    assert.equal(await mgr.quotaVivant("claude"), null); // aucune session ouverte
+    assert.equal(await mgr.quotaVivant("claude", ""), null); // aucune session ouverte
     const s = await mgr.create({ provider: "claude", cwd: dir });
     await mgr.prompt(s.id, "quota 37");
     await jusqua(() => recus.some((r) => r.provider === "claude" && r.used === 37));
@@ -441,6 +441,70 @@ test("par le service : l'annonce d'une session va aux écrans, et chaque service
   } finally {
     ws.close();
     finOc();
+    for (const s of mgr.list()) {
+      const conn = (mgr as any).live.get(s.id)?.conn;
+      await mgr.remove(s.id);
+      if (conn) await conn.done;
+    }
+    await app.close();
+    store.close();
+  }
+});
+
+test("deux comptes Claude : l'annonce d'un agent va au compte sur lequel il tourne, jamais à l'autre", async () => {
+  const racine = join(dir, "deux-comptes");
+  mkdirSync(racine, { recursive: true });
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [racine], command: faux({ FAKE_QUOTA: "52" }) });
+  const token = "jeton-d-essai-0123456789abcdef";
+  const app = await buildServer({ config: { dataDir: racine, host: "127.0.0.1", port: 0, token, roots: [racine], webDir: null }, manager: mgr, usage: new UsageProbe({ command: faux(), dir: join(racine, "usage"), vivant: () => mgr.quotaVivant("claude", "") }), providers: () => [] });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const base = `127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  const appel = async (method: string, chemin: string, corps?: unknown) => {
+    const r = await fetch(`http://${base}${chemin}`, { method, headers: { authorization: "Bearer " + token, ...(corps ? { "content-type": "application/json" } : {}) }, ...(corps ? { body: JSON.stringify(corps) } : {}) });
+    assert.equal(r.status, 200, chemin);
+    return (await r.json()) as any;
+  };
+  const ws = new WebSocket(`ws://${base}/ws`, { headers: { authorization: "Bearer " + token } } as any);
+  const recus: string[] = [];
+  ws.addEventListener("message", (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type.startsWith("usage")) recus.push(`${m.type} ${m.usage.accountId} ${m.usage.limits[0]?.used}`);
+  });
+  const attendre = async (ligne: string) => {
+    for (let i = 0; i < 200 && !recus.includes(ligne); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(recus.includes(ligne), `${ligne} absent de ${JSON.stringify(recus)}`);
+  };
+  const jauges = async () => {
+    const { usages } = await appel("GET", "/api/account-profiles");
+    return Object.fromEntries(Object.entries<any>(usages).map(([id, u]) => [id, u.limits[0]?.used]));
+  };
+  try {
+    await new Promise((r) => ws.addEventListener("open", r));
+    const second = (await appel("POST", "/api/account-profiles", { provider: "claude", label: "Second" })).profile.id as string;
+    const a = await mgr.create({ provider: "claude", cwd: racine });
+    const b = await mgr.create({ provider: "claude", cwd: racine });
+    await appel("POST", `/api/sessions/${b.id}/compte`, { compte: second });
+    await mgr.prompt(a.id, "quota 12");
+    await attendre("usage claude-default 12");
+    await mgr.prompt(b.id, "quota 80");
+    await attendre(`usage_compte ${second} 80`); // à part : la jauge du compte actif ne bouge pas
+    assert.deepEqual(await jauges(), { "claude-default": 12, [second]: 80 });
+    // Le second devient l'actif : c'est lui que les jauges montrent, et l'agent resté sur le premier ne les touche plus.
+    await appel("POST", `/api/account-profiles/${second}/activate`, { agents: "nouveaux" });
+    await mgr.prompt(b.id, "quota 81");
+    await attendre(`usage ${second} 81`);
+    recus.length = 0;
+    await mgr.prompt(a.id, "quota 13");
+    await attendre("usage_compte claude-default 13");
+    assert.deepEqual(recus.filter((r) => r.startsWith("usage ")), []);
+    assert.deepEqual(await jauges(), { "claude-default": 13, [second]: 81 });
+    // Seul l'agent de ce compte peut parler pour lui.
+    await mgr.remove(b.id);
+    assert.equal(await mgr.quotaVivant("claude", join(racine, "account-profiles", "claude", second)), null);
+    assert.notEqual(await mgr.quotaVivant("claude", ""), null);
+  } finally {
+    ws.close();
     for (const s of mgr.list()) {
       const conn = (mgr as any).live.get(s.id)?.conn;
       await mgr.remove(s.id);

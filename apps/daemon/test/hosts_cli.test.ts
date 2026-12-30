@@ -16,13 +16,13 @@ test("HostStore enregistre, liste sans exposer les jetons, valide les URLs et su
     assert.deepEqual(store.list(), []);
 
     assert.equal(normalizeHostUrl("http://192.168.1.20:4400/"), "http://192.168.1.20:4400");
-    assert.throws(() => normalizeHostUrl("ftp://mac-mini:4400"));
-    assert.throws(() => store.add({ name: "", url: "http://mac-mini:4400", token: "12345678" }));
-    assert.throws(() => store.add({ name: "Poste distant", url: "http://mac-mini:4400", token: "court" }));
+    assert.throws(() => normalizeHostUrl("ftp://poste-essai:4400"));
+    assert.throws(() => store.add({ name: "", url: "http://poste-essai:4400", token: "12345678" }));
+    assert.throws(() => store.add({ name: "Poste distant", url: "http://poste-essai:4400", token: "court" }));
 
-    const added = store.add({ name: "Poste distant", url: "https://mac-mini.tailnet.ts.net:4400/", token: "secret-token-123456" });
+    const added = store.add({ name: "Poste distant", url: "https://poste-essai.tailnet.ts.net:4400/", token: "secret-token-123456" });
     assert.equal(added.name, "Poste distant");
-    assert.equal(added.url, "https://mac-mini.tailnet.ts.net:4400");
+    assert.equal(added.url, "https://poste-essai.tailnet.ts.net:4400");
     assert.equal("token" in added, false, "le jeton ne doit jamais figurer dans l'objet public");
 
     const list = store.list();
@@ -32,7 +32,7 @@ test("HostStore enregistre, liste sans exposer les jetons, valide les URLs et su
     const secret = store.get(added.id);
     assert.ok(secret);
     assert.equal(secret.token, "secret-token-123456");
-    assert.equal(hostWsUrl(secret), "wss://mac-mini.tailnet.ts.net:4400/ws");
+    assert.equal(hostWsUrl(secret), "wss://poste-essai.tailnet.ts.net:4400/ws");
 
     assert.equal(store.remove(added.id), true);
     assert.deepEqual(store.list(), []);

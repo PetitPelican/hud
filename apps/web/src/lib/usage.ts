@@ -1,6 +1,44 @@
 // La consommation du forfait, telle que l'écran la montre : le chiffre de la
 // jauge, la remise à zéro en clair, et l'alerte de rythme de l'app Claude.
-import type { Usage, UsageLimit } from "../../../../packages/protocol/src/index.ts";
+import type { ProviderId, Usage, UsageLimit } from "../../../../packages/protocol/src/index.ts";
+
+type Releves = {
+  usage: Usage | null;
+  usages: Partial<Record<ProviderId, Usage | null>>;
+  accountProfiles: { active: Record<ProviderId, string>; usages: Record<string, Usage> } | null;
+};
+
+/**
+ * Le relevé du compte que cet agent dépense, pas celui du compte actif : `autre` est son compte quand
+ * ce n'est pas l'actif. Tant que les comptes ne sont pas lus, rien ne se montre plutôt qu'un chiffre d'un autre.
+ */
+export function usageDe(s: { provider: ProviderId; accountId?: string | undefined }, r: Releves): { usage: Usage | null; autre: string | null } {
+  if (s.accountId && !r.accountProfiles) return { usage: null, autre: null };
+  if (s.accountId && r.accountProfiles && r.accountProfiles.active[s.provider] !== s.accountId) return { usage: r.accountProfiles.usages[s.accountId] ?? null, autre: s.accountId };
+  return { usage: r.usages[s.provider] ?? (s.provider === "claude" ? r.usage : null), autre: null };
+}
+
+type Comptes = NonNullable<Releves["accountProfiles"]>;
+
+/**
+ * Un relevé se range sous le compte qu'il nomme ; il n'est celui de l'écran que si ce compte est l'actif. `dit` : ce
+ * que le service en dit (« actif », même choisi depuis un autre écran, ou « autre ») ; sinon, l'actif connu ici.
+ */
+export function rangerReleve<C extends Comptes>(provider: ProviderId, u: Usage, r: { usage: Usage | null; usages: Partial<Record<ProviderId, Usage>>; accountProfiles: C | null }, dit?: "actif" | "autre"): { usage?: Usage; usages?: Partial<Record<ProviderId, Usage>>; accountProfiles?: C } {
+  const id = u.accountId;
+  const c = r.accountProfiles;
+  const suite = id && c ? { accountProfiles: { ...c, usages: { ...c.usages, [id]: u }, ...(dit === "actif" ? { active: { ...c.active, [provider]: id } } : {}) } } : {};
+  if (dit === "autre" || (dit === undefined && id && c && c.active[provider] !== id)) return suite;
+  return { ...suite, usages: { ...r.usages, [provider]: u }, ...(provider === "claude" ? { usage: u } : {}) };
+}
+
+/** Les comptes relus : si l'actif de Claude n'est plus celui des jauges, elles prennent ses chiffres, ou rien s'ils ne sont pas relevés ; jamais ceux du précédent. */
+export function suivreActif(usages: Partial<Record<ProviderId, Usage>>, comptes: Comptes): { usage?: Usage | null; usages?: Partial<Record<ProviderId, Usage>> } {
+  const { claude, ...autres } = usages;
+  if (!claude?.accountId || claude.accountId === comptes.active.claude) return {};
+  const u = comptes.usages[comptes.active.claude] ?? null;
+  return { usage: u, usages: u ? { ...autres, claude: u } : autres };
+}
 
 /**
  * La limite que montre la jauge : la plus entamée, quelle qu'elle soit — session de 5 h,

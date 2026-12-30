@@ -17,13 +17,15 @@ import { useGesteCalme } from "../lib/geste-calme.ts";
 import { HudLoader } from "./HudLoader.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { IconeAuteur, libelleAuteur } from "./Auteur.tsx";
-import type { Attachment, SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import type { Attachment, ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { noticeLabel, thinkingSeconds, type From, type Item, type PlanDoc } from "../lib/timeline.ts";
 import { decoupeErreur, memeRangee, nomLangage, rangees, suitLeBas, type Livrable, type Rangee } from "../lib/fil.ts";
 import { aJuger } from "../lib/avis.ts";
+import { comptesAvis } from "../../../../packages/protocol/src/avis.ts";
 import { dureeCourte } from "../lib/parallele.ts";
 import { LigneGestes } from "./Gestes.tsx";
 import { Ligne } from "./Ligne.tsx";
+import { Marque } from "./Marque.tsx";
 import { EnvoiAvis, Montres, useMontres } from "./Avis.tsx";
 import { CarteLivrable } from "./Livrable.tsx";
 import { LigneLancement } from "./Parallele.tsx";
@@ -250,7 +252,7 @@ function SmoothMd({ text, streaming }: { text: string; streaming: boolean }) {
   );
 }
 
-function Thinking({ it }: { it: Extract<Item, { kind: "thinking" }> }) {
+function Thinking({ it, moteur }: { it: Extract<Item, { kind: "thinking" }>; moteur: ProviderId }) {
   const transcriptView = useStore((s) => s.agentPrefs.transcriptView);
   const live = it.endedAt === null;
   const [open, setOpen] = useState(transcriptView === "reasoning" || transcriptView === "detailed");
@@ -275,7 +277,7 @@ function Thinking({ it }: { it: Extract<Item, { kind: "thinking" }> }) {
   return (
     <div className="text-sm text-muted">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:text-ink">
-        <HudLoader size={16} />
+        <HudLoader moteur={moteur} size={16} />
         <span>Réflexion · {secs} s</span>
         <Caret open={open} />
       </button>
@@ -415,11 +417,11 @@ function FromCard({ it, from }: { it: Extract<Item, { kind: "user" }>; from: Fro
   );
 }
 
-/** Un avis du harnais (session liée, commande, hook) : une ligne, qui se déplie sur son texte d'origine. */
+/** Un avis du harnais (session liée, commande, hook) : une ligne, qui se déplie sur son texte, sans la balise qui l'entoure. */
 function NoticeLine({ it }: { it: Extract<Item, { kind: "notice" }> }) {
   return (
     <div className="ep" data-notice={it.tag}>
-      <Ligne d={GLYPH_FIN} detail={<pre className="max-h-80 overflow-auto rounded-xl border border-line bg-raised px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{it.text.trim()}</pre>}>
+      <Ligne d={GLYPH_FIN} detail={<pre className="max-h-80 overflow-auto rounded-xl border border-line bg-raised px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{it.text.trim().replace(/^<([\w-]+)>([\s\S]*)<\/\1>$/, "$2").trim()}</pre>}>
         {noticeLabel(it.tag, it.text)}
       </Ligne>
     </div>
@@ -571,7 +573,7 @@ const Row = memo(function Row({ it, streaming = false }: { it: Rangee; streaming
             cwd={cwd}
             cote={side}
             detaille={transcriptView === "detailed"}
-            avant={it.reflexions.length ? <div className="mb-1.5">{it.reflexions.map((r) => <Thinking key={r.key} it={r} />)}</div> : undefined}
+            avant={it.reflexions.length ? <div className="mb-1.5">{it.reflexions.map((r) => <Thinking key={r.key} it={r} moteur={provider} />)}</div> : undefined}
           />
         </div>
       );
@@ -601,12 +603,22 @@ const Row = memo(function Row({ it, streaming = false }: { it: Rangee; streaming
       return <SmoothMd text={cto ? sansBloc(it.text) : it.text} streaming={streaming} />;
     case "notice":
       return <NoticeLine it={it} />;
+    case "avis": {
+      // Sous le message qu'ils accompagnaient : le texte joint n'a pas été tapé par l'humain, il ne s'affiche pas.
+      const n = comptesAvis(it.text);
+      return (
+        <div data-avis-joints className="flex items-center justify-end gap-1.5 text-meta text-muted">
+          <Trait d={D.ok} taille={13} trait={1.6} />
+          {n > 1 ? `Avec tes ${n} validations` : "Avec ta validation"}
+        </div>
+      );
+    }
     case "plan":
       return <PlanLine plan={it.plan} />;
     case "thinking":
       return (
         <div className="ep">
-          <Thinking it={it} />
+          <Thinking it={it} moteur={provider} />
         </div>
       );
     case "said_in_thought":
@@ -712,7 +724,7 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
   const cwd = useStore((s) => (sessionId ? s.sessions[sessionId]?.cwd : undefined));
   const reflexionSeule = transcriptView === "reasoning" || transcriptView === "detailed";
   const shown = useMemo(() => rangees(tl.items, { cwd, reflexionSeule, running: tl.running }), [tl.items, cwd, reflexionSeule, tl.running]);
-  const montres = useMontres(side ? null : sessionId, tl.items, tl.queued);
+  const montres = useMontres(side ? null : sessionId, tl.items, tl.queued, tl.notes);
   const hiddenCount = Math.max(0, shown.length - visible);
   const slice = hiddenCount > 0 ? shown.slice(hiddenCount) : shown;
   const loadMore = () => {
@@ -787,7 +799,7 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
           )}
           {isLoading && shown.length === 0 && (
             <div className="flex items-center justify-center gap-2.5 py-8 text-sm text-muted">
-              <HudLoader size={24} />
+              <HudLoader moteur={provider} size={24} />
               Chargement de l'historique…
             </div>
           )}
@@ -798,11 +810,11 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
           {tl.plan && <Tasks plan={tl.plan} />}
           {(waiting || (busy && !tl.running && tl.pending.length === 0 && tl.asks.length === 0)) && (
             <div className="flex items-center gap-2.5 pt-1 text-sm text-muted" role="status" aria-label="L'agent travaille">
-              <ActivityGlyph kind={geste ?? "think"} size={20} />
+              <ActivityGlyph moteur={provider} kind={geste ?? "think"} size={20} />
               <span>{geste ? `${VERB[geste]}…` : fait}</span>
             </div>
           )}
-          {tasks?.length ? <TasksLine tasks={tasks} fixe={tl.running || busy || waiting} /> : null}
+          {tasks?.length ? <TasksLine tasks={tasks} moteur={provider} fixe={tl.running || busy || waiting} /> : null}
           {sessionId && <Waiting sessionId={sessionId} />}
           {installer && <InstallerDansLeFil provider={provider} />}
         </div>
@@ -846,7 +858,7 @@ function Waiting({ sessionId }: { sessionId: string }) {
 }
 
 /** Le programme que l'agent a laissé tourner : une ligne sous le fil, qui se déplie sur son nom et sa durée. Immobile quand l'agent travaille : une seule animation. */
-function TasksLine({ tasks, fixe }: { tasks: NonNullable<SessionSummary["tasks"]>; fixe: boolean }) {
+function TasksLine({ tasks, moteur, fixe }: { moteur: ProviderId; tasks: NonNullable<SessionSummary["tasks"]>; fixe: boolean }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -867,7 +879,7 @@ function TasksLine({ tasks, fixe }: { tasks: NonNullable<SessionSummary["tasks"]
   return (
     <div className="pt-1 text-sm text-muted">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2.5 hover:text-ink">
-        <ActivityGlyph kind={onlyServe ? "serve" : "task"} size={20} fixe={fixe} />
+        <ActivityGlyph moteur={moteur} kind={onlyServe ? "serve" : "task"} size={20} fixe={fixe} />
         <span>{label}</span>
         <Caret open={open} />
       </button>
@@ -900,7 +912,7 @@ export function Beside({ session }: { session: SessionSummary }) {
   return (
     <section aria-label={`À côté : ${session.title}`} className="hidden min-w-0 flex-1 flex-col border-l border-line lg:flex">
       <header className="bar flex shrink-0 items-center gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
-        <span className="ml-1 h-2 w-2 shrink-0 rounded-full" style={{ background: session.provider === "claude" ? "var(--accent)" : "#4a8fd6" }} />
+        <Marque service={session.provider} className="ml-1" />
         <h2 className="min-w-0 truncate text-sm font-medium">{session.title}</h2>
         <button onClick={unsplit} aria-label="Fermer la vue à côté" title="Fermer la vue à côté" className="ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
           ×

@@ -1,9 +1,9 @@
-// Ce qui s'ouvre par-dessus l'écran, comme les feuilles de l'app Claude : la
-// consommation du forfait et les réglages. Au téléphone, une feuille qui monte
+// Ce qui s'ouvre par-dessus l'écran, comme les feuilles de l'app Claude : les
+// réglages, et le cadre commun des fenêtres. Au téléphone, une feuille qui monte
 // du bas ; sur grand écran, une fenêtre au centre.
 import { direPoste, lireCause } from "../lib/poste.ts";
 import { aide } from "../lib/aide-cibles.ts";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode, useRef } from "react";
 import { usePick, useStore, type AntigravityImportItem, type GitRepoEntry, type ImportPreview, type Theme } from "../lib/store.ts";
 import { BoutonAide } from "./aide/BoutonAide.tsx";
 import { Select } from "./Select.tsx";
@@ -13,11 +13,9 @@ import { Comptes } from "./Comptes.tsx";
 import { ReseauPrive } from "./ReseauPrive.tsx";
 import { adressePrivee, passerParReseau, useReseau } from "../lib/reseauPrive.ts";
 import { Marque, NOM } from "./Marque.tsx";
-import { D, Trait } from "./Pictos.tsx";
 import { modeLabel } from "../lib/reglages.ts";
 import { environment, pushHint, pushObstacle } from "../lib/push.ts";
-import { ageReleve, nomLimite, paceWarning, RELEVE_FRAIS_MS, resetText } from "../lib/usage.ts";
-import type { AccountState, ExtrasInfo, ImportReport, OutputStyle, ProviderId, RemoteState, TranscriptView, Usage, UsageLimit } from "../../../../packages/protocol/src/index.ts";
+import type { AccountState, ExtrasInfo, ImportReport, OutputStyle, ProviderId, RemoteState, TranscriptView } from "../../../../packages/protocol/src/index.ts";
 import { pluriel } from "../../../../packages/protocol/src/mots.ts";
 
 export function Sheet({ title, onClose, actions, maxWidth = "md:max-w-md", children }: { title: string; onClose: () => void; actions?: ReactNode; maxWidth?: string; children: ReactNode }) {
@@ -52,211 +50,12 @@ export function Sheet({ title, onClose, actions, maxWidth = "md:max-w-md", child
 
 const CARD = "rounded-xl border border-line bg-raised px-4 py-3.5";
 
-function barTone(pct: number): string {
-  if (pct >= 95) return "bg-bad";
-  if (pct >= 75) return "bg-accent";
-  return "bg-live";
-}
-
-/** Tiroir de consommation façon Claude Code : barre principale dépliable avec coude vers chaque sous-limite. */
-/** Une limite : son nom, sa barre, son chiffre sur une ligne ; la barre passe dessous dès que la carte est étroite. */
-const LIMITE = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 @xl:grid-cols-[13rem_minmax(0,1fr)_6rem]";
-
-function UsageDrawerList({ u, now, defaultOpen = true }: { u: Usage; now: number; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
-  if (!u.limits.length) return null;
-  const primary = u.limits.find((l) => l.window === "week" && /tous les mod|all/i.test(l.name)) ?? u.limits[0]!;
-  const others = u.limits.filter((l) => l !== primary);
-  const pct = Math.max(0, Math.min(100, primary.used));
-  const reset = resetText(primary.resetsAt, now);
-
-  return (
-    <div className="@container rounded-xl border border-line bg-raised px-4 py-3">
-      <button
-        type="button"
-        onClick={() => others.length > 0 && setOpen((v) => !v)}
-        className={`${LIMITE} w-full text-left ${others.length > 0 ? "cursor-pointer" : "cursor-default"}`}
-      >
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-sm font-medium text-ink">
-            <span className="truncate">{nomLimite(primary)}</span>
-            {others.length > 0 && (
-              <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden className={`shrink-0 text-muted transition-transform ${open ? "" : "-rotate-90"}`}>
-                <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            )}
-          </div>
-          {reset && <div className="mt-0.5 truncate text-2xs text-muted">{reset}</div>}
-        </div>
-        <div className="order-last col-span-2 h-2 min-w-0 overflow-hidden @xl:order-none @xl:col-span-1 rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={nomLimite(primary)}>
-          <div className={`h-full rounded-full transition-all ${barTone(pct)}`} style={{ width: `${Math.max(pct, pct > 0 ? 2 : 0)}%` }} />
-        </div>
-        <span className="text-right text-xs whitespace-nowrap text-muted tabular-nums">{Math.round(pct)} % utilisés</span>
-      </button>
-
-      {open && others.length > 0 && (
-        <div className="mt-2.5 space-y-2.5 pl-1">
-          {others.map((l) => {
-            const p = Math.max(0, Math.min(100, l.used));
-            const r = resetText(l.resetsAt, now);
-            return (
-              <div key={l.name} className={LIMITE}>
-                <div className="flex min-w-0 items-start gap-2">
-                  <span className="mt-0.5 h-3.5 w-3 shrink-0 rounded-bl-md border-b border-l border-muted/40" aria-hidden />
-                  <div className="min-w-0">
-                    <div className="truncate text-xs text-ink/90">{nomLimite(l)}</div>
-                    {r && <div className="truncate text-2xs text-muted">{r}</div>}
-                  </div>
-                </div>
-                <div className="order-last col-span-2 h-1.5 min-w-0 overflow-hidden @xl:order-none @xl:col-span-1 rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p)} aria-label={nomLimite(l)}>
-                  <div className={`h-full rounded-full transition-all ${barTone(p)}`} style={{ width: `${Math.max(p, p > 0 ? 2 : 0)}%` }} />
-                </div>
-                <span className="text-right text-xs text-muted tabular-nums">{Math.round(p)} %</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ProviderUsageBlock({
-  provider,
-  title,
-  u,
-  now,
-}: {
-  provider: ProviderId;
-  title: string;
-  u: Usage | null;
-  now: number;
-}) {
-  const { accountProfiles, activateAccountProfile, probeAccountProfileUsage } = usePick("accountProfiles", "activateAccountProfile", "probeAccountProfileUsage");
-  const [probing, setProbing] = useState<string | null>(null);
-  const profiles = (accountProfiles?.profiles ?? []).filter((p) => p.provider === provider);
-  const activeId = accountProfiles?.active[provider] ?? profiles[0]?.id;
-  const warn = paceWarning(u, now);
-
-  return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2 px-1 pt-1">
-        <div className="flex items-center gap-2">
-          <Marque service={provider} size={14} />
-          <h3 className="text-sm font-medium text-ink">{title}</h3>
-          {u?.plan && <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-2xs text-muted">{u.plan}</span>}
-        </div>
-        {profiles.length > 1 && (
-          <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px]">
-            <Trait d={D.ok} trait={2.1} className="shrink-0 text-live" />
-            <span className="min-w-0 truncate text-muted">{profiles.find((p) => p.id === activeId)?.label}</span>
-            <span className="shrink-0">· Compte utilisé</span>
-          </span>
-        )}
-      </div>
-      {!u && <p className="px-1 py-2 text-sm text-muted">Relevé en cours…</p>}
-      {u && !u.available && <div className={CARD + " text-sm leading-relaxed text-muted"}>{u.reason}</div>}
-      {warn && <div className={CARD + " text-sm leading-relaxed"}>{warn}</div>}
-      {u && u.available && <UsageDrawerList u={u} now={now} />}
-      {u && u.available && (
-        <p className="px-1 text-2xs text-muted" title={u.reason ?? undefined}>
-          {ageReleve(u.checkedAt, now)}
-          {u.reason ? " · le suivant n'a pas abouti" : ""}
-        </p>
-      )}
-
-      {/* Autres comptes enregistrés pour ce fournisseur : aperçu conso + bascule rapide */}
-      {profiles
-        .filter((p) => p.id !== activeId)
-        .map((p) => {
-          const pu = accountProfiles?.usages[p.id] ?? null;
-          return (
-            <div key={p.id} className="space-y-1.5 rounded-xl border border-line/70 bg-bg/50 p-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-xs font-medium text-ink/85">{p.label}</span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={probing === p.id}
-                    onClick={() => {
-                      setProbing(p.id);
-                      void probeAccountProfileUsage(p.id).finally(() => setProbing(null));
-                    }}
-                    className="min-h-6 rounded-md border border-line bg-raised px-2 py-0.5 text-2xs text-muted hover:text-ink disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:px-3"
-                  >
-                    {probing === p.id ? "Relevé…" : "Relever"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void activateAccountProfile(p.id)}
-                    className="hud-btn-neon min-h-6 rounded-md px-2 py-0.5 text-2xs font-medium pointer-coarse:min-h-11 pointer-coarse:px-3"
-                  >
-                    Utiliser ce compte
-                  </button>
-                </div>
-              </div>
-              {pu && pu.available && <UsageDrawerList u={pu} now={now} defaultOpen={false} />}
-              {pu && !pu.available && <p className="text-2xs text-muted">{pu.reason}</p>}
-            </div>
-          );
-        })}
-    </div>
-  );
-}
-
-export function UsageSheet() {
-  const { usage, usages, loadUsage, loadAccountProfiles, set } = usePick("usage", "usages", "loadUsage", "loadAccountProfiles", "set");
-  const [busy, setBusy] = useState(false);
-  const now = Date.now();
-  const refresh = async () => {
-    setBusy(true);
-    await Promise.all([loadUsage(true), loadAccountProfiles()]);
-    setBusy(false);
-  };
-  // À l'ouverture : un relevé s'il est vieux de plus d'une minute.
-  useEffect(() => {
-    void loadAccountProfiles();
-    if (!usage || Date.now() - usage.checkedAt > RELEVE_FRAIS_MS) void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const claudeU = usages.claude ?? usage;
-  const agyU = usages.antigravity ?? null;
-  const ocU = usages.opencode ?? null;
-  return (
-    <Sheet
-      title="Consommation"
-      maxWidth="md:max-w-4xl"
-      onClose={() => set({ sheet: null })}
-      actions={
-        <button onClick={() => void refresh()} disabled={busy} aria-label="Relever de nouveau" title="Relever de nouveau" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink disabled:opacity-50 pointer-coarse:h-11 pointer-coarse:w-11">
-          <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden className={busy ? "animate-spin" : ""}>
-            <path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-      }
-    >
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 md:items-start">
-        <ProviderUsageBlock provider="claude" title="Claude" u={claudeU} now={now} />
-        <div className="border-t border-line pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5">
-          <ProviderUsageBlock provider="antigravity" title="Antigravity" u={agyU} now={now} />
-        </div>
-        <div className="border-t border-line pt-4 md:col-span-2">
-          <ProviderUsageBlock provider="opencode" title="OpenCode" u={ocU} now={now} />
-        </div>
-      </div>
-      <button type="button" onClick={() => set({ sheet: "settings_comptes" })} className={BUTTON + " self-start pointer-coarse:min-h-11"}>
-        Gérer les comptes
-      </button>
-    </Sheet>
-  );
-}
-
 // ── les réglages ─────────────────────────────────────────────────────────
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section>
-      <h3 className="px-1 pt-2 pb-1.5 text-sm text-muted">{title}</h3>
+    <section className="reg-section">
+      <h3 className="reg-titre px-1 pt-2 pb-1.5 text-sm text-muted">{title}</h3>
       <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-raised">{children}</div>
     </section>
   );
@@ -264,8 +63,8 @@ export function Section({ title, children }: { title: string; children: ReactNod
 
 export function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
-      <div className="min-w-[min(100%,14rem)] flex-1">
+    <div className="reg-rang flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+      <div className="reg-dit min-w-[min(100%,14rem)] flex-1">
         <div className="text-base">{label}</div>
         {hint && <div className="text-sm text-muted">{hint}</div>}
       </div>
@@ -427,6 +226,14 @@ function SectionsSettings() {
 /** Onglet « Accès distant » : postes HUD distants, serveur réseau HUD, Antigravity Remote Control et Claude. */
 function RemoteSettingsTab() {
   const { loadRemote, remoteAntigravity, remoteClaude, remoteHosts, activeHostId, loadRemoteHosts, addRemoteHost, removeRemoteHost, testRemoteHost, switchHost, changerAcces, modifierPoste, poste, boot, set } = usePick("loadRemote", "remoteAntigravity", "remoteClaude", "remoteHosts", "activeHostId", "loadRemoteHosts", "addRemoteHost", "removeRemoteHost", "testRemoteHost", "switchHost", "changerAcces", "modifierPoste", "poste", "boot", "set");
+  // « Ajouter un poste » : la main est déjà dans le formulaire.
+  const nomAjout = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!useStore.getState().ajouterPoste) return;
+    set({ ajouterPoste: false });
+    nomAjout.current?.scrollIntoView({ block: "center" });
+    nomAjout.current?.focus();
+  }, [set]);
   const [state, setState] = useState<RemoteState | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
@@ -487,10 +294,12 @@ function RemoteSettingsTab() {
 
   // Changer ce qui ouvre un poste enregistré : ce qui est laissé vide ne bouge pas.
   const [modifie, setModifie] = useState<string | null>(modifierPoste);
+  const [nouveauNom, setNouveauNom] = useState("");
   const [acces, setAcces] = useState({ token: "", cfClientId: "", cfClientSecret: "" });
   useEffect(() => set({ modifierPoste: null }), [set]);
   const ouvrirModif = (id: string | null) => {
     setModifie(id);
+    setNouveauNom("");
     setAcces({ token: "", cfClientId: "", cfClientSecret: "" });
     setHostMsg(null);
   };
@@ -498,8 +307,14 @@ function RemoteSettingsTab() {
     e.preventDefault();
     setHostBusy(true);
     setHostMsg(null);
-    const r = await changerAcces(id, acces);
+    const nomNeuf = nouveauNom.trim();
+    const ouvre = Object.values(acces).some((v) => v.trim());
+    const r = await changerAcces(id, { ...acces, ...(nomNeuf ? { name: nomNeuf } : {}) });
     setHostBusy(false);
+    if (r.ok && !ouvre) {
+      ouvrirModif(null);
+      return setHostMsg({ ok: true, text: `Ce poste s'appelle maintenant ${nomNeuf}.` });
+    }
     // L'accès protégé peut être passé alors que le jeton manque encore : l'écran du poste doit dire le bon état.
     if (activeHostId === id && poste) void boot();
     if (r.ok) {
@@ -611,6 +426,14 @@ function RemoteSettingsTab() {
                     </div>
                     {modifie === h.id && (
                       <form onSubmit={(e) => void submitAcces(e, h.id, h.name)} className="grid basis-full gap-2 border-t border-line/60 pt-2.5 pb-1 sm:grid-cols-2">
+                        <input
+                          value={nouveauNom}
+                          maxLength={60}
+                          onChange={(e) => setNouveauNom(e.target.value)}
+                          placeholder={`Nouveau nom (${h.name})`}
+                          aria-label={`Nouveau nom de ${h.name}`}
+                          className="min-w-0 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-muted/50 sm:col-span-2"
+                        />
                         {(
                           [
                             ["token", "Nouveau jeton HUD"],
@@ -635,7 +458,7 @@ function RemoteSettingsTab() {
                           <button type="button" onClick={() => ouvrirModif(null)} className={BUTTON}>
                             Annuler
                           </button>
-                          <button disabled={hostBusy || !(acces.token.trim() || (acces.cfClientId.trim() && acces.cfClientSecret.trim()))} className={PRIMARY}>
+                          <button disabled={hostBusy || !(nouveauNom.trim() || acces.token.trim() || (acces.cfClientId.trim() && acces.cfClientSecret.trim()))} className={PRIMARY}>
                             {hostBusy ? "Essai…" : "Enregistrer"}
                           </button>
                         </div>
@@ -649,6 +472,7 @@ function RemoteSettingsTab() {
           <form onSubmit={(e) => void submitHost(e)} className="grid gap-2 rounded-xl border border-line/60 bg-bg/40 p-3">
             <div className="grid gap-2 sm:grid-cols-2">
               <input
+                ref={nomAjout}
                 value={hostName}
                 onChange={(e) => setHostName(e.target.value)}
                 placeholder="Nom (ex. Poste du bureau)"
@@ -845,10 +669,10 @@ export function AutorisationsActives() {
   }, [cwd, loadExtras]);
   if (!extras?.permissions || (extras.permissions.allowCount === 0 && extras.permissions.denyCount === 0)) return null;
   return (
-    <Section title="Règles d'autorisation">
+    <Section title="Règles d'autorisation de Claude">
       <Row
         label={`${pluriel(extras.permissions.allowCount, "autorisée")}, ${pluriel(extras.permissions.denyCount, "bloquée")}`}
-        hint="Lues dans les réglages de Claude, sans aucun secret."
+        hint="Lues dans les réglages de Claude seul, sans aucun secret. Celles des autres moteurs ne sont pas montrées."
       >
         <button type="button" onClick={() => setShowPerms((v) => !v)} className={BUTTON}>
           {showPerms ? "Masquer" : "Voir"}
@@ -894,7 +718,7 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl + J", "Afficher les fichiers modifiés ou les détails"],
   ["Ctrl + ²", "Ouvrir ou fermer le terminal de la session"],
   ["Alt + ↑ / ↓", "Passer à la session précédente ou suivante"],
-  ["Ctrl + Maj + M", "Changer d'agent par défaut (Claude / Antigravity)"],
+  ["Ctrl + Maj + M", "Changer de moteur par défaut"],
   ["Échap", "Fermer une fenêtre ou un menu"],
 ];
 
@@ -953,16 +777,14 @@ export function GitReposSettingsTab() {
   }, [repos, forge, q]);
 
   return (
-    <div className="space-y-[22px]">
-      <div className="rounded-xl border border-line bg-raised">
-        <div className="space-y-3 px-4 py-3">
+    <div className="space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Chercher un dépôt ou un agent"
               aria-label="Filtrer les dépôts Git"
-              className="min-w-[12rem] flex-1 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-muted/50"
+              className="min-w-[12rem] flex-1 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-muted/50 max-md:min-h-11 max-md:text-base"
             />
             <button type="button" onClick={refresh} disabled={busy} className={BUTTON + " pointer-coarse:min-h-11"}>
               {busy ? "Scan…" : "Actualiser"}
@@ -991,82 +813,68 @@ export function GitReposSettingsTab() {
               </button>
             ))}
           </div>
-        </div>
-      </div>
 
       {!repos && <p className="px-1 text-sm text-muted">Scan des dépôts Git…</p>}
       {repos && filtered.length === 0 && <p className="px-1 text-sm text-muted">Aucun dépôt Git ne correspond.</p>}
 
-      <div className="space-y-2.5">
-        {filtered.map((r) => (
-          <div key={r.path} className="space-y-2 rounded-xl border border-line bg-raised px-4 py-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-sm font-medium text-ink">{r.name}</span>
-                <span className="shrink-0 rounded-md border border-line bg-bg px-1.5 py-0.5 text-2xs text-ink/85">
-                  {FORGE_LABELS[r.forge]}
-                </span>
-                {r.branch && (
-                  <span className="shrink-0 rounded-md border border-line/70 bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted">
-                    {r.branch}
-                  </span>
+      {filtered.length > 0 && (
+        <div className="atv-liste atv-dpt">
+          {filtered.map((r) => (
+            <div key={r.path} className="atv-rang">
+              <b title={r.path}>{r.name}</b>
+              <span className="atv-dpt-br">{r.branch}</span>
+              <div className="atv-dpt-ou">
+                {r.remotes.length === 0 ? (
+                  <span>{FORGE_LABELS[r.forge]}</span>
+                ) : (
+                  r.remotes.map((rem) => (
+                    <div key={rem.name} className="flex min-w-0 items-center gap-2">
+                      <span className="shrink-0">{FORGE_LABELS[r.forge]}</span>
+                      <span className="truncate font-mono text-[12px]" title={`${rem.name} · ${rem.url}`}>
+                        {rem.url}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void navigator.clipboard?.writeText(rem.url).then(() => set({ notice: "Adresse Git copiée" }))}
+                        className="min-h-6 min-w-10 shrink-0 hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                      >
+                        Copier
+                      </button>
+                    </div>
+                  ))
+                )}
+                <div className="truncate font-mono text-[11px]" title={r.path}>
+                  {r.path}
+                </div>
+              </div>
+              <div className="atv-dpt-ag">
+                {r.agents.length === 0 ? (
+                  <span>Aucun agent</span>
+                ) : (
+                  r.agents.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        set({ sheet: null });
+                        select(a.id);
+                      }}
+                      className={`inline-flex min-h-6 items-center gap-1.5 rounded-md border px-2 py-0.5 text-2xs transition-colors hover:border-muted/50 hover:text-ink pointer-coarse:min-h-11 ${
+                        a.archived ? "border-line/50 bg-bg/40 text-muted" : "border-line bg-surface text-ink/90"
+                      }`}
+                      title={`${a.title} (${NOM[a.provider]})${a.archived ? " · archivé" : ""}`}
+                    >
+                      <Marque service={a.provider} size={10} />
+                      <span className="max-w-[11rem] truncate">{a.title}</span>
+                    </button>
+                  ))
                 )}
               </div>
-              <span className={`shrink-0 rounded-md px-2 py-0.5 text-2xs ${r.dirty > 0 ? "bg-accent/15 text-accent-text" : " text-ok"}`}>
-                {r.dirty > 0 ? pluriel(r.dirty, "modification") : "Tout est enregistré"}
-              </span>
+              <span className={`atv-dpt-etat ${r.dirty > 0 ? "text-accent-text" : "text-ok"}`}>{r.dirty > 0 ? pluriel(r.dirty, "modification") : "Tout est enregistré"}</span>
             </div>
-
-            <p className="truncate font-mono text-2xs text-muted" title={r.path}>
-              {r.path}
-            </p>
-
-            {r.remotes.length > 0 && (
-              <div className="space-y-1">
-                {r.remotes.map((rem) => (
-                  <div key={rem.name} className="flex items-center justify-between gap-2 rounded-lg border border-line/50 bg-bg/50 px-2.5 py-1 text-2xs">
-                    <span className="truncate font-mono text-ink/80">
-                      <span className="text-muted">{rem.name}</span> · {rem.url}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void navigator.clipboard?.writeText(rem.url).then(() => set({ notice: "Adresse Git copiée" }))}
-                      className="min-h-6 min-w-10 shrink-0 text-muted hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-                    >
-                      Copier
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-2xs text-muted">Agents :</span>
-              {r.agents.length === 0 ? (
-                <span className="text-2xs text-muted">aucun</span>
-              ) : (
-                r.agents.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => {
-                      set({ sheet: null });
-                      select(a.id);
-                    }}
-                    className={`inline-flex min-h-6 items-center gap-1.5 rounded-md border px-2 py-0.5 text-2xs transition-colors hover:border-muted/50 hover:text-ink pointer-coarse:min-h-11 ${
-                      a.archived ? "border-line/50 bg-bg/40 text-muted" : "border-line bg-surface text-ink/90"
-                    }`}
-                    title={`${a.title} (${NOM[a.provider]})${a.archived ? " · archivé" : ""}`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${a.provider === "claude" ? "bg-accent" : "bg-live"}`} />
-                    <span className="max-w-[11rem] truncate">{a.title}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1563,10 +1371,10 @@ export function DefautsAgents() {
   const savedModes = Object.entries(modes);
   return (
     <>
-    <Section title="Comportement · Claude + Antigravity">
+    <Section title="Comportement">
       <Row
         label="Vue de transcription par défaut"
-        hint="Comment le fil affiche les outils et la réflexion (Claude + Antigravity)"
+        hint="Comment le fil affiche les outils et la réflexion"
       >
         <Choices<TranscriptView>
           label="Vue de transcription par défaut"
@@ -1582,7 +1390,7 @@ export function DefautsAgents() {
       </Row>
       <Row
         label="Préfixe de branche Git"
-        hint="Préfixe utilisé pour les copies isolées (Claude + Antigravity)"
+        hint="Préfixe utilisé pour les copies isolées"
       >
         <input
           aria-label="Préfixe de branche Git"
@@ -1606,7 +1414,7 @@ export function DefautsAgents() {
       </Row>
       <Row
         label="Suggestions de prompts"
-        hint="Afficher la puce de suite proposée au-dessus de la barre de saisie"
+        hint="La suite proposée au-dessus de la saisie, avec Claude."
       >
         <Toggle
           label="Suggestions de prompts"
@@ -1616,7 +1424,7 @@ export function DefautsAgents() {
       </Row>
       <Row
         label="Résumé et prochaines étapes"
-        hint="Demander un bref récapitulatif et la suite en fin de tâche complexe"
+        hint="Un bref récapitulatif en fin de tâche complexe."
       >
         <Toggle
           label="Résumé et prochaines étapes"
@@ -1626,7 +1434,7 @@ export function DefautsAgents() {
       </Row>
       <Row
         label="Étiqueter les sessions par statut"
-        hint="Afficher l'état (« en cours », « attend ton accord »…) sous le nom dans la barre latérale"
+        hint="L'état écrit sous le nom, dans la barre de gauche."
       >
         <Toggle
           label="Étiqueter les sessions par statut"
@@ -1636,7 +1444,7 @@ export function DefautsAgents() {
       </Row>
       <Row
         label="Ouvrir automatiquement les fichiers modifiés"
-        hint="Afficher dans le panneau latéral une page ou un document dès que l'agent l'écrit"
+        hint="À droite, dès que l'agent les écrit."
       >
         <Toggle
           label="Ouvrir automatiquement les fichiers modifiés"
@@ -1646,10 +1454,10 @@ export function DefautsAgents() {
       </Row>
     </Section>
 
-    <Section title="Développement local · Claude + Antigravity">
+    <Section title="Développement local">
       <Row
         label="Autoriser le mode de contournement des autorisations"
-        hint="Ignore toutes les vérifications d'autorisation (risque élevé — désactivé par défaut)"
+        hint="Risqué : plus aucune vérification. Sans effet sur Antigravity."
       >
         <Toggle
           label="Autoriser le mode de contournement des autorisations"
@@ -1659,7 +1467,7 @@ export function DefautsAgents() {
       </Row>
       <Row
         label="Archiver les sessions inactives"
-        hint="Archive automatiquement les sessions au repos, sauf les épinglées, après la durée choisie"
+        hint="Au repos depuis ce temps, sauf les épinglées."
       >
         <Select
           aria-label="Archiver les sessions inactives"

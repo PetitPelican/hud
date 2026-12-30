@@ -21,6 +21,8 @@ export type AccountProfile = {
   discovered?: boolean;
   /** L'adresse connectée, quand la machine la dit. */
   email?: string;
+  /** Le nom que l'humain lui a donné : c'est lui qu'on montre, court, à côté de chaque agent. */
+  nom?: string;
 };
 
 export type AccountProfilesState = {
@@ -28,6 +30,8 @@ export type AccountProfilesState = {
   profiles: AccountProfile[];
   /** Profils découverts que l'humain a retirés : on ne les remontre pas. */
   hidden?: string[];
+  /** Les noms donnés par l'humain, par compte ; à part, pour valoir aussi pour un compte trouvé sur la machine. */
+  noms?: Record<string, string>;
 };
 
 /** Le compte connecté dans un dossier de configuration Claude Code (lu dans `.claude.json`, jamais de jeton). */
@@ -193,15 +197,26 @@ export class AccountProfileStore {
         typeof parsed.active?.antigravity === "string" && list.some((p) => p.id === parsed.active!.antigravity && p.provider === "antigravity")
           ? parsed.active.antigravity
           : DEFAULT_AGY.id;
-      return { active: { claude: claudeActive, antigravity: agyActive, opencode: DEFAULT_OPENCODE.id }, profiles: list, ...(hidden.length ? { hidden } : {}) };
+      const noms = Object.fromEntries(Object.entries(parsed.noms ?? {}).filter((x): x is [string, string] => typeof x[1] === "string" && x[1].trim() !== ""));
+      const profiles = list.map(({ nom: _, ...p }) => (noms[p.id] ? { ...p, nom: noms[p.id]! } : p));
+      return { active: { claude: claudeActive, antigravity: agyActive, opencode: DEFAULT_OPENCODE.id }, profiles, ...(hidden.length ? { hidden } : {}), ...(Object.keys(noms).length ? { noms } : {}) };
     } catch {
       return this.withDiscovered(fallback);
     }
   }
 
   private writeState(state: AccountProfilesState): void {
-    const toSave: AccountProfilesState = { ...state, profiles: state.profiles.filter((p) => !p.discovered) };
+    const toSave: AccountProfilesState = { ...state, profiles: state.profiles.filter((p) => !p.discovered).map(({ nom: _, ...p }) => p) };
     ecrirePrive(this.file, JSON.stringify(toSave, null, 2) + "\n");
+  }
+
+  /**
+   * De quoi reconnaître une liste réécrite, par ici ou par une autre instance. L'heure seule ne suffit pas : deux
+   * écritures de suite ont la même, et l'ancien nom restait une minute (30/12/2026) ; chaque écriture est un fichier neuf.
+   */
+  ecriture(): string {
+    const s = statSync(this.file, { throwIfNoEntry: false, bigint: true });
+    return s ? `${s.mtimeNs}:${s.ino}` : "";
   }
 
   state(): AccountProfilesState {
@@ -289,6 +304,16 @@ export class AccountProfileStore {
     this.writeState(st);
   }
 
+  /** Le nom que l'humain donne à un compte, le principal compris ; vide, il reprend celui de son adresse. */
+  renommer(id: string, nom: string): AccountProfile {
+    const st = this.lirePourEcrire();
+    if (!st.profiles.some((p) => p.id === id)) throw new Error("compte inconnu");
+    const { [id]: _, ...autres } = st.noms ?? {};
+    const net = nom.replace(/\s+/g, " ").trim().slice(0, 40);
+    this.writeState({ ...st, noms: net ? { ...autres, [id]: net } : autres });
+    return this.get(id)!;
+  }
+
   remove(id: string): boolean {
     if (id === DEFAULT_CLAUDE.id || id === DEFAULT_AGY.id) {
       throw new Error("le compte principal ne peut pas être supprimé");
@@ -297,6 +322,7 @@ export class AccountProfileStore {
     const found = st.profiles.find((p) => p.id === id);
     if (!found) return false;
     st.profiles = st.profiles.filter((p) => p.id !== id);
+    if (st.noms) delete st.noms[id];
     // Un compte découvert sur la machine n'est jamais effacé du disque : on cesse seulement de le montrer.
     if (found.discovered) st.hidden = [...new Set([...(st.hidden ?? []), id])];
     if (st.active[found.provider] === id) {
@@ -317,11 +343,11 @@ export class AccountProfileStore {
 }
 
 /**
- * Le nom court de l'abonnement d'un agent. `dir` : le compte Claude relevé sur lui (« » : celui de la
+ * L'abonnement d'un agent : son compte et son nom court. `dir` : le compte Claude relevé sur lui (« » : celui de la
  * machine) ; sans relevé, le compte actif. Gardé une minute : la liste des agents le demande sans arrêt.
  */
-export function accountNames(store: AccountProfileStore, home: string = homedir(), now: () => number = Date.now) {
-  const kept = new Map<string, { at: number; name: string | undefined }>();
+export function accountsOf(store: AccountProfileStore, home: string = homedir(), now: () => number = Date.now) {
+  const kept = new Map<string, { at: number; ecrit: string; compte: { id: string; nom: string } | undefined }>();
   const real = (p: string) => {
     try {
       return realpathSync(p);
@@ -335,14 +361,15 @@ export function accountNames(store: AccountProfileStore, home: string = homedir(
       provider === "claude" && dir !== undefined
         ? store.state().profiles.find((p) => p.provider === "claude" && real(p.configDir ?? main) === real(dir || main))
         : store.state().profiles.find((p) => p.id === store.activeProfile(provider).id);
-    return profile?.label.split(" · ")[0];
+    return profile && { id: profile.id, nom: profile.nom ?? profile.label.split(" · ")[0]! };
   };
-  return (provider: ProviderId, dir: string | undefined): string | undefined => {
+  return (provider: ProviderId, dir: string | undefined): { id: string; nom: string } | undefined => {
     const key = `${provider}|${dir ?? "?"}`;
     const hit = kept.get(key);
-    if (hit && now() - hit.at < 60_000) return hit.name;
-    const name = read(provider, dir);
-    kept.set(key, { at: now(), name });
-    return name;
+    const ecrit = store.ecriture(); // un compte choisi se voit tout de suite, même choisi par une autre instance
+    if (hit && hit.ecrit === ecrit && now() - hit.at < 60_000) return hit.compte;
+    const compte = read(provider, dir);
+    kept.set(key, { at: now(), ecrit, compte });
+    return compte;
   };
 }

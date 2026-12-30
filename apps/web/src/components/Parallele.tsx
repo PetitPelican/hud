@@ -41,7 +41,7 @@ export function LigneBarre({ repere, nom, dessous, ton, mesure, onClick, title, 
           <span className="block truncate">{nom}</span>
           {dessous !== undefined && <span className={`block truncate text-xs leading-[17px] ${ton === "bad" ? "text-bad" : ton === "accent" ? "text-accent-text" : "text-muted"}`}>{dessous}</span>}
         </span>
-        {mesure !== undefined && <span className={`shrink-0 text-xs text-muted tabular-nums ${children ? "sm:group-focus-within:hidden sm:group-hover:hidden" : ""}`}>{mesure}</span>}
+        {mesure !== undefined && <span className="shrink-0 text-xs text-muted tabular-nums">{mesure}</span>}
       </button>
       {children}
     </div>
@@ -94,7 +94,7 @@ export function EnParallele({ tl, cwd }: { tl: Timeline; cwd: string }) {
       onClick={() => voir(x.id)}
     >
       {x.arretable && (
-        <button type="button" onClick={() => voir(x.id, true)} title={`Arrêter seulement ${x.nom}`} aria-label={`Arrêter seulement ${x.nom}`} className={`mr-1.5 hidden h-7 w-7 shrink-0 place-items-center rounded-[7px] text-muted hover:bg-sel hover:text-bad sm:group-focus-within:grid sm:group-hover:grid ${FOCUS}`}>
+        <button type="button" onClick={() => voir(x.id, true)} title={`Arrêter seulement ${x.nom}`} aria-label={`Arrêter seulement ${x.nom}`} className={`-ml-1 mr-1.5 grid h-7 w-7 shrink-0 place-items-center rounded-[7px] text-muted hover:bg-sel hover:text-bad max-sm:mr-0 max-sm:h-11 max-sm:w-11 ${FOCUS}`}>
           <span className="h-2.5 w-2.5 rounded-[2px] bg-current" aria-hidden />
         </button>
       )}
@@ -182,6 +182,12 @@ export function DetailParallele({ vu, session, arret }: { vu: { agent?: SousAgen
   const x = lignesParallele({ agents: agent ? [{ ...agent, efface: undefined }] : [], commandes: commande ? [{ ...commande, efface: undefined }] : [] }, session.cwd)[0]!;
   const now = useHeure(x.fin === null);
   const [envoye, setEnvoye] = useState(false);
+  // Toujours au travail après coup : l'arrêt n'a pas pris (le service a dit pourquoi), on peut le redemander.
+  useEffect(() => {
+    if (!envoye) return;
+    const t = setTimeout(() => setEnvoye(false), 10_000);
+    return () => clearTimeout(t);
+  }, [envoye]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;

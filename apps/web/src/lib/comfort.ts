@@ -87,6 +87,9 @@ function block(it: Item, agent: string): string | null {
     }
     case "error":
       return quote("Erreur : " + it.message);
+    case "avis":
+      // Ce que HUD a joint au message au-dessus, tel que l'agent l'a lu.
+      return it.text.split("\n").filter((l) => l.startsWith("Validé : ")).map((l) => `- ${l}`).join("\n");
     case "harnais":
       return `*(${{ en_cours: "Mise en place du harnais", pose: "Harnais posé", en_place: "Harnais en place", echec: "Le harnais n'a pas pu être mis en place" }[it.etat]})*`;
     case "vidage":

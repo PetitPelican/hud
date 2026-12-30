@@ -200,3 +200,13 @@ test("pendant un tour hors de HUD, le message de l'humain n'attend pas la questi
   await until(of("question_resolved"));
   await until((e) => e.type === "message_unqueued" && (e.payload as any).reason === "sent", 3000);
 });
+
+test("un avis de service de l'agent est un avis au fil, jamais l'aperçu de la session", async () => {
+  mgr = manager({ questionDeferMs: 60, outsideTurnIdleMs: 60_000 });
+  const s = await mgr.create({ provider: "claude", cwd: dir });
+  await mgr.prompt(s.id, "avis de service");
+  await until(of("turn_complete"));
+  const avis = (await until(of("history"))) as any;
+  assert.deepEqual(avis.payload, { role: "notice", text: "<avis-agent>Remote Control connected\nContinue ailleurs</avis-agent>" });
+  assert.doesNotMatch(mgr.get(s.id)!.preview ?? "", /Remote Control/);
+});

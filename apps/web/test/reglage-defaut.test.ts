@@ -13,8 +13,9 @@ afterEach(() => {
   globalThis.fetch = vrai;
 });
 
+const vide = { modele: null, effort: null, sousModele: null, sousEffort: null, autorisations: null };
 const etat = {
-  reglages: { defaut: { modele: null, effort: null, plafond: 300000, autocompact: true, inactivite: 50 }, roles: {}, sousAgents: {}, agents: {} },
+  reglages: { nouveaux: null, moteurs: { claude: vide, antigravity: vide, opencode: vide }, tous: { plafond: 300000, autocompact: true, inactivite: 50 }, roles: {}, agents: {} },
   enService: { claude: { modele: { id: "opus", name: "Opus" } } },
   catalogue: {
     claude: {
@@ -26,7 +27,7 @@ const etat = {
   agents: [],
 } as unknown as ReglagesEtat;
 
-test("les valeurs se disent en clair, et un défaut jamais touché montre celui en service", () => {
+test("les valeurs se disent en clair, et un moteur jamais touché montre le modèle en service", () => {
   assert.deepEqual([ditJetons(null), ditJetons(250_000), ditJetons(1_000_000)], ["Maximum", "250 k", "1 M"]);
   assert.deepEqual([ditInactivite(null), ditInactivite(50), ditInactivite(120)], ["Jamais", "50 min", "2 h"]);
   assert.deepEqual(modeleParDefaut(etat, "claude"), { service: "claude", id: "opus" });
@@ -86,7 +87,7 @@ test("un geste qui lève des choix faits à la main se dit et s'annule tel quel 
   const annulation = { conversations: [] };
   const recus: [string, string, unknown][] = [];
   const repond: Record<string, unknown> = {
-    "PUT /api/reglages": { ...etat, levees: 2, annulation },
+    "PUT /api/reglages/moteurs": { ...etat, levees: 2, annulation },
     "POST /api/reglages/suivre": { etat, suivies: 1, annulation },
   };
   globalThis.fetch = async (u, i) => {
@@ -96,7 +97,7 @@ test("un geste qui lève des choix faits à la main se dit et s'annule tel quel 
   await useReglages.getState().changer({ agents: { a: { effort: "low" } } });
   assert.match(useReglages.getState().fait!.detail, /même dans les conversations/);
   await useReglages.getState().annuler();
-  assert.deepEqual(recus.at(-1), ["PUT", "/api/reglages", annulation]);
+  assert.deepEqual(recus.at(-1), ["PUT", "/api/reglages/moteurs", annulation]);
   assert.equal(useReglages.getState().fait, null, "annuler ne propose pas d'annuler l'annulation");
   await useReglages.getState().suivre();
   assert.equal(useReglages.getState().fait!.texte, "1 conversation suit le réglage");

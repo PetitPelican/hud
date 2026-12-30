@@ -1,8 +1,10 @@
 // Le menu « … » de l'app Claude : un petit bouton, une liste de gestes. Un geste
 // qui ne se défait pas (supprimer) demande un second clic, dit en clair.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { clicDehors } from "../lib/clic-dehors.ts";
 import { AIR, placeMenu, placeSousMenu } from "../lib/place-menu.ts";
-import { M, Trait } from "./Pictos.tsx";
+import { suivreBouton } from "../lib/suit-bouton.ts";
+import { D, M, Trait } from "./Pictos.tsx";
 
 export type MenuItem = {
   label: string;
@@ -21,6 +23,12 @@ export type MenuItem = {
   detail?: string;
   /** Sous-menu latéral (s'ouvre au survol ou au clic avec une flèche ›). */
   submenu?: MenuItem[];
+  /** Dans un sous-menu : le choix en place, coché. */
+  coche?: boolean;
+  /** Dans un sous-menu : un trait sous la ligne. */
+  separe?: boolean;
+  /** Une phrase au pied du sous-menu. */
+  pied?: string;
   /** Action de création inline en bas du sous-menu (ex. « + Nouvelle section »). */
   createAction?: {
     label: string;
@@ -96,8 +104,8 @@ function Sous({ it, label, creating, setCreating, draft, setDraft, finir }: { it
   return (
     <SousListe ligne={label} label={it.label} className="min-w-48">
       {rows.map((sub) => (
+        <Fragment key={sub.label}>
         <button
-          key={sub.label}
           type="button"
           role="menuitem"
           onClick={(e) => {
@@ -107,9 +115,21 @@ function Sous({ it, label, creating, setCreating, draft, setDraft, finir }: { it
           className={`${LIGNE} rounded-md py-1.5 pr-3 text-sm pointer-coarse:min-h-11 ${sub.danger ? "text-bad" : ""}`}
         >
           {icones && <Icone nom={sub.icone} danger={sub.danger} />}
-          <Nom>{sub.label}</Nom>
+          {sub.detail ? (
+            <span className="min-w-0 flex-1">
+              <Nom className="block">{sub.label}</Nom>
+              <span className="block text-xs text-muted [overflow-wrap:anywhere]">{sub.detail}</span>
+            </span>
+          ) : (
+            <Nom>{sub.label}</Nom>
+          )}
+          {sub.coche && <Trait d={D.ok} trait={2.1} className="text-live" />}
+          {sub.coche && <span className="sr-only">, choisi</span>}
         </button>
+        {sub.separe && <div className="mx-2 my-1 border-t border-line/70" />}
+        </Fragment>
       ))}
+      {it.pied && <p className="max-w-64 px-2.5 pt-1.5 pb-1 text-xs text-muted">{it.pied}</p>}
       {it.createAction && (
         <div className={rows.length > 0 ? "mt-1 border-t border-line/70 pt-1" : ""}>
           {creating ? (
@@ -157,9 +177,9 @@ function Sous({ it, label, creating, setCreating, draft, setDraft, finir }: { it
 
 /**
  * Le menu s'ouvre en position fixe, sous le bouton (au-dessus s'il manque de
- * place en bas) : la liste défilante qui le porte ne le coupe pas.
+ * place en bas) : la liste défilante qui le porte ne le coupe pas. `bouton` : un autre dessin que les trois points.
  */
-export function MoreMenu({ items, label, className = "" }: { items: MenuItem[]; label: string; className?: string }) {
+export function MoreMenu({ items, label, className = "", bouton }: { items: MenuItem[]; label: string; className?: string; bouton?: ReactNode }) {
   const [at, setAt] = useState(false);
   const [armed, setArmed] = useState<number | null>(null);
   const [subOpen, setSubOpen] = useState<number | null>(null);
@@ -187,10 +207,7 @@ export function MoreMenu({ items, label, className = "" }: { items: MenuItem[]; 
   }, [at, armed, items.length]);
   useEffect(() => {
     if (!at) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!list.current?.contains(t) && !btn.current?.contains(t)) close();
-    };
+    const dehors = clicDehors(() => [list.current, btn.current], close);
     // Au clavier comme un menu : flèches, Début, Fin ; Échap le ferme et rend la main au bouton, Tab le ferme et passe.
     const onKey = (e: KeyboardEvent) => {
       if (document.activeElement instanceof HTMLInputElement) {
@@ -216,20 +233,16 @@ export function MoreMenu({ items, label, className = "" }: { items: MenuItem[]; 
       else if (e.key === "Home") go(0);
       else if (e.key === "End") go(-1);
     };
-    // La liste qui porte le bouton défile : le menu, posé en position fixe, ne la suivrait pas.
-    const onScroll = (e: Event) => {
-      if (!list.current?.contains(e.target as Node)) close();
-    };
-    window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", close);
-    window.addEventListener("scroll", onScroll, true);
+    // La liste qui porte le bouton défile : le menu, posé en position fixe, ne la suivrait pas.
+    const lacher = suivreBouton(() => btn.current, close);
     list.current?.querySelector("button")?.focus();
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      dehors();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", onScroll, true);
+      lacher();
     };
   }, [at]);
   const icones = items.some((it) => it.icone);
@@ -249,11 +262,13 @@ export function MoreMenu({ items, label, className = "" }: { items: MenuItem[]; 
         aria-expanded={at}
         className={`place-items-center rounded-md text-muted hover:bg-hover hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11 ${className}`}
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-          <circle cx="3.5" cy="8" r="1.2" fill="currentColor" />
-          <circle cx="8" cy="8" r="1.2" fill="currentColor" />
-          <circle cx="12.5" cy="8" r="1.2" fill="currentColor" />
-        </svg>
+        {bouton ?? (
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+            <circle cx="3.5" cy="8" r="1.2" fill="currentColor" />
+            <circle cx="8" cy="8" r="1.2" fill="currentColor" />
+            <circle cx="12.5" cy="8" r="1.2" fill="currentColor" />
+          </svg>
+        )}
       </button>
       {at && (
         <div ref={list} role="menu" aria-label={label} className={`fixed z-50 min-w-44 ${LISTE} shadow-lg`}>

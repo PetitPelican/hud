@@ -331,8 +331,8 @@ export async function jouer(hud: Hud, nom: string, taille: Taille, fait: (p: Pag
 }
 
 /** Une session neuve dans ce dossier, créée comme le fait l'écran ; rend son adresse. */
-export async function session(hud: Hud, cwd: string): Promise<string> {
-  const r = await fetch(hud.base + "/api/sessions", { method: "POST", headers: { authorization: "Bearer " + JETON, "content-type": "application/json" }, body: JSON.stringify({ provider: "claude", cwd }) });
+export async function session(hud: Hud, cwd: string, provider = "claude"): Promise<string> {
+  const r = await fetch(hud.base + "/api/sessions", { method: "POST", headers: { authorization: "Bearer " + JETON, "content-type": "application/json" }, body: JSON.stringify({ provider, cwd }) });
   const s = (await r.json()) as { id?: string; error?: string };
   if (!s.id) throw new Error(`session refusée (${r.status}) : ${s.error}`);
   return `${hud.base}/?session=${s.id}`;

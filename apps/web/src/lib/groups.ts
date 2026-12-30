@@ -7,7 +7,7 @@
 // L'ordre est alphabétique par défaut, pour que les lignes ne bougent pas quand un agent
 // travaille ; le menu de rangement le change (date, état, sens).
 import type { Project, SessionSummary } from "../../../../packages/protocol/src/index.ts";
-import { etatListe } from "./etat.ts";
+import { auTravail, etatListe } from "./etat.ts";
 
 /** `depth` : rangée sous sa session mère (0 à la racine de sa section). */
 export type Row = { s: SessionSummary; label: string; depth?: number };
@@ -22,7 +22,7 @@ export type Rangement = {
   group: "dossier" | "date" | "statut" | "aucun";
   sort: "maj" | "creation" | "nom" | "manuel";
   dir: "desc" | "asc";
-  /** La seconde ligne sous le nom : ce que la session attend, son titre, son dernier message. */
+  /** La seconde ligne sous le nom : l'état de la session, et son titre si une autre porte le même nom. Le compte, lui, reste toujours. */
   meta: boolean;
   /** Les sessions lancées par une autre session. */
   launched: boolean;
@@ -124,7 +124,7 @@ const DATES = ["Aujourd'hui", "Hier", "7 derniers jours", "30 derniers jours", "
 /** Le groupe d'un état : ce qui t'attend d'abord, puis ce qui travaille, ce qui a échoué, le repos. */
 export function statusGroup(s: SessionSummary): string {
   if (waits(s)) return "T'attend";
-  if (etatListe(s) === "running") return "En cours";
+  if (auTravail(s)) return "En cours";
   if (s.status === "error") return "Erreur";
   return "Au repos";
 }
@@ -156,6 +156,28 @@ export const rowLabel = (s: SessionSummary, projects: Project[]): string => {
   if (s.title && s.title !== "Nouvelle session" && s.title.toLowerCase() === folder.toLowerCase()) return s.title;
   return folder;
 };
+
+/** Les noms que plusieurs lignes portent : elles seules ont besoin de leur titre pour se distinguer. */
+export function nomsPartages(sessions: SessionSummary[], projects: Project[]): Set<string> {
+  const vus = new Set<string>();
+  const doubles = new Set<string>();
+  for (const s of sessions) {
+    const nom = rowLabel(s, projects);
+    if (vus.has(nom)) doubles.add(nom);
+    vus.add(nom);
+  }
+  return doubles;
+}
+
+/**
+ * Sous le nom d'un agent, à côté de son compte : un état qui apprend quelque chose, et le titre entre homonymes. Jamais
+ * le début d'un message (l'humain, 30/12/2026 : « ça fait surchargé »). Au travail, les trois points le disent déjà.
+ * `muet` : son poste ne répond plus, ce qu'on dit à la place de l'état.
+ */
+export function sousNom(s: Pick<SessionSummary, "status" | "title">, o: { label: string; partage: boolean; etats: Record<string, string>; ligne?: string | null; muet?: string }): { etat: string; titre: string } {
+  const etat = o.muet ?? ((s.status === "running" ? "" : o.etats[s.status]) || o.ligne || "");
+  return { etat, titre: o.partage && s.title !== o.label ? s.title : "" };
+}
 
 const fr = (a: string, b: string) => a.localeCompare(b, "fr", { sensitivity: "base", numeric: true });
 
@@ -195,7 +217,7 @@ export function sectionRows(sessions: SessionSummary[], sectionId: string, r: Pi
 /** Ce qu'une section repliée laisse voir : quelqu'un y attend, ou y travaille. */
 export function rowsState(rows: Row[]): "waiting" | "running" | "idle" {
   if (rows.some((r) => waits(r.s))) return "waiting";
-  if (rows.some((r) => etatListe(r.s) === "running")) return "running";
+  if (rows.some((r) => auTravail(r.s))) return "running";
   return "idle";
 }
 
@@ -217,7 +239,8 @@ export function groupSessions(sessions: SessionSummary[], projects: Project[], r
   for (const s of here) {
     // Une session en copie isolée se range avec son dépôt d'origine, pas avec le dossier de sa copie.
     const where = place(s.worktree?.origin ?? s.cwd, projects);
-    labels.set(s.id, where.label);
+    // Le nom choisi par l'humain d'abord, comme dans les épinglés et « À suivre ».
+    labels.set(s.id, rowLabel(s, projects));
     own.set(s.id, r.group === "dossier" ? where.group : r.group === "date" ? dateGroup(r.sort === "creation" ? s.createdAt : s.updatedAt, now) : r.group === "statut" ? statusGroup(s) : "");
   }
   // Une fille se range sous sa mère, même d'un autre dossier ou d'un autre agent : on prend le groupe de son aïeule la plus haute ici.
@@ -312,15 +335,15 @@ export function archivedRows(sessions: SessionSummary[], projects: Project[]): R
 /** Ce qu'un groupe replié doit quand même laisser voir : quelqu'un y attend l'humain, ou y travaille. */
 export function groupState(g: Group): "waiting" | "running" | "idle" {
   if (g.rows.some((r) => waits(r.s))) return "waiting";
-  if (g.rows.some((r) => etatListe(r.s) === "running")) return "running";
+  if (g.rows.some((r) => auTravail(r.s))) return "running";
   return "idle";
 }
 
 /** Pastille d'état devant un agent dans la barre latérale (façon Claude) : rien au repos déjà lu. */
 export type SessionDot = "waiting" | "running" | "done" | "error" | null;
-export function sessionDot(s: Pick<SessionSummary, "status" | "compactage">, fresh: boolean): SessionDot {
+export function sessionDot(s: Pick<SessionSummary, "status" | "compactage" | "sousAgents">, fresh: boolean): SessionDot {
   if (s.status === "waiting_question" || s.status === "waiting_permission") return "waiting";
-  if (etatListe(s) === "running") return "running";
+  if (auTravail(s)) return "running";
   if (s.status === "error") return "error";
   if (fresh) return "done";
   return null;
@@ -328,7 +351,7 @@ export function sessionDot(s: Pick<SessionSummary, "status" | "compactage">, fre
 
 /** Le signe devant le nom d'un agent : un seul à la fois. Ce qui tourne en fond ne se montre que si rien d'autre n'est à dire. */
 export type Signe = Exclude<SessionDot, null> | "task" | "serve" | null;
-export function signeAgent(s: Pick<SessionSummary, "status" | "tasks" | "compactage">, fresh: boolean): Signe {
+export function signeAgent(s: Pick<SessionSummary, "status" | "tasks" | "compactage" | "sousAgents">, fresh: boolean): Signe {
   const etat = sessionDot(s, fresh);
   if (etat) return etat;
   if (!s.tasks?.length) return null;

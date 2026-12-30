@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AccountProfileStore, accountNames, discoverClaudeConfigDirs, mainClaudeAccount } from "../src/accountProfiles.ts";
+import { AccountProfileStore, accountsOf, discoverClaudeConfigDirs, mainClaudeAccount } from "../src/accountProfiles.ts";
 
 const compte = (dir: string, email: string, org: string | null) => {
   mkdirSync(dir, { recursive: true });
@@ -61,10 +61,44 @@ test("l'abonnement d'un agent se nomme d'après son compte relevé, sinon d'apr�
   const pro = join(home, ".claude-pro");
   mkdirSync(pro, { recursive: true });
   const store = new AccountProfileStore(join(home, "donnees"), () => [{ id: "claude-pro", provider: "claude", label: "Équipe · quelqu'un", configDir: pro, agyAccount: null, createdAt: 0, discovered: true }], () => ({ label: "Perso · quelqu'un", email: "quelqu'un" }));
-  const nom = accountNames(store, home);
+  const compte = accountsOf(store, home);
+  const nom = (...a: Parameters<typeof compte>) => compte(...a)?.nom;
   assert.equal(nom("claude", pro), "Équipe");
   assert.equal(nom("claude", ""), "Perso");
   assert.equal(nom("claude", undefined), "Perso");
   assert.equal(nom("claude", join(home, ".claude-inconnu")), undefined);
   rmSync(home, { recursive: true, force: true });
+});
+
+test("le nom donné à un compte suit ses agents, vaut aussi pour le principal et pour un compte trouvé, et s'efface", () => {
+  const home = mkdtempSync(join(tmpdir(), "hud-noms-"));
+  try {
+    const pro = join(home, ".claude-pro");
+    compte(home, "un@exemple.fr", null);
+    compte(pro, "deux@exemple.fr", "Atelier");
+    const neuf = () => new AccountProfileStore(home, () => discoverClaudeConfigDirs(home), () => mainClaudeAccount(home));
+    const store = neuf();
+    const trouve = store.state().profiles.find((p) => p.configDir === pro)!.id;
+    const nom = accountsOf(store, home);
+    assert.equal(nom("claude", pro)!.nom, "Atelier");
+    store.renommer(trouve, "  Bureau ");
+    store.renommer("claude-default", "Maison");
+    assert.deepEqual([nom("claude", pro)!.nom, nom("claude", "")!.nom], ["Bureau", "Maison"]);
+    // Coup sur coup, dans la même milliseconde : le dernier nom est toujours celui qu'on lit.
+    for (let i = 0; i < 100; i++) {
+      store.renommer(trouve, "B" + i);
+      nom("claude", "");
+      store.renommer("claude-default", "M" + i);
+      assert.equal(nom("claude", "")!.nom, "M" + i);
+    }
+    store.renommer(trouve, "Bureau");
+    // Gardé d'une fois sur l'autre, et l'adresse reste lisible.
+    const relu = neuf().state().profiles.find((p) => p.id === trouve)!;
+    assert.deepEqual([relu.nom, relu.email], ["Bureau", "deux@exemple.fr"]);
+    neuf().renommer(trouve, "");
+    assert.equal(neuf().state().profiles.find((p) => p.id === trouve)!.nom, undefined);
+    assert.throws(() => store.renommer("inconnu", "x"), /compte inconnu/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

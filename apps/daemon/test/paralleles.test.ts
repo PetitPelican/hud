@@ -1,7 +1,7 @@
 // Ce qu'une session mène en parallèle de son fil : ses sous-agents et ses commandes en arrière-plan. Les formes sont
 // celles du vrai connecteur de Claude (0.120.1, relevé du 29/12/2026), rejouées par le faux agent.
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -180,6 +180,49 @@ test("une commande en arrière-plan : son départ, puis sa fin lue dans le journ
     assert.equal(events.filter((e) => e.type === "background_command").length, 2);
   }));
 
+const fondEn = (state: string) => (e: NormalizedEvent) => e.type === "background_command" && (e.payload as any).state === state;
+
+test("une commande en arrière-plan s'arrête seule, à la demande de l'humain ; son agent continue", () =>
+  avec(async ({ m, id, events, until }) => {
+    await m.prompt(id, "fond suivi");
+    await until(repos);
+    const c = (await until(fondEn("running"))).payload as any;
+    assert.deepEqual([c.id, c.title, c.command, c.suivie, c.arretable], ["bfond1", "Lance le serveur", "npm run dev", true, true]);
+    await m.cancelSubagent(id, "bfond1");
+    const fin = events.findLast((e) => e.type === "background_command")!.payload as any;
+    assert.deepEqual([fin.state, fin.parToi], ["cancelled", true]);
+    Payloads.background_command.parse(fin);
+    assert.equal(m.get(id)!.tasks, undefined);
+    assert.ok(!events.some((e) => JSON.stringify(e.payload).includes("Task stopped by user")), "l'accusé anglais n'entre pas au fil");
+    assert.throws(() => m.cancelSubagent(id, "bfond1"), /ne travaille plus/);
+    await m.prompt(id, "bonjour");
+  }));
+
+test("éteindre un agent arrête d'abord ses commandes de fond ; une qui refuse n'empêche pas de l'éteindre", async () => {
+  for (const [demande, attendus] of [["fond suivi", ["bfond1"]], ["fond suivi sourd", ["bfond1"]], ["bonjour", []]] as const) {
+    const trace = join(dir, `arrets-${demande.replaceAll(" ", "-")}`);
+    writeFileSync(trace, "");
+    await avec(
+      async ({ m, id, until }) => {
+        await m.prompt(id, demande);
+        await until(repos);
+        await m.shutdown();
+        assert.deepEqual(readFileSync(trace, "utf8").split("\n").filter(Boolean), attendus);
+      },
+      { env: { FAKE_ARRETS: trace } },
+    );
+  }
+});
+
+test("un arrêt que l'agent refuse se dit, et la commande reste au travail", () =>
+  avec(async ({ m, id, events, until }) => {
+    await m.prompt(id, "fond suivi sourd");
+    await until(repos);
+    await assert.rejects(async () => m.cancelSubagent(id, "bfond1"), /n'a pas pu être arrêtée : .*arrêt impossible/);
+    const reste = events.findLast((e) => e.type === "background_command")!.payload as any;
+    assert.deepEqual([reste.state, reste.arretable], ["running", true]);
+  }));
+
 test("sans journal à lire, HUD ne prétend pas suivre la commande", () =>
   avec(async ({ m, id, until }) => {
     await m.prompt(id, "fond");
@@ -229,6 +272,24 @@ const machine = () => {
   return { p: new Paralleles((type, payload) => dits.push({ type, payload }), () => {}), dits };
 };
 const vie = (id: string, state: object, title?: string) => ({ sessionUpdate: "subagent_update", sessionId: id, ...(title ? { title } : {}), state });
+
+test("les tâches que le connecteur suit : une surveillance sans commande connue, un échec et son code, jamais un tour", () => {
+  const { p, dits } = machine();
+  const nee = (id: string, taskType: string) => p.prendre("M", { sessionUpdate: "async_task_spawned", asyncTaskId: id, name: "Surveille " + id, taskType, canStop: true });
+  assert.ok(nee("t", "turn"));
+  assert.equal(dits.length, 0);
+  nee("m", "monitor");
+  p.prendre("M", { sessionUpdate: "async_task_progress", asyncTaskId: "m", outputFilePath: "/x/m.output" });
+  assert.deepEqual(p.commandes().map((c) => [c.id, c.title, c.arretable, c.sortie]), [["m", "Surveille m", true, "/x/m.output"]]);
+  // La fin arrive deux fois : le connecteur sans code, puis le journal avec le sien.
+  p.prendre("M", { sessionUpdate: "async_task_state_update", asyncTaskId: "m", state: "failed" });
+  p.commandeFinie("m", "failed", 3);
+  p.commandeFinie("m", "done", 0);
+  assert.deepEqual([dits.at(-1)!.payload.state, dits.at(-1)!.payload.code], ["failed", 3]);
+  nee("w", "workflow");
+  p.prendre("M", { sessionUpdate: "async_task_state_update", asyncTaskId: "w", state: "stopped" });
+  assert.equal(dits.at(-1)!.payload.parToi, undefined, "l'agent l'a arrêtée, pas l'humain");
+});
 
 test("un sous-agent peut en lancer un autre, se remettre au travail, et disparaître sans raison dite", () => {
   const { p, dits } = machine();

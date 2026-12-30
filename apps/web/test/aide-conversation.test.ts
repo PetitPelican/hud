@@ -49,7 +49,7 @@ test("un service qui ne répond pas ou refuse : une panne dite, jamais une répo
   const coupe = creerConversation(async () => Promise.reject(new Error("coupé")), null);
   await coupe.getState().dire("un");
   assert.equal(coupe.getState().courante.panne?.code, "panne");
-  assert.equal(coupe.getState().courante.panne!.message, "Le service ne répond pas. Le guide reste lisible.", "la cause technique reste au journal");
+  assert.equal(coupe.getState().courante.panne!.message, "Le service ne répond pas. Ta question est gardée.", "la cause technique reste au journal");
   assert.equal(coupe.getState().courante.attente, false);
   assert.equal(coupe.getState().courante.fil.length, 1);
   const epuise = creerConversation(async () => ({ ok: false, code: "epuise", message: "plus de forfait" }), null);

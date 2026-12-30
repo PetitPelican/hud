@@ -10,6 +10,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, r
 import { open } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { separerAvis } from "../../../packages/protocol/src/avis.ts";
 import { noticeTag, Question, type QuestionAnswer, type SessionStatus } from "../../../packages/protocol/src/index.ts";
 import { discoverClaudeConfigDirs } from "./accountProfiles.ts";
 import { extractClaudeText, findTranscriptFile, readTranscriptTail } from "./claudeapp.ts";
@@ -233,9 +234,12 @@ export function readLine(line: string): Ligne | null {
   // Un message de l'humain écrit pendant que l'agent travaille se note à part, quand l'agent le lit.
   const a = e?.type === "attachment" ? e.attachment : null;
   if (a?.type === "queued_command" && a.commandMode === "prompt" && a.origin?.kind === "human" && e.isSidechain !== true) {
-    const text = ecrit(a.prompt);
+    const { avis, reste: text } = separerAvis(ecrit(a.prompt) ?? "");
     const at = Date.parse(a.timestamp ?? e.timestamp);
-    return text && noticeTag(text) === null ? { at: Number.isFinite(at) ? at : 0, drafts: [{ type: "user_message", payload: { text } }] } : null;
+    if (!text || noticeTag(text) !== null) return null;
+    const drafts: Draft[] = [{ type: "user_message", payload: { text } }];
+    if (avis) drafts.push({ type: "history", payload: { role: "notice", text: avis } });
+    return { at: Number.isFinite(at) ? at : 0, drafts };
   }
   if ((e?.type !== "user" && e?.type !== "assistant") || e.isMeta === true || e.isSidechain === true || e.isCompactSummary === true) return null;
   const at = Date.parse(e.timestamp);
@@ -246,7 +250,7 @@ export function readLine(line: string): Ligne | null {
     for (const b of blocks) {
       // Claude Code écrit ses propres pannes (limite du forfait, API) comme une réponse : ce sont des erreurs.
       if (b?.type === "text" && e.isApiErrorMessage === true) drafts.push({ type: "error", payload: { message: b.text } });
-      else if (b?.type === "text") drafts.push(...fromUpdate({ sessionUpdate: "agent_message_chunk", content: b }));
+      else if (b?.type === "text") drafts.push(...fromUpdate({ sessionUpdate: "agent_message_chunk", content: b, messageId: e.message?.id ?? e.uuid }));
       else if (b?.type === "thinking" && b.thinking) drafts.push(...fromUpdate({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: b.thinking } }));
       else if (b?.type === "tool_use") drafts.push(...fromUpdate(geste(b)));
     }
@@ -256,10 +260,11 @@ export function readLine(line: string): Ligne | null {
         const output = extractClaudeText(b.content);
         drafts.push(...fromUpdate({ sessionUpdate: "tool_call_update", toolCallId: b.tool_use_id, status: b.is_error ? "failed" : "completed", ...(output ? { rawOutput: output } : {}) }));
       }
-    const text = ecrit(content);
+    const { avis, reste: text } = separerAvis(ecrit(content) ?? "");
     const tag = text ? noticeTag(text) : "silent";
     if (tag === null) drafts.push({ type: "user_message", payload: { text } });
     else if (tag !== "silent") drafts.push({ type: "history", payload: { role: "notice", text } });
+    if (avis) drafts.push({ type: "history", payload: { role: "notice", text: avis } });
   }
   if (!drafts.length) return null;
   return { at: Number.isFinite(at) ? at : 0, drafts };

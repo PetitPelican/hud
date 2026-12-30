@@ -36,7 +36,7 @@ export const texteDemande = (p: Pick<Permission, "title" | "detail" | "descripti
 export function nomEcran(e: Ecran, session: string | null): string {
   if (e === "atelier") return "Dans l'Atelier";
   if (e === "reglages") return "Dans les Réglages";
-  if (e === "vide") return "Aucune conversation ouverte";
+  if (e === "vide") return "Pour commencer";
   return session ? `Dans la conversation avec ${session}` : "Dans une conversation";
 }
 

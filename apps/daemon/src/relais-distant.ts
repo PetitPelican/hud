@@ -10,7 +10,7 @@ import { previewPolicy } from "./files.ts";
 import { cfHeaders, hostWsUrl, type HostStore, type RemoteHostSecret } from "./hosts.ts";
 import { AccesReseau, agentMandataire, ErreurReseau } from "./reseau-acces.ts";
 import type { ReseauPrive } from "./reseau-prive.ts";
-import type { CausePoste } from "../../../packages/protocol/src/reseau.ts";
+import { JETON_REFUSE, type CausePoste } from "../../../packages/protocol/src/reseau.ts";
 
 /** Les familles de routes que l'écran demande à un poste distant (le premier morceau après « /api/ »). */
 const RELAYEES = new Set([
@@ -77,8 +77,6 @@ export class RefusPoste extends Error {
   }
 }
 export const causeDe = (e: unknown): CausePoste => (e instanceof RefusPoste ? e.code : e instanceof ErreurReseau ? e.cause_reseau : "injoignable");
-/** Le fil d'un poste qui refuse son jeton se ferme avec ce code : inutile de réessayer, il faut un autre jeton. */
-export const JETON_REFUSE = 4403;
 
 /**
  * Une réponse qui n'est pas de HUD. Un accès protégé renvoie vers sa page de connexion ou refuse par la sienne ;
@@ -160,12 +158,12 @@ export class ConnexionsDistantes {
     }
   }
 
-  /** Ouvre le poste ; « non publié » à une adresse avec un port, on le cherche à son adresse publiée, et elle est gardée. */
+  /** Ouvre le poste ; « non publié » ou muet à une adresse avec un port, on le cherche à son adresse publiée, et elle est gardée. */
   private async ouvrir(h: RemoteHostSecret): Promise<Ouverte> {
     try {
       return { cle: await this.connecter(h), url: h.url };
     } catch (e) {
-      const url = causeDe(e) === "non-publie" ? await this.acces.adressePubliee(h) : null;
+      const url = ["non-publie", "muet"].includes(causeDe(e)) ? await this.acces.adressePubliee(h) : null;
       if (!url) throw e;
       const cle = await this.connecter({ ...h, url });
       // La connexion est bonne : une liste de postes illisible ne la rend pas « injoignable », l'adresse sera recherchée.

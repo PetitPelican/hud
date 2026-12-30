@@ -1,5 +1,6 @@
 // La barre de saisie flottante, et au-dessus d'elle la carte d'approbation.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useClicDehors } from "../lib/clic-dehors.ts";
 import { completeCommand, matchCommands, shortDescription, slashQuery } from "../lib/commands.ts";
 import { envoiClavier, modeKey } from "../lib/comfort.ts";
 import { enRoute } from "../lib/prevision.ts";
@@ -766,6 +767,8 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
   const shown = useMemo(() => (asked === null ? [] : stillMatching(paths, asked)), [paths, asked]);
   const citing = mention !== null && shown.length > 0 && !shut;
   const menu = (found.length > 0 && !shut) || citing;
+  const bas = useRef<HTMLDivElement>(null);
+  useClicDehors(menu, () => [bas.current], () => setShut(true));
   const count = citing ? shown.length : found.length;
   const take = (i: number) => {
     if (citing) {
@@ -847,7 +850,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
     // son côté, faisaient sortir le haut de la question de l'écran, sans défilement possible (demandé le 28/12). La
     // question, les autorisations et la file se partagent la place et défilent chacune ; la saisie, elle, ne cède rien.
     <div className="flex max-h-[85%] shrink-0 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col gap-2 [&>*]:shrink-0">
+      <div ref={bas} className="mx-auto flex min-h-0 w-full max-w-3xl flex-col gap-2 [&>*]:shrink-0">
         {pending.length > 0 && (
           <div data-aide="demande" className="flex min-h-32 shrink! flex-col overflow-y-auto rounded-2xl">
             {/* Une à la fois : la suivante prend sa place. */}

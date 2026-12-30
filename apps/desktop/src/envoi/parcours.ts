@@ -83,6 +83,8 @@ export type Deps = {
 const ANNULER: Bouton = { id: "annuler", texte: "Annuler" };
 /** Entre deux regards sur GitHub, pendant que l'humain y choisit son dépôt. */
 const PAS_MS = 3000;
+/** GitHub oublie la page préremplie au bout de cinq minutes (mesuré le 30/12) : la fenêtre le dit juste avant. */
+export const PAGE_PERIMEE_MS = 4.5 * 60_000;
 const FERMER: Bouton = { id: "fermer", texte: "Fermer", principal: true };
 
 /** L'humain a fermé la fenêtre ou annulé. */
@@ -325,19 +327,34 @@ async function creer(d: Deps, choix: (e: Ecran) => Promise<string>, contenu: Con
     garde: "La clé de cette app reste sur ce PC. Un programme lancé sous ton compte Windows, agents compris, peut donc lire et écrire ce dépôt sans clic, et une clé copiée marche ailleurs jusqu'à ce que tu la retires. Pour la retirer : sur GitHub, Settings, Developer settings, GitHub Apps, ton app « HUD sauvegarde », puis supprime sa clé.",
     boutons: [{ id: "creer", texte: "Ouvrir GitHub", principal: true }, ANNULER],
   });
-  d.fenetre.montrer({
-    titre: "Relie HUD à GitHub",
-    texte: ["HUD continue tout seul dès que c'est fait."],
-    etapes: ["Sur GitHub, clique « Create GitHub App »."],
-    garde: "GitHub t'a demandé de te connecter, ou affiche une erreur ? Clique « Rouvrir GitHub » : la page revient, déjà remplie.",
-    boutons: [{ id: "ouvrir", texte: "Rouvrir GitHub" }, ANNULER],
-  });
+  const montrer = (perimee: boolean) =>
+    d.fenetre.montrer({
+      titre: perimee ? "La page de GitHub a expiré" : "Relie HUD à GitHub",
+      texte: ["HUD continue tout seul dès que c'est fait."],
+      etapes: perimee ? ["Clique « Rouvrir GitHub » : la page revient, déjà remplie.", "Sur GitHub, clique « Create GitHub App »."] : ["Sur GitHub, clique « Create GitHub App » dans les 5 minutes."],
+      garde: "GitHub dit « We didn't find an App Manifest », ou la page est vide ? Ne remplis rien : clique « Rouvrir GitHub ».",
+      boutons: [{ id: "ouvrir", texte: "Rouvrir GitHub", principal: perimee }, ANNULER],
+      ...(perimee ? { ton: "attention" as const } : {}),
+    });
   const arret = new AbortController();
+  const fini = new AbortController();
+  const fin = AbortSignal.any([d.fenetre.signal, arret.signal, fini.signal]);
   let page: string | null = null;
-  const ouvrir = (url: string) => d.ouvrir((page = url));
+  let ouverture = 0;
+  const ouvrir = (url: string) => {
+    page = url;
+    const n = ++ouverture;
+    montrer(false);
+    d.ouvrir(url);
+    // Une page rouverte entre-temps a son propre délai.
+    void (d.dormir ?? pause)(PAGE_PERIMEE_MS, fin).then(
+      () => !fin.aborted && n === ouverture && montrer(true),
+      () => {}, // la fenêtre est fermée, annulée, ou l'app est créée
+    );
+  };
   return avecAnnulation(d, arret, d.github.creerApp(ouvrir, AbortSignal.any([d.fenetre.signal, arret.signal])), (id) => {
-    if (id === "ouvrir" && page) d.ouvrir(page);
-  });
+    if (id === "ouvrir" && page) ouvrir(page);
+  }).finally(() => fini.abort());
 }
 
 /**

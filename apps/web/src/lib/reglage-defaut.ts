@@ -1,7 +1,8 @@
-// Les réglages par défaut des agents, côté écran (forme de Designer du 29/12, validée par l'humain) :
+// Les réglages par défaut des agents, côté écran (forme de Designer du 30/12, validée par l'humain) :
 // les valeurs dites en clair, les listes de choix, le filtre et le lot. Sans React, testé tel quel.
 import type { Choice, ProviderId } from "../../../../packages/protocol/src/index.ts";
 import type { AgentRegle, CatalogueService, LotReglages, ModeleChoisi, RepriseDeparts, ReglagesEtat } from "../../../../packages/protocol/src/reglages.ts";
+import { dernieres } from "./modeles.ts";
 import { costly, effortName } from "./reglages.ts";
 
 export const SUIT = "suit";
@@ -10,7 +11,7 @@ export const COMME_AGENT = "agent";
 export const NOMS_SERVICE: Readonly<Record<ProviderId, string>> = { claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" };
 export const PAS_MESURE = "Pas encore mesuré";
 
-export type Option = { value: string; label: string; hint?: string; disabled?: boolean };
+export type Option = { value: string; label: string; hint?: string; disabled?: boolean; /** Le titre sous lequel la liste la range. */ groupe?: string; /** Rangé sous « Plus de modèles ». */ plus?: boolean };
 
 // ── Les valeurs dites ─────────────────────────────────────────────────────────
 
@@ -39,40 +40,40 @@ export function nomEffort(etat: ReglagesEtat, service: ProviderId | null, id: st
   return effortName(efforts.find((c) => c.id === id) ?? { id, name: id });
 }
 
-/** Les services connus du catalogue, celui de la saisie d'abord. */
-export function services(etat: ReglagesEtat, prefere: ProviderId): ProviderId[] {
-  const l = Object.keys(etat.catalogue) as ProviderId[];
-  return l.sort((a, b) => Number(b === prefere) - Number(a === prefere));
-}
+export const MOTEURS: readonly ProviderId[] = ["claude", "antigravity", "opencode"];
 
-/** Le service dont on parle quand rien n'est choisi : celui de la saisie, sinon le premier déjà vu en service. */
-export function serviceDeBase(etat: ReglagesEtat, prefere: ProviderId): ProviderId {
-  const m = etat.reglages.defaut.modele;
-  if (m) return m.service;
-  if (etat.enService[prefere]) return prefere;
-  return (Object.keys(etat.enService)[0] as ProviderId | undefined) ?? prefere;
-}
+/** « Nouveaux agents sur … » ; rien de réglé : le moteur de la saisie. */
+export const moteurDesNouveaux = (etat: ReglagesEtat, prefere: ProviderId): ProviderId => etat.reglages.nouveaux ?? prefere;
 
-/** Le modèle qui vaut « Par défaut » : le réglé, sinon celui qu'on voit en service ; `null` : pas encore vu. */
+/** Ce qui s'applique chez un moteur : sa case, sinon ce qu'on voit en service chez lui ; `null` : pas encore mesuré. */
+export const modeleMoteur = (etat: ReglagesEtat, s: ProviderId): string | null => etat.reglages.moteurs[s].modele ?? etat.enService[s]?.modele?.id ?? null;
+export const effortMoteur = (etat: ReglagesEtat, s: ProviderId): string | null => etat.reglages.moteurs[s].effort ?? etat.enService[s]?.effort?.id ?? null;
+
+/** Le modèle des nouveaux agents : la référence de la page « Modèles ». */
 export function modeleParDefaut(etat: ReglagesEtat, prefere: ProviderId): ModeleChoisi | null {
-  if (etat.reglages.defaut.modele) return etat.reglages.defaut.modele;
-  const s = serviceDeBase(etat, prefere);
-  const vu = etat.enService[s]?.modele;
-  return vu ? { service: s, id: vu.id } : null;
+  const service = moteurDesNouveaux(etat, prefere);
+  const id = modeleMoteur(etat, service);
+  return id ? { service, id } : null;
 }
-export function effortParDefaut(etat: ReglagesEtat, prefere: ProviderId): string | null {
-  return etat.reglages.defaut.effort ?? etat.enService[serviceDeBase(etat, prefere)]?.effort?.id ?? null;
-}
+export const effortParDefaut = (etat: ReglagesEtat, prefere: ProviderId): string | null => effortMoteur(etat, moteurDesNouveaux(etat, prefere));
 
 export const ditModele = (etat: ReglagesEtat, m: ModeleChoisi | null): string => (m ? nomModele(etat, m) : PAS_MESURE);
 export const ditEffort = (etat: ReglagesEtat, service: ProviderId | null, e: string | null): string => (e ? nomEffort(etat, service, e) : PAS_MESURE);
 
 // ── Les listes de choix ───────────────────────────────────────────────────────
 
-/** Les modèles de tous les services vus ; le nom du service ne se dit que s'il y en a plusieurs. */
-export function optionsModeles(etat: ReglagesEtat, prefere: ProviderId): Option[] {
-  const l = services(etat, prefere);
-  return l.flatMap((s) => (etat.catalogue[s]?.modeles ?? []).filter((m) => m.id !== "default").map((m) => ({ value: clePour({ service: s, id: m.id }), label: m.name, ...(l.length > 1 ? { hint: NOMS_SERVICE[s] } : {}) })));
+/** Les modèles d'un moteur ; « default » est le choix du service, pas un modèle. */
+export const modelesDe = (etat: ReglagesEtat, s: ProviderId): Choice[] => (etat.catalogue[s]?.modeles ?? []).filter((m) => m.id !== "default");
+
+/** Les mêmes à choisir : les dernières versions, puis les autres sous « Plus de modèles ». */
+export function choixModeles(etat: ReglagesEtat, s: ProviderId): Option[] {
+  const { recents, anciens } = dernieres(modelesDe(etat, s));
+  return [...recents.map((m) => ({ value: m.id, label: m.name })), ...anciens.map((m) => ({ value: m.id, label: m.name, plus: true }))];
+}
+
+/** Les modèles de plusieurs moteurs, chacun sous le nom du sien quand il y en a plusieurs. */
+export function optionsModeles(etat: ReglagesEtat, moteurs: readonly ProviderId[]): Option[] {
+  return moteurs.flatMap((s) => choixModeles(etat, s).map((o) => ({ ...o, value: clePour({ service: s, id: o.value }), ...(moteurs.length > 1 ? { groupe: `Sur ${NOMS_SERVICE[s]}` } : {}) })));
 }
 
 /** Une valeur retenue que le catalogue n'annonce plus se montre quand même : elle ne disparaît pas en silence. */
@@ -154,21 +155,19 @@ export const LOT_VIDE: ChoixLot = { modele: "", effort: "", sousModele: "", sous
 
 export const lotPret = (c: ChoixLot): boolean => Object.values(c).some(Boolean);
 
-export function corpsLot(agents: string[], c: ChoixLot): LotReglages {
+/** `moteur` : celui où les agents passent en même temps. */
+export function corpsLot(agents: string[], c: ChoixLot, moteur?: ProviderId | null): LotReglages {
   const changements: LotReglages["changements"] = {};
   if (c.modele) changements.modele = c.modele === SUIT ? SUIT : lireCle(c.modele);
   if (c.effort) changements.effort = c.effort;
   if (c.sousModele) changements.sousModele = c.sousModele === SUIT || c.sousModele === COMME_AGENT ? c.sousModele : lireCle(c.sousModele);
   if (c.sousEffort) changements.sousEffort = c.sousEffort;
-  return { agents, changements };
+  return { agents, ...(moteur ? { moteur } : {}), changements };
 }
 
 export const agentsDits = (n: number): string => `${n} agent${n > 1 ? "s" : ""}`;
 
-/**
- * La reprise, une fois, des modèles de départ gardés sur l'appareil : ceux du service de la saisie d'abord
- * (le service n'en garde qu'un par agent).
- */
+/** La reprise, une fois, des modèles de départ gardés sur l'appareil : ceux du service de la saisie d'abord. */
 export function departsAReprendre(modeles: Record<string, string>, prefere: ProviderId): RepriseDeparts["departs"] {
   return Object.entries(modeles)
     .flatMap(([cle, model]) => {

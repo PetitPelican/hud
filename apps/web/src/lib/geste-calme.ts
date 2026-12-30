@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 
 /** Un geste plus bref ne se montre pas. */
-export const BREF_MS = 400;
+export const BREF_MS = 1000;
 /** Un geste montré le reste au moins ce temps. */
-export const TENUE_MS = 2000;
+export const TENUE_MS = 5000;
 
 /** Dans combien de temps le geste voulu remplace celui affiché, s'il dure jusque-là. */
 export const attendre = (afficheDepuis: number): number => Math.max(BREF_MS, TENUE_MS - afficheDepuis);

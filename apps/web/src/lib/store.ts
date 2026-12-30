@@ -9,6 +9,8 @@ import { motiver, oublier } from "./reponse-pieces.ts";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { pick, type How, type Pick as Choisies } from "./selection.ts";
+import { resteAuTerminal } from "./comptes.ts";
+import { JETON_REFUSE } from "../../../../packages/protocol/src/reseau.ts";
 import type { FileView } from "./files.ts";
 import { modeKey, neighbor, rememberMode } from "./comfort.ts";
 import { accorder, isLogo, LOGO_DEFAUT, logoChoisi, type Logo } from "./logo.ts";
@@ -17,6 +19,9 @@ import { dropPane, openBeside, selectPane, subscriptions, watched } from "./pane
 import { clearNotifications, disablePush, enablePush, environment, pushObstacle, pushState, type PushState } from "./push.ts";
 import { see, type Seen } from "./seen.ts";
 import { commandKeys } from "./term.ts";
+import { rangerReleve, suivreActif } from "./usage.ts";
+import { useAlertes } from "./alertes.ts";
+import { changerModele } from "./avis-modele.ts";
 import { emptyTimeline, memeSaufTexte, reduce, reduceAll, type Timeline } from "./timeline.ts";
 import type {
   TermInfo,
@@ -58,6 +63,7 @@ import type {
   ServerMessage,
   SearchHit,
   SessionSummary,
+  SuiteCompte,
   MultiUsage,
   Usage,
   DetailsCoupes,
@@ -113,6 +119,9 @@ export type AccountProfileItem = {
   configDir: string | null;
   agyAccount: string | null;
   createdAt: number;
+  /** Le nom que l'humain lui a donné. */
+  nom?: string;
+  email?: string;
 };
 
 export type AccountProfilesView = {
@@ -406,6 +415,8 @@ type State = {
   logo: Logo;
   notice: string | null;
   boot: () => Promise<void>;
+  /** Les sessions affichées sont celles du poste choisi ; `false` entre deux postes, le temps de les lire. */
+  sessionsLues: boolean;
   login: (token: string) => Promise<boolean>;
   logout: () => Promise<void>;
   select: (id: string | null) => void;
@@ -446,7 +457,12 @@ type State = {
   accountProfiles: AccountProfilesView | null;
   loadAccountProfiles: () => Promise<void>;
   addAccountProfile: (input: { provider: ProviderId; label: string; agyAccount?: string }) => Promise<{ ok: true; id: string } | { ok: false; error: string }>;
-  activateAccountProfile: (id: string) => Promise<string | null>;
+  /** Prend ce compte pour les nouveaux agents ; « tous » : ceux qui existent le suivent aussi, à leur prochain message. */
+  activateAccountProfile: (id: string, agents: SuiteCompte) => Promise<string | null>;
+  /** Le compte Claude d'un seul agent ; `null` : il suit celui des nouveaux agents. Un refus s'affiche. */
+  choisirCompte: (id: string, compte: string | null) => Promise<string | null>;
+  /** Le nom court montré à côté de chaque agent ; vide, celui de son adresse. Rend l'erreur, ou `null`. */
+  renommerCompte: (id: string, nom: string) => Promise<string | null>;
   probeAccountProfileUsage: (id: string) => Promise<Usage | null>;
   removeAccountProfile: (id: string) => Promise<string | null>;
   /** L'état de connexion de chaque compte ajouté, actif ou non, par id de compte. */
@@ -475,8 +491,10 @@ type State = {
   causeFil: CausePoste | null;
   /** Le poste dont les réglages s'ouvrent prêts à modifier. */
   modifierPoste: string | null;
+  /** Les réglages des postes s'ouvrent sur le formulaire d'ajout. */
+  ajouterPoste: boolean;
   /** Un autre jeton ou accès protégé pour un poste enregistré, gardé seulement s'il l'accepte. */
-  changerAcces: (id: string, acces: { token?: string; cfClientId?: string; cfClientSecret?: string }) => Promise<{ ok: true } | { ok: false; cause: CausePoste; error: string }>;
+  changerAcces: (id: string, acces: { name?: string; token?: string; cfClientId?: string; cfClientSecret?: string }) => Promise<{ ok: true } | { ok: false; cause: CausePoste; error: string }>;
   answer: (requestId: string, optionId: string) => void;
   /** Répond à une question de l'agent ; `null` l'écarte. */
   /** `true` quand la réponse est confiée au service. */
@@ -490,7 +508,7 @@ type State = {
   setOption: (option: string, value: string) => void;
   remove: (id: string) => Promise<void>;
   git: (id: string) => Promise<GitState | null>;
-  set: (patch: Partial<Pick<State, "draftProvider" | "draftCwd" | "draftIsolate" | "panel" | "askFocus" | "backlogVise" | "joindre" | "arbo" | "sidebar" | "theme" | "compact" | "ctrlEnter" | "logo" | "notice" | "tab" | "sheet" | "importSource" | "atelierEntree" | "atelierAgent" | "reglagesAgent" | "poste" | "modifierPoste">>) => void;
+  set: (patch: Partial<Pick<State, "draftProvider" | "draftCwd" | "draftIsolate" | "panel" | "askFocus" | "backlogVise" | "joindre" | "arbo" | "sidebar" | "theme" | "compact" | "ctrlEnter" | "logo" | "notice" | "tab" | "sheet" | "importSource" | "atelierEntree" | "atelierAgent" | "reglagesAgent" | "poste" | "modifierPoste" | "ajouterPoste">>) => void;
 };
 
 export type Panel = null | "rail" | "files" | "diff" | "git" | "file" | "terminal" | "backlog";
@@ -732,6 +750,49 @@ function leaveSession(id: string): void {
   if (!replaying.has(id)) say({ type: "unsubscribe", sessionId: id });
 }
 
+type Bootstrap = { providers: ProviderInfo[]; projects: Project[]; sessions: SessionSummary[]; sections?: Section[]; contextPolicy?: ContextPolicyState; agentPrefs?: AgentPrefs; machine?: string };
+
+/** Ce qu'un poste dit de lui à l'ouverture, rangé pour l'écran. */
+function lirePoste(b: Bootstrap, st: State) {
+  const provider = b.providers.find((p) => p.id === st.draftProvider && p.available) ?? b.providers.find((p) => p.available);
+  return {
+    providers: b.providers,
+    projects: b.projects,
+    sections: Array.isArray(b.sections) ? b.sections : [],
+    contextPolicy: b.contextPolicy ?? st.contextPolicy,
+    agentPrefs: b.agentPrefs ?? st.agentPrefs,
+    machine: typeof b.machine === "string" && b.machine ? b.machine : null,
+    sessions: Object.fromEntries(b.sessions.map((s) => [s.id, s])),
+    draftProvider: provider?.id ?? st.draftProvider,
+    draftCwd: b.projects.some((p) => p.path === st.draftCwd) ? st.draftCwd : (b.projects[0]?.path ?? null),
+  };
+}
+
+/** Le dernier écran connu de chaque poste : y revenir le montre d'un coup, puis la lecture le met à jour (30/12). */
+type EcranPoste = ReturnType<typeof lirePoste> & Partial<Pick<State, "timelines" | "activeId" | "splitId" | "panel" | "accountProfiles" | "profileAccounts" | "usage" | "usages">>;
+const ecrans = new Map<string | null, EcranPoste>();
+
+function garderEcran(st: State): void {
+  if (!st.sessionsLues || st.poste) return; // jamais lu, ou fermé : rien de sûr à remontrer
+  const { providers, projects, sections, contextPolicy, agentPrefs, machine, sessions, draftProvider, draftCwd, timelines, activeId, splitId, accountProfiles, profileAccounts, usage, usages } = st;
+  const large = window.innerWidth >= 900; // au téléphone, on revient à la liste
+  const panel = st.panel === "rail" ? st.panel : null; // les fichiers ouverts et les terminaux ne se gardent pas
+  ecrans.set(st.activeHostId, { providers, projects, sections, contextPolicy, agentPrefs, machine, sessions, draftProvider, draftCwd, timelines, accountProfiles, profileAccounts, usage, usages, ...(large ? { activeId, splitId, panel } : {}) });
+}
+
+/** Les postes jamais ouverts se lisent d'avance, un par un, pour que le premier passage soit immédiat lui aussi. */
+async function lireDavance(): Promise<void> {
+  for (const h of useStore.getState().remoteHosts) {
+    const st = useStore.getState();
+    if (ecrans.has(h.id) || st.activeHostId === h.id) continue;
+    const r = await fetch(`/api/host/${encodeURIComponent(h.id)}/bootstrap`, { credentials: "same-origin" }).catch(() => null);
+    // Un poste éteint n'a rien à montrer : c'est en l'ouvrant que l'écran dit pourquoi.
+    if (!r?.ok) continue;
+    const b = (await r.json()) as Bootstrap;
+    if (useStore.getState().authed && !ecrans.has(h.id)) ecrans.set(h.id, lirePoste(b, useStore.getState()));
+  }
+}
+
 function connect(): void {
   if (useStore.getState().poste) return; // le poste choisi ne s'ouvre pas : son état a ses propres gestes
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
@@ -773,7 +834,7 @@ function connect(): void {
     // La connexion de cet appareil est fermée (déconnexion depuis un autre onglet) ou expirée : l'écran redemande le jeton.
     if (e.code === 4401) useStore.setState({ authed: false });
     // Le poste distant refuse son jeton, même en plein travail : réessayer ne servirait à rien.
-    if (e.code === 4403) useStore.setState({ poste: { etat: "refus", cause: "jeton", detail: "" }, sessions: {} });
+    if (e.code === JETON_REFUSE) useStore.setState({ poste: { etat: "refus", cause: "jeton", detail: "" }, sessions: {} });
     // Les autres causes arrivent par le motif, comme en HTTP. Réseau privé éteint : c'est un geste à faire, l'état du
     // poste le dit. Le reste peut revenir seul : l'écran se rebranche, et son bandeau dit pourquoi.
     const cause = hostId && e.code === 1011 ? lireCause(e.reason) : null;
@@ -821,6 +882,15 @@ function look(): void {
   tellRead();
   const st = useStore.getState();
   const next = see(st.seen, Object.values(st.sessions), enVue() ? [st.activeId, st.splitId] : []);
+  if (next === st.seen) return;
+  useStore.setState({ seen: next });
+  keep("vu", next);
+}
+
+/** Les listes des autres postes (vue « Tous ») avancent le « pas lu » comme celle d'ici. */
+export function noter(sessions: SessionSummary[]): void {
+  const st = useStore.getState();
+  const next = see(st.seen, sessions, enVue() ? [st.activeId, st.splitId] : []);
   if (next === st.seen) return;
   useStore.setState({ seen: next });
   keep("vu", next);
@@ -880,7 +950,13 @@ function onMessage(m: ServerMessage): void {
       useStore.setState({ sections: m.sections });
       break;
     case "usage":
-      useStore.setState({ usages: { ...st.usages, [m.provider]: m.usage }, ...(m.provider === "claude" ? { usage: m.usage } : {}) });
+      useStore.setState(rangerReleve(m.provider, m.usage, st, "actif"));
+      break;
+    case "usage_compte":
+      useStore.setState(rangerReleve(m.provider, m.usage, st, "autre"));
+      break;
+    case "alerte_conso":
+      useAlertes.getState().ajouter(m.alerte);
       break;
     case "session": {
       const before = st.sessions[m.session.id];
@@ -996,8 +1072,13 @@ if (typeof document !== "undefined") {
   });
   // Une notification touchée alors que l'écran était déjà ouvert : le service de fond dit quelle session ouvrir.
   const openAsked = (data: unknown) => {
-    const d = data as { type?: string; sessionId?: string } | null;
-    if (d?.type === "open-session" && typeof d.sessionId === "string" && useStore.getState().sessions[d.sessionId]) useStore.getState().select(d.sessionId);
+    const d = data as { type?: string; sessionId?: string; host?: string | null } | null;
+    if (d?.type !== "open-session" || typeof d.sessionId !== "string") return;
+    const id = d.sessionId;
+    // Elle peut être sur un autre poste que celui affiché : on y va d'abord. Sans poste dit, elle est d'ici.
+    void useStore.getState().switchHost(d.host ?? null).then(() => {
+      if (useStore.getState().sessions[id]) useStore.getState().select(id);
+    });
   };
   navigator.serviceWorker?.addEventListener("message", (e) => openAsked(e.data));
   // L'application de bureau le dit par la fenêtre elle-même ; une page dans un cadre (autre origine) n'est pas écoutée.
@@ -1016,6 +1097,10 @@ let usageTimer: ReturnType<typeof setInterval> | undefined;
 let choixEnVol = 0;
 /** Un seul suivi de la fenêtre d'envoi à la fois. */
 let envoiSuivi = false;
+
+/** Les comptes relus ; les jauges suivent si l'actif a changé. */
+const poserComptes = ({ active, profiles, usages }: AccountProfilesView): void =>
+  useStore.setState({ accountProfiles: { active, profiles, usages }, ...suivreActif(useStore.getState().usages, { active, usages }) });
 
 export const useStore = create<State>((set, get) => ({
   usage: null,
@@ -1137,7 +1222,7 @@ export const useStore = create<State>((set, get) => ({
   loadAccountProfiles: async () => {
     try {
       const r = await api<AccountProfilesView>("/api/account-profiles");
-      set({ accountProfiles: r });
+      poserComptes(r);
     } catch {
       /* ignore */
     }
@@ -1148,20 +1233,40 @@ export const useStore = create<State>((set, get) => ({
         method: "POST",
         body: JSON.stringify(input),
       });
-      set({ accountProfiles: { active: r.active, profiles: r.profiles, usages: r.usages } });
+      poserComptes(r);
       return { ok: true as const, id: r.profile.id };
     } catch (e) {
       return { ok: false as const, error: (e as Error).message };
     }
   },
-  activateAccountProfile: async (id) => {
+  choisirCompte: async (id, compte) => {
     try {
-      const r = await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}/activate`, {
+      const s = await api<SessionSummary>(`/api/sessions/${encodeURIComponent(id)}/compte`, { method: "POST", body: JSON.stringify({ compte }) });
+      set({ sessions: { ...get().sessions, [id]: s } });
+      return null;
+    } catch (e) {
+      set({ notice: `Le compte n'a pas changé : ${(e as Error).message}` });
+      return (e as Error).message;
+    }
+  },
+  activateAccountProfile: async (id, agents) => {
+    try {
+      const r = await api<AccountProfilesView & { agents?: { terminal: string[] } }>(`/api/account-profiles/${encodeURIComponent(id)}/activate`, {
         method: "POST",
-        body: "{}",
+        body: JSON.stringify({ agents }),
       });
-      set({ accountProfiles: { active: r.active, profiles: r.profiles, usages: r.usages } });
+      poserComptes(r);
+      const restent = r.agents?.terminal ?? [];
+      if (restent.length) set({ notice: resteAuTerminal(restent) });
       void get().loadUsage(true);
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  },
+  renommerCompte: async (id, nom) => {
+    try {
+      poserComptes(await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}/nom`, { method: "POST", body: JSON.stringify({ nom }) }));
       return null;
     } catch (e) {
       return (e as Error).message;
@@ -1183,7 +1288,7 @@ export const useStore = create<State>((set, get) => ({
   removeAccountProfile: async (id) => {
     try {
       const r = await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
-      set({ accountProfiles: { active: r.active, profiles: r.profiles, usages: r.usages } });
+      poserComptes(r);
       return null;
     } catch (e) {
       return (e as Error).message;
@@ -1266,6 +1371,7 @@ export const useStore = create<State>((set, get) => ({
       /* ignore */
     }
     if (wasActive) await get().switchHost(null);
+    ecrans.delete(id);
   },
   testRemoteHost: async (id) => {
     try {
@@ -1280,6 +1386,7 @@ export const useStore = create<State>((set, get) => ({
   poste: null,
   causeFil: null,
   modifierPoste: null,
+  ajouterPoste: false,
   changerAcces: async (id, acces) => {
     try {
       const r = await api<{ ok: boolean; cause?: unknown; error?: string; hosts?: RemoteHostPublic[] }>(`/api/hosts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(acces) });
@@ -1294,6 +1401,8 @@ export const useStore = create<State>((set, get) => ({
   },
   switchHost: async (id) => {
     if (get().activeHostId === id) return;
+    garderEcran(get());
+    const connu = ecrans.get(id);
     clearTimeout(timer);
     clearInterval(ping);
     replaying.clear();
@@ -1307,9 +1416,10 @@ export const useStore = create<State>((set, get) => ({
     }
     set({
       activeHostId: id,
-      poste: id ? { etat: "connexion" } : null,
+      poste: id && !connu ? { etat: "connexion" } : null,
       causeFil: null,
       connected: false,
+      sessionsLues: Boolean(connu),
       sessions: {},
       timelines: {},
       prevus: {},
@@ -1344,14 +1454,15 @@ export const useStore = create<State>((set, get) => ({
       terminals: {},
       termActive: {},
       notice: null,
+      ...connu,
     });
     await get().boot();
   },
   loadUsage: async (fresh = false) => {
     try {
       const data = await api<MultiUsage>("/api/usage" + (fresh ? "?fresh=1" : ""));
-      const usages: Partial<Record<ProviderId, Usage>> = data.providers ?? { claude: data };
-      set({ usage: usages.claude ?? data, usages });
+      // Le compte actif a pu changer pendant le relevé : chacun se range sous le sien.
+      for (const [p, u] of Object.entries(data.providers ?? { claude: data })) set(rangerReleve(p as ProviderId, u, get()));
     } catch {
       /* le service ne répond pas : la jauge garde son dernier relevé */
     }
@@ -1425,6 +1536,7 @@ export const useStore = create<State>((set, get) => ({
   authed: null,
   envois: [...unacked.values()],
   connected: false,
+  sessionsLues: false,
   providers: [],
   projects: [],
   sessions: {},
@@ -1500,27 +1612,16 @@ export const useStore = create<State>((set, get) => ({
     const hote = get().activeHostId;
     if (hote && get().poste) set({ poste: { etat: "connexion" } });
     try {
-      const b = await api<{ providers: ProviderInfo[]; projects: Project[]; sessions: SessionSummary[]; sections?: Section[]; contextPolicy?: ContextPolicyState; agentPrefs?: AgentPrefs; machine?: string }>("/api/bootstrap");
+      const b = await api<Bootstrap>("/api/bootstrap");
       const st = get();
       if (st.activeHostId !== hote) return; // on a changé de poste pendant la lecture
-      const provider = b.providers.find((p) => p.id === st.draftProvider && p.available) ?? b.providers.find((p) => p.available);
-      set({
-        authed: true,
-        poste: null,
-        providers: b.providers,
-        projects: b.projects,
-        sections: Array.isArray(b.sections) ? b.sections : [],
-        contextPolicy: b.contextPolicy ?? st.contextPolicy,
-        agentPrefs: b.agentPrefs ?? st.agentPrefs,
-        machine: typeof b.machine === "string" && b.machine ? b.machine : null,
-        sessions: Object.fromEntries(b.sessions.map((s) => [s.id, s])),
-        draftProvider: provider?.id ?? st.draftProvider,
-        draftCwd: b.projects.some((p) => p.path === st.draftCwd) ? st.draftCwd : (b.projects[0]?.path ?? null),
-      });
+      const lu = lirePoste(b, st);
+      const la = (id: string | null) => (id && lu.sessions[id] ? id : null); // supprimée pendant qu'on était ailleurs
+      set({ authed: true, poste: null, sessionsLues: true, ...lu, activeId: la(st.activeId), splitId: la(st.splitId) });
       connect();
       void accorderLogo();
       // La jauge de l'accueil : un relevé tout de suite, puis toutes les cinq minutes tant que l'écran est regardé.
-      void get().loadRemoteHosts();
+      void get().loadRemoteHosts().then(lireDavance);
       void get().loadUsage();
       clearInterval(usageTimer);
       usageTimer = setInterval(() => document.visibilityState === "visible" && void get().loadUsage(), 5 * 60_000);
@@ -1536,7 +1637,9 @@ export const useStore = create<State>((set, get) => ({
     } catch (e) {
       if (get().activeHostId !== hote) return;
       // L'échec d'un poste distant est son état à lui : la page de connexion ne vaut que pour ce HUD-ci.
-      if (hote && get().authed) return set({ poste: { etat: "refus", cause: lireCause((e as RefusApi).cause), detail: (e as Error).message } });
+      // Son dernier écran ne vaut plus rien : on ne montre pas des agents dont on ne sait plus l'état.
+      ecrans.delete(hote);
+      if (hote && get().authed) return set({ sessionsLues: false, sessions: {}, timelines: {}, activeId: null, splitId: null, poste: { etat: "refus", cause: lireCause((e as RefusApi).cause), detail: (e as Error).message } });
       if (get().authed !== false) set({ authed: false, notice: (e as Error).message === "connexion requise" ? null : (e as Error).message });
     }
   },
@@ -1551,7 +1654,7 @@ export const useStore = create<State>((set, get) => ({
   logout: async () => {
     await fetch("/api/logout", { method: "POST" }).catch(() => {});
     ws?.close();
-    set({ authed: false, sessions: {}, timelines: {}, prevus: {}, activeId: null });
+    set({ authed: false, sessionsLues: false, sessions: {}, timelines: {}, prevus: {}, activeId: null });
   },
 
   select: (id) => {
@@ -1894,7 +1997,11 @@ export const useStore = create<State>((set, get) => ({
   },
   setModel: (model) => {
     const id = get().activeId;
-    if (id) say({ type: "set_model", sessionId: id, model });
+    const s = id ? get().sessions[id] : undefined;
+    if (!id) return;
+    const envoyer = () => void say({ type: "set_model", sessionId: id, model });
+    if (!s) return envoyer();
+    void changerModele({ sessionId: id, jetons: get().timelines[id]?.usage?.used ?? 0, provider: s.provider, models: s.models, actuel: s.model, choisi: model, envoyer, tarifs: async () => { const r = await get().loadBenchmarks(); return r.ok ? r.data.entries : []; } });
   },
   setOption: (option, value) => {
     const id = get().activeId;
@@ -2229,9 +2336,8 @@ export const useStore = create<State>((set, get) => ({
   },
   file: async (id, path) =>
     api<FileView>(`/api/sessions/${id}/file?path=${encodeURIComponent(path)}`)
-      .then((view) => ({
-        view: "url" in view && typeof view.url === "string" ? { ...view, url: remoteUrl(view.url) } : view,
-      }))
+      // L'adresse du fichier est donnée par le service qui le tient : d'un autre poste, elle passe par le relais.
+      .then((view) => ({ view: { ...view, raw: remoteUrl(view.raw) } }))
       .catch((e) => ({ error: (e as Error).message })),
   openInEditor: async (id, path) => {
     try {
@@ -2301,6 +2407,9 @@ export const useStore = create<State>((set, get) => ({
     set(patch);
   },
 }));
+
+// Déconnecté : plus rien des autres postes ne reste en mémoire.
+useStore.subscribe((st, avant) => void (!st.authed && avant.authed && ecrans.clear()));
 
 /**
  * Prend ces clés de l'état, et ne redessine que si l'une d'elles change. Jamais `useStore()` nu : le composant

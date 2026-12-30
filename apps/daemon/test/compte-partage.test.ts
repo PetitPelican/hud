@@ -149,6 +149,38 @@ test("un agent au repos passe au nouveau compte à son prochain message, sur la 
     const n = pris.length;
     await tour(s.id);
     assert.equal(pris.length, n, "le compte n'a pas changé : le même agent");
+
+    // Un seul agent change de compte, l'actif restant le même ; `null` le lui fait suivre de nouveau.
+    mgr.choisirCompte(s.id, pro);
+    await tour(s.id);
+    assert.equal(pris.at(-1), pro);
+    // « nouveaux » : celui qui suivait l'ancien y reste. « tous » : lui aussi suit, sauf un agent réglé à part.
+    const libre = await mgr.create({ provider: "claude", cwd });
+    assert.equal(pris.at(-1), m.principal);
+    mgr.changerComptes("nouveaux", m.principal);
+    actif = ajoute;
+    await tour(libre.id);
+    assert.equal(pris.at(-1), m.principal);
+    // Réglé à part, il garde son compte quand les autres en changent ; rendu au compte commun, il suit.
+    assert.deepEqual([mgr.get(s.id)!.accountFixe, mgr.get(libre.id)!.accountFixe], ["choisi", "reste"]);
+    assert.deepEqual(mgr.changerComptes("tous", m.principal), { changes: 1, terminal: [] });
+    const lances = pris.length;
+    await tour(s.id);
+    assert.equal(pris.length, lances, "il tourne toujours sur le sien, sans être relancé");
+    mgr.choisirCompte(s.id, null);
+    assert.equal(mgr.get(s.id)!.accountFixe, undefined);
+    assert.deepEqual(mgr.changerComptes("tous", m.principal), { changes: 2, terminal: [] });
+    for (const id of [s.id, libre.id]) {
+      await tour(id);
+      assert.equal(pris.at(-1), ajoute);
+    }
+    // Le compte retiré ne garde personne.
+    mgr.choisirCompte(s.id, pro);
+    mgr.detacherDe(pro);
+    const avant = pris.length;
+    await tour(s.id);
+    assert.equal(pris.length, avant, "il suit déjà le compte choisi");
+    assert.equal(store.getSession(s.id)!.providerSessionId, conversation);
     assert.deepEqual(erreurs, []);
   } finally {
     await mgr.shutdown();

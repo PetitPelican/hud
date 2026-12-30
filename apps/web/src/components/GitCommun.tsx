@@ -3,6 +3,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DepotEcran, FichierDepot } from "../../../../packages/protocol/src/depot.ts";
+import { clicDehors } from "../lib/clic-dehors.ts";
 import { cocher, commit, ecrireMessage, montreDe, pousser, useDepot, type Montre } from "../lib/depot.ts";
 import { coche, coches, s } from "../lib/depot-vue.ts";
 import { useStore } from "../lib/store.ts";
@@ -111,15 +112,11 @@ export function Fenetre({ id, depot, ouverte, fermer }: { id: string; depot: Dep
       fermer();
       ancre.focus();
     };
-    const dehors = (e: MouseEvent) => {
-      const c = e.target as Node;
-      if (!boite.current?.contains(c) && !ancre.contains(c)) fermer();
-    };
+    const dehors = clicDehors(() => [boite.current, ancre], fermer);
     window.addEventListener("keydown", touche, true);
-    document.addEventListener("mousedown", dehors);
     return () => {
       window.removeEventListener("keydown", touche, true);
-      document.removeEventListener("mousedown", dehors);
+      dehors();
     };
   }, [ouverte, fermer]);
   useLayoutEffect(() => {

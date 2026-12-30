@@ -587,6 +587,12 @@ export function texteUtiliser(commande: string): string {
   return `Utilise « ${mots.join(" ")} » pour `;
 }
 
+/** Ce que HUD ne sait ni lire ni régler chez OpenCode, dit à l'écran. */
+export const HORS_HUD = {
+  services: "HUD ne lit pas les services branchés d'OpenCode : règle-les dans OpenCode.",
+  extensions: "HUD ne voit ni n'allume les extensions d'OpenCode : règle-les dans OpenCode.",
+} as const;
+
 /** Un même service branché à plusieurs endroits ne fait qu'une ligne. */
 export function servicesBranches(c: { name: string; provider: string; scope: string; transport: string }[]): { nom: string; phrase: string; technique: string }[] {
   const par = new Map<string, typeof c>();

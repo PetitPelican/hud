@@ -34,7 +34,7 @@ const service = async <T>(chemin: string, corps?: unknown, methode = "GET"): Pro
   return (await r.json()) as T;
 };
 const aPart = async () => {
-  const { reglages } = await service<{ reglages: { agents: Record<string, object> } }>("/api/reglages");
+  const { reglages } = await service<{ reglages: { agents: Record<string, object> } }>("/api/reglages/moteurs");
   return Object.entries(reglages.agents).find(([cle]) => cle.toLowerCase().endsWith("/agent-profil"))?.[1];
 };
 /** Les fichiers de l'agent, hors des traces du faux paquet. */
@@ -67,7 +67,7 @@ const choisirQualite = async (p: Page) => {
 test("ordinateur : changer le profil écrit la fiche et le réglage à part, « Annuler » rend tout à l'identique", () =>
   jouer(hud, "profil ordinateur", ORDINATEUR, async (p) => {
     await p.aller(await session(hud, cwd));
-    await service("/api/reglages", { agents: { [cwd]: { plafond: 100_000 } } }, "PUT");
+    await service("/api/reglages/moteurs", { agents: { [cwd]: { plafond: 100_000 } } }, "PUT");
     const avant = { fichiers: fichiers(cwd), reglage: await aPart() };
     await ouvrirFiche(p);
     await choisirQualite(p);
@@ -78,7 +78,7 @@ test("ordinateur : changer le profil écrit la fiche et le réglage à part, « 
     assert.equal(await p.lire<boolean>(`document.body.innerText.includes("Il n'a pas pris")`), false);
     const posee = join(cwd, ".claude", "rules", "profil.md");
     assert.match(readFileSync(posee, "utf8"), /profil: qa/);
-    assert.deepEqual(await aPart(), { modele: { service: "claude", id: "grand" }, effort: "haut", plafond: 400_000 });
+    assert.deepEqual(await aPart(), { modeles: { claude: "grand" }, effort: "haut", plafond: 400_000 });
     // La fiche se relit : son rôle reconnu et ses cases disent ce qui vient d'être écrit.
     await attendre("le plafond de la fiche à l'écran", () => p.lire<boolean>(`document.querySelector('[data-reglage="Plafond de contexte"]').innerText.includes('Réglé à part')`));
     assert.deepEqual(await p.debords(), []);

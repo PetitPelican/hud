@@ -1,14 +1,16 @@
-// Les pièces d'une conversation d'aide : les messages, la carte d'agent proposé, la saisie, et ce qui se lit
-// quand l'aide ne peut pas répondre. Leur logique est dans lib/aide-conversation.ts.
-import { useState, type Ref } from "react";
+// Les pièces d'une conversation d'aide : la question en titre et sa réponse, les questions d'avant repliées, la
+// carte d'agent proposé, la saisie, la panne et ce qui se lit quand l'aide ne peut pas répondre. Leur logique est
+// dans lib/aide-conversation.ts.
+import { useState, type ReactNode, type Ref } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Proposition } from "../../../../../packages/protocol/src/aide.ts";
-import { useAide, useConversation } from "../../lib/aide.ts";
+import { useAide } from "../../lib/aide.ts";
 import type { Message } from "../../lib/aide-conversation.ts";
 import type { Blocage } from "../../lib/aide-logique.ts";
 import { chemin } from "../../lib/aide-montrer.ts";
-import { ELEMENTS, titrePage } from "./guide.ts";
+import { ELEMENTS } from "./guide.ts";
+import { Pages } from "./GuideVue.tsx";
 import { D, METIERS, Trait } from "./icones.tsx";
 import type { Phrases } from "./useBlocage.ts";
 
@@ -23,6 +25,25 @@ export function Indisponible({ blocage, phrases, vers }: { blocage: Blocage; phr
         </button>
       </div>
     </div>
+  );
+}
+
+/** Le service n'a pas répondu : la même question repart d'un geste, et deux pages se lisent en attendant. */
+export function Panne({ message, reessayer, voirGuide }: { message: string; reessayer: () => void; voirGuide: (page: string) => void }) {
+  return (
+    <>
+      <div className="ad-av" role="alert">
+        <b>Pas de réponse</b>
+        <p>{message}</p>
+        <div className="ad-ac">
+          <button type="button" className="ad-cr" data-reessayer onClick={reessayer}>
+            Réessayer
+          </button>
+        </div>
+      </div>
+      <p className="ad-lib">À lire en attendant</p>
+      <Pages ids={["15", "09"]} voir={voirGuide} />
+    </>
   );
 }
 
@@ -98,65 +119,86 @@ function Montrer({ id }: { id: string }) {
 }
 
 /** `montrable` : faux au premier lancement, où l'écran à montrer est couvert. */
-export function Fil({ fil, attente, autre, voirGuide, montrable = false }: { fil: Message[]; attente: boolean; autre: () => void; voirGuide: (page: string) => void; montrable?: boolean }) {
+type Gestes = { autre: () => void; voirGuide: (page: string) => void; montrable?: boolean };
+
+function Texte({ m, autre, voirGuide, montrable }: Gestes & { m: Extract<Message, { de: "aide" }> }) {
   return (
-    <>
-      {fil.map((m, k) =>
-        m.de === "moi" ? (
-          <div key={k} className="ad-moi">
+    <div className="ad-lui">
+      {m.texte && (
+        <div className="ad-md">
+          <Markdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>, img: () => null }}>
             {m.texte}
-          </div>
-        ) : (
-          <div key={k} className="ad-lui">
-            {m.texte && (
-              <div className="ad-md">
-                <Markdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>, img: () => null }}>
-                  {m.texte}
-                </Markdown>
-              </div>
-            )}
-            {m.proposition && <CarteProposition a={m.proposition} creer={() => useAide.setState({ feuille: m.proposition })} autre={autre} />}
-            {montrable && m.montrer && <Montrer id={m.montrer} />}
-            {m.guide && (
-              <button type="button" className="ad-gu" data-guide={m.guide} onClick={() => voirGuide(m.guide!)}>
-                <Trait d={D.livre} />
-                Guide : {titrePage(m.guide)}
-              </button>
-            )}
-          </div>
-        ),
-      )}
-      {attente && (
-        <div className="ad-pt" role="status" aria-label="Le guide écrit">
-          <i />
-          <i />
-          <i />
+          </Markdown>
         </div>
       )}
+      {m.proposition && <CarteProposition a={m.proposition} creer={() => useAide.setState({ feuille: m.proposition })} autre={autre} />}
+      {montrable && m.montrer && <Montrer id={m.montrer} />}
+      {m.guide && <Pages ids={[m.guide]} voir={voirGuide} />}
+    </div>
+  );
+}
+
+type Echange = { question: string; reponses: Extract<Message, { de: "aide" }>[] };
+
+const echanges = (fil: Message[]): Echange[] =>
+  fil.reduce<Echange[]>((l, m) => (m.de === "moi" ? [...l, { question: m.texte, reponses: [] }] : [...l.slice(0, -1), { question: l.at(-1)?.question ?? "", reponses: [...(l.at(-1)?.reponses ?? []), m] }]), []);
+
+/** La dernière question en titre, sa réponse dessous (`children` : l'attente ou la panne) ; celles d'avant, repliées. */
+export function Reponses({ fil, children, ...gestes }: Gestes & { fil: Message[]; children?: ReactNode }) {
+  const [ouvertes, setOuvertes] = useState<number[]>([]);
+  const tous = echanges(fil);
+  const dernier = tous.at(-1);
+  if (!dernier) return null;
+  const avant = tous.slice(0, -1);
+  return (
+    <>
+      {avant.length > 0 && (
+        <div className="ad-li ad-avant">
+          {avant.map((e, k) => {
+            const ouverte = ouvertes.includes(k);
+            return (
+              <div key={k}>
+                <button type="button" data-avant aria-expanded={ouverte} onClick={() => setOuvertes(ouverte ? ouvertes.filter((x) => x !== k) : [...ouvertes, k])}>
+                  <span className="ad-mu">{e.question}</span>
+                  <Trait d={D.bas} size={14} />
+                </button>
+                {ouverte && (
+                  <div className="ad-repli">
+                    {e.reponses.length ? e.reponses.map((m, j) => <Texte key={j} m={m} {...gestes} />) : <p className="ad-gris">Pas de réponse.</p>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <h3 className="ad-qu">{dernier.question}</h3>
+      {dernier.reponses.map((m, k) => (
+        <Texte key={`${tous.length}-${k}`} m={m} {...gestes} />
+      ))}
+      {children}
     </>
   );
 }
 
-export function Saisie({ champ, mention }: { champ?: Ref<HTMLInputElement>; mention?: string }) {
-  const [texte, setTexte] = useState("");
-  const vide = useConversation((a) => !a.courante.fil.length);
-  const attente = useConversation((a) => a.courante.attente);
+/** `envoyer` absent : la saisie ne fait que chercher (le guide ne peut pas répondre). */
+export function Saisie(p: { champ?: Ref<HTMLInputElement>; texte: string; ecrire: (t: string) => void; envoyer?: () => void; attente?: boolean; placeholder: string; mention?: string }) {
   return (
     <div className="ad-bas">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!texte.trim() || attente) return;
-          void useConversation.getState().dire(texte);
-          setTexte("");
+          if (p.texte.trim() && !p.attente) p.envoyer?.();
         }}
       >
-        <input ref={champ} value={texte} onChange={(e) => setTexte(e.target.value)} autoComplete="off" enterKeyHint="send" placeholder={vide ? "Écris ta question" : "Répondre"} aria-label="Ta question" maxLength={8000} />
-        <button className="ad-en" aria-label="Envoyer" disabled={!texte.trim() || attente}>
-          <Trait d={D.envoi} w={1.6} />
-        </button>
+        <input ref={p.champ} value={p.texte} onChange={(e) => p.ecrire(e.target.value)} autoComplete="off" enterKeyHint={p.envoyer ? "send" : "search"} placeholder={p.placeholder} aria-label={p.envoyer ? "Ta question" : "Chercher dans le guide"} maxLength={p.envoyer ? 8000 : 200} />
+        {p.envoyer && (
+          <button className="ad-en" aria-label="Envoyer" disabled={!p.texte.trim() || p.attente}>
+            <Trait d={D.envoi} w={1.6} />
+          </button>
+        )}
       </form>
-      {vide && mention && <p>{mention}</p>}
+      {p.mention && <p>{p.mention}</p>}
     </div>
   );
 }

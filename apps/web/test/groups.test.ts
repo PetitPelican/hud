@@ -2,7 +2,7 @@
 // ce que l'écran déduit, sans rien demander à l'humain.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSessions, groupState, place, reorderIds, sectionRows } from "../src/lib/groups.ts";
+import { groupSessions, groupState, nomsPartages, place, reorderIds, sectionRows, sousNom } from "../src/lib/groups.ts";
 import { partContexte } from "../src/lib/contexte.ts";
 import { emptyTimeline, reduce, reduceAll, results } from "../src/lib/timeline.ts";
 import type { EventType, NormalizedEvent, Project, SessionSummary } from "../../../packages/protocol/src/index.ts";
@@ -180,4 +180,22 @@ test("reorderIds et sort manuel placent une session avant ou après une cible et
     sectionRows([s1, s2, s3, s4], "sec1", { sort: "manuel", dir: "asc", launched: true, customOrder: ord2 }).map((r) => r.s.id),
     ["d", "b", "c", "a"],
   );
+});
+
+test("sous le nom d'un agent : l'état utile, le titre entre homonymes, jamais le début d'un message", () => {
+  const etats = { running: "en cours", waiting_question: "te pose une question", idle: "" };
+  const s = session("C:\\Atelier\\CTO", { title: "Bonjour, peux-tu", preview: "Tu as raison : les machines" });
+  const o = { label: "CTO", partage: false, etats };
+  assert.deepEqual(sousNom(s, o), { etat: "", titre: "" });
+  assert.deepEqual(sousNom({ ...s, status: "running" }, o), { etat: "", titre: "" }, "les trois points le disent déjà");
+  assert.equal(sousNom({ ...s, status: "waiting_question" }, o).etat, "te pose une question");
+  assert.equal(sousNom({ ...s, status: "waiting_question" }, { ...o, muet: "Vu il y a 3 min" }).etat, "Vu il y a 3 min", "poste muet : son état n'est plus sûr");
+  assert.equal(sousNom(s, { ...o, partage: true }).titre, "Bonjour, peux-tu");
+  assert.equal(sousNom({ ...s, title: "CTO" }, { ...o, partage: true }).titre, "", "le nom ne se redit pas");
+  assert.deepEqual([...nomsPartages([s, session("C:\\Atelier\\CTO"), session("C:\\Atelier\\Equipe\\agents\\QA")], PROJETS)], ["CTO"]);
+});
+
+test("un agent renommé porte son nom dans son dossier aussi, pas celui du dossier", () => {
+  const s = session("C:\\Atelier\\CTO", { title: "Dessinateur", titleFixed: true });
+  assert.deepEqual(groupSessions([s], PROJETS).map((g) => [g.name, g.rows.map((r) => r.label)]), [["Atelier", ["Dessinateur"]]]);
 });

@@ -17,12 +17,14 @@ test("chaque cause nomme le poste et dit quoi faire", () => {
   assert.ok(direPoste("autre", "Bureau").texte);
 });
 
-test("les trois causes du réseau privé disent le geste qui les règle", () => {
-  for (const c of ["reseau-eteint", "hors-ligne", "non-publie"] as const) assert.equal(lireCause(c), c);
+test("les quatre causes du réseau privé disent le geste qui les règle", () => {
+  for (const c of ["reseau-eteint", "hors-ligne", "non-publie", "muet"] as const) assert.equal(lireCause(c), c);
   assert.match(direPoste("reseau-eteint", "Bureau").texte, /Bureau se joint par ce réseau/);
   assert.match(direPoste("hors-ligne", "Bureau").titre, /Bureau est hors ligne/);
   assert.match(direPoste("hors-ligne", "Bureau").texte, /Allume ce poste/);
   assert.match(direPoste("non-publie", "Bureau").texte, /tailscale serve --bg 4400/);
+  assert.match(direPoste("muet", "Bureau").texte, /en veille.*pare-feu/);
+  assert.doesNotMatch(direPoste("muet", "Bureau").texte, /tailscale serve/);
 });
 
 test("réseau privé : le titre dit l'état du moment, et chaque état son geste", () => {

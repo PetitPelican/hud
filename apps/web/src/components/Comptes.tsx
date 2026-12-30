@@ -2,11 +2,13 @@
 // Le bouton nomme le service ; un compte tient sur une ligne : son adresse, son forfait, ses deux jauges, son geste.
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import type { AccountState, ProviderId, Usage } from "../../../../packages/protocol/src/index.ts";
-import { cibleConnexion, epuise, estCePoste, jaugesCompte, nomNouveauCompte, plusieursComptes, profilsDe, type JaugeCompte } from "../lib/comptes.ts";
+import { bloqueDit, cibleConnexion, epuise, estCePoste, jaugesCompte, nomCompte, nomNouveauCompte, plusieursComptes, profilsDe, type JaugeCompte } from "../lib/comptes.ts";
 import { alerteAcces, carteGithub } from "../lib/github.ts";
 import { usePick, useStore, type AccountProfileItem, type ImportPreview } from "../lib/store.ts";
+import { QuestionCompte } from "./ChoixCompte.tsx";
+import { RondCompte } from "./CompteAgent.tsx";
 import { Marque, NOM, type Service } from "./Marque.tsx";
-import { D, Trait } from "./Pictos.tsx";
+import { D, M, Trait } from "./Pictos.tsx";
 
 const DISCRET = "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1.5 text-[13px] hover:bg-hover disabled:opacity-50 max-md:min-h-10 max-md:text-sm";
 const PLEIN = "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-ink px-4 py-1.5 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50 max-md:min-h-10 max-md:text-sm";
@@ -63,16 +65,22 @@ function Jauge({ j }: { j: JaugeCompte }) {
 }
 
 /** Un compte connecté : adresse et forfait, jauges, geste. Les limites par modèle se déplient d'un clic sur les jauges. */
-function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascule }: { p: AccountProfileItem; s: AccountState; usage: Usage | null; plusieurs: boolean; actif: boolean; conseille: boolean; onFait: () => void; onBascule: () => void }) {
-  const { activateAccountProfile, profileAccount, loadAccountProfiles, sessions } = usePick("activateAccountProfile", "profileAccount", "loadAccountProfiles", "sessions");
+function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait }: { p: AccountProfileItem; s: AccountState; usage: Usage | null; plusieurs: boolean; actif: boolean; conseille: boolean; onFait: () => void }) {
+  const { profileAccount, loadAccountProfiles, renommerCompte, sessions } = usePick("profileAccount", "loadAccountProfiles", "renommerCompte", "sessions");
   const [demande, setDemande] = useState(false);
+  const [bascule, setBascule] = useState(false);
   const [busy, setBusy] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const { principales, autres } = jaugesCompte(usage, Date.now());
   // Une limite par modèle presque pleine ne se cache pas : elle est dépliée d'office.
   const [voir, setVoir] = useState<boolean | null>(null);
   const ouvert = voir ?? autres.some((j) => j.pct >= 75);
-  const nom = s.email ?? p.label;
+  const nom = p.nom ?? s.email ?? p.label;
+  const [nommer, setNommer] = useState<string | null>(null);
+  const garderNom = () => {
+    if (nommer !== null && nommer.trim() !== (p.nom ?? "")) void renommerCompte(p.id, nommer).then(setErreur);
+    setNommer(null);
+  };
   const enCours = actif ? Object.values(sessions).filter((x) => !x.archived && x.provider === p.provider && x.status === "running").length : 0;
   const geste = async (f: () => Promise<string | null>) => {
     setBusy(true);
@@ -93,11 +101,24 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascu
       <div className="grid items-center gap-x-6 gap-y-3 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)_144px] max-md:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0 text-[13px]">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="min-w-0 truncate" title={nom}>
-              {nom}
-            </span>
+            {p.provider === "claude" && plusieurs && <RondCompte id={p.id} />}
+            {nommer === null ? (
+              <>
+                <span className="min-w-0 truncate" title={nom}>
+                  {nom}
+                </span>
+                {p.provider === "claude" && (
+                  <button type="button" aria-label={`Renommer le compte ${nom}`} title="Le nom montré à côté de chaque agent" onClick={() => setNommer(p.nom ?? nomCompte(p))} className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11">
+                    <Trait d={M.renommer} taille={13} />
+                  </button>
+                )}
+              </>
+            ) : (
+              <input autoFocus value={nommer} maxLength={40} aria-label="Nom du compte" placeholder={s.email ?? p.label} onChange={(e) => setNommer(e.target.value)} onBlur={garderNom} onKeyDown={(e) => (e.key === "Enter" ? garderNom() : e.key === "Escape" && (e.stopPropagation(), setNommer(null)))} className="w-full min-w-0 rounded-lg border border-line bg-raised px-2 py-1 text-sm" />
+            )}
           </div>
-          <div className="truncate text-muted first-letter:uppercase">{usage?.plan ?? s.method ?? ""}</div>
+          <div className="truncate text-muted first-letter:uppercase">{[usage?.plan ?? s.method, p.nom && s.email].filter(Boolean).join(" · ")}</div>
+          {bloqueDit(usage, Date.now()) && <div data-bloque className="font-medium text-bad">{bloqueDit(usage, Date.now())}</div>}
         </div>
         <div className={`min-w-0 max-md:order-3 max-md:col-span-2 ${principales.length || (usage && !usage.available) ? "" : "max-md:hidden"}`}>
           {principales.length > 0 ? (
@@ -125,14 +146,8 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascu
           )}
         </div>
         <div className={`flex items-end gap-1.5 md:flex-col ${!actif || plusieurs ? "max-md:order-4 max-md:col-span-2 max-md:flex-row-reverse max-md:items-center max-md:justify-between" : "max-md:self-start"}`}>
-          {!actif && (
-            <button type="button" disabled={busy} onClick={() =>
-                void geste(async () => {
-                  const e = await activateAccountProfile(p.id);
-                  if (!e) onBascule();
-                  return e;
-                })
-              } className={conseille ? PLEIN : DISCRET}>
+          {!actif && !bascule && (
+            <button type="button" disabled={busy} onClick={() => (setDemande(false), setBascule(true))} className={conseille ? PLEIN : DISCRET}>
               Utiliser ce compte
             </button>
           )}
@@ -143,12 +158,13 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait, onBascu
             </span>
           )}
           {!demande && (
-            <button type="button" data-deconnecter disabled={busy} onClick={() => setDemande(true)} className={LIEN}>
+            <button type="button" data-deconnecter disabled={busy} onClick={() => (setBascule(false), setDemande(true))} className={LIEN + " max-md:mr-auto"}>
               Se déconnecter
             </button>
           )}
         </div>
       </div>
+      {bascule && !actif && <QuestionCompte p={p} onFini={() => setBascule(false)} />}
       {demande && (
         <div role="alert" className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
           <span className="min-w-[min(100%,16rem)] flex-1">
@@ -294,7 +310,6 @@ function CarteAgent({ service }: { service: ProviderId }) {
   const [busy, setBusy] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const [vientDeSeConnecter, setVient] = useState(false);
-  const [bascule, setBascule] = useState(false);
   const cle = profils.map((p) => p.id).join(" ");
 
   useEffect(() => {
@@ -410,14 +425,9 @@ function CarteAgent({ service }: { service: ProviderId }) {
   return (
     <Carte service={service} etat="ok" mot={plusieurs ? `${connectes.length} comptes connectés` : "Connecté"} geste={ajout && boutonAjouter}>
       {connectes.map((p) => (
-        <LigneCompte key={p.id} p={p} s={etat(p.id)!} usage={consommation(p.id)} plusieurs={plusieurs} actif={p.id === actif} conseille={(auBout && !epuise(consommation(p.id), Date.now())) || etat(actif)?.connected === false} onFait={() => void loadUsage(true)} onBascule={() => setBascule(true)} />
+        <LigneCompte key={p.id} p={p} s={etat(p.id)!} usage={consommation(p.id)} plusieurs={plusieurs} actif={p.id === actif} conseille={(auBout && !epuise(consommation(p.id), Date.now())) || etat(actif)?.connected === false} onFait={() => void loadUsage(true)} />
       ))}
       {enCours && <Connexion id={enCours.id} s={etat(enCours.id)!} ajout onAnnule={() => void annuler(enCours.id)} />}
-      {bascule && service === "claude" && (
-        <p role="status" className={DEDANS + " text-[13px] text-muted"}>
-          Chaque agent passe sur ce compte à son prochain message, avec sa conversation et ses outils.
-        </p>
-      )}
       {!enCours && arrive && (
         <p role="status" className={DEDANS + " text-[13px] text-muted"}>
           Connexion reçue, vérification du compte…

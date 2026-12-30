@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AgentMemoryFile, AgentMemoryResponse, HarnaisAgentStatus, HarnaisInstructionFile, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { nomCourt, nomDocument, normPath, uniteDe } from "../lib/atelier.ts";
 import { joindreFichier } from "../lib/brouillons.ts";
+import { moteurAgent } from "../lib/moteurs.ts";
 import { useReglages } from "../lib/reglages-service.ts";
 import { basculeChoix } from "../lib/sauvegarde.ts";
 import { useStore, type PartieAgent } from "../lib/store.ts";
@@ -26,9 +27,11 @@ export async function ouvrirSession(a: { name: string; cwd: string }): Promise<s
     st.select(s.id);
     return s.id;
   }
-  // Un modèle réglé sur un autre service que celui de la saisie : la session part avec le sien.
-  const voulu = useReglages.getState().etat?.agents.find((x) => normPath(x.chemin) === normPath(a.cwd))?.modele.valeur?.service;
-  const erreur = await st.openAgentSession(a.cwd, voulu && st.providers.some((p) => p.id === voulu && p.available) ? voulu : st.draftProvider, a.name);
+  // Sans conversation : le moteur réglé pour lui, son rôle, ou les nouveaux agents ; sinon celui de la saisie.
+  if (!useReglages.getState().etat) await useReglages.getState().lire();
+  const etat = useReglages.getState().etat;
+  const voulu = moteurAgent(etat, etat?.agents.find((x) => normPath(x.chemin) === normPath(a.cwd)) ?? null, null, st.draftProvider);
+  const erreur = await st.openAgentSession(a.cwd, st.providers.some((p) => p.id === voulu && p.available) ? voulu : st.draftProvider, a.name);
   if (erreur) st.set({ notice: erreur });
   return erreur ? null : useStore.getState().activeId;
 }
@@ -208,13 +211,13 @@ export function Lecteur({ documents, vide, geste }: { documents: { path: string;
   if (!ouvert) return <p className="py-8 text-sm text-muted">{vide}</p>;
   const lu = doc?.path === ouvert.path ? doc : null;
   return (
-    <div className={`mt-[22px] ${documents.length > 1 ? "grid items-start gap-[22px] lg:grid-cols-[260px_minmax(0,1fr)]" : ""}`}>
+    <div className={`mt-5 ${documents.length > 1 ? "grid items-start gap-[22px] lg:grid-cols-[260px_minmax(0,1fr)]" : ""}`}>
       {documents.length > 1 && (
         <nav aria-label="Documents" className="overflow-y-auto rounded-xl border border-line bg-raised p-1.5 max-lg:max-h-64 lg:max-h-[70vh]">
           {documents.map((d) => {
             const on = d.path === ouvert.path;
             return (
-              <button key={d.path} type="button" title={d.path} onClick={() => setChoisi(d.path)} aria-current={on ? "true" : undefined} className={`block w-full rounded-lg px-2.5 py-2 text-left ${on ? "bg-sel" : "hover:bg-hover"}`}>
+              <button key={d.path} type="button" title={d.path} onClick={() => setChoisi(d.path)} aria-current={on ? "true" : undefined} className={`flex min-h-11 w-full flex-col justify-center rounded-lg px-2.5 py-1 text-left ${on ? "bg-sel" : "hover:bg-hover"}`}>
                 <span className="block truncate text-sm font-medium">{d.titre}</span>
                 <span className="block truncate text-[12.5px] text-muted">{d.phrase}</span>
               </button>
@@ -223,7 +226,7 @@ export function Lecteur({ documents, vide, geste }: { documents: { path: string;
         </nav>
       )}
       <article className="min-w-0 rounded-xl border border-line bg-raised">
-        <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
+        <header className="flex min-h-11 flex-wrap items-center gap-3 border-b border-line px-3 py-1.5">
           <h2 title={ouvert.path} className="min-w-0 flex-1 truncate text-[15px] font-semibold">
             {ouvert.titre}
           </h2>
@@ -233,7 +236,7 @@ export function Lecteur({ documents, vide, geste }: { documents: { path: string;
             </button>
           )}
         </header>
-        <div className="px-4 py-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
+        <div className="px-3 py-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
           {!lu ? (
             <p className="text-muted">Lecture…</p>
           ) : lu.erreur ? (

@@ -1,6 +1,7 @@
 // Le menu des longues listes de modèles (OpenCode en sert des dizaines) : qui va dans quel groupe, et comment un
 // nom reçu « Service / Modèle » se lit. Sans écran ni service, pour s'essayer seul.
 import type { Choice } from "../../../../packages/protocol/src/index.ts";
+import { comparerVersions, lireVersion } from "../../../../packages/protocol/src/familles.ts";
 import type { PreferencesModeles, UsageModele } from "../../../../packages/protocol/src/modeles.ts";
 
 /** Jusque-là, le menu habituel suffit ; au-delà, la recherche et les groupes. « Par défaut » ne compte pas : ce n'est pas un modèle. */
@@ -17,6 +18,18 @@ export function couper(recu: string): { nom: string; service: string | null } {
   return i < 0 || !service || !nom ? { nom: recu, service: null } : { nom, service };
 }
 
+/**
+ * La dernière version de chaque famille, et les autres (l'humain, 30/12 : « on veut juste les dernières versions »).
+ * Un nom sans version reste : c'est le raccourci du service vers la sienne. Un catalogue à services (OpenCode) a ses
+ * propres groupes : rien n'y est mis de côté.
+ */
+export function dernieres<T extends { name: string }>(models: readonly T[]): { recents: T[]; anciens: T[] } {
+  const lus = models.map((m) => ({ m, ...lireVersion(m.name), aService: couper(m.name).service !== null }));
+  const depasse = (x: (typeof lus)[number]) =>
+    !x.aService && x.version.length > 0 && lus.some((y) => !y.aService && y.famille === x.famille && comparerVersions(y.version, x.version) > 0);
+  return { recents: lus.filter((x) => !depasse(x)).map((x) => x.m), anciens: lus.filter(depasse).map((x) => x.m) };
+}
+
 /** Derrière un nom, le service sans celui de l'agent : « OpenCode Go » devient « Go ». */
 export const serviceCourt = (service: string, agent: string): string => (service.startsWith(agent + " ") ? service.slice(agent.length + 1) : service);
 
@@ -31,6 +44,8 @@ export type Groupe = {
   ouvert: boolean;
   /** Hors de son groupe de service, une ligne dit d'où elle vient. */
   dit: boolean;
+  /** Se referme avec le menu : l'ouvrir une fois ne le laisse pas ouvert pour toujours. */
+  passager?: boolean;
 };
 
 const plat = (t: string): string => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -66,11 +81,17 @@ export function groupes(o: {
   // Les favoris dans l'ordre où ils ont été mis ; un modèle que le catalogue ne sert plus ne se montre pas (le service le garde).
   const mis = favoris.flatMap((c) => (c.startsWith(o.provider + ":") ? (parId.get(c.slice(o.provider.length + 1)) ?? []) : []));
   const utilises = lignes
-    .filter((l) => !l.favori && envois.has(l.id))
+    // Une liste courte de dernières versions se lit d'un coup d'œil : la redire par usage ferait des doublons.
+    .filter((l) => l.service !== null && !l.favori && envois.has(l.id))
     .sort((a, b) => envois.get(b.id)! - envois.get(a.id)!)
     .slice(0, PLUS_UTILISES);
   const services = new Map<string, Ligne[]>();
+  const anciens = new Set(dernieres(models).anciens.map((m) => m.id));
+  // Le modèle en service se voit toujours, même dépassé.
+  if (o.courant) anciens.delete(o.courant);
+  const plus = lignes.filter((l) => anciens.has(l.id));
   for (const l of lignes) {
+    if (anciens.has(l.id)) continue;
     const s = l.service ?? o.agent;
     services.set(s, [...(services.get(s) ?? []), l]);
   }
@@ -83,5 +104,9 @@ export function groupes(o: {
   ].filter((g) => g.lignes.length > 0);
   // Ni favori ni compte : le service du modèle en cours s'ouvre, plutôt que des titres repliés seuls.
   const repli = tete.length ? null : (tries.find(([, ls]) => ls.some((l) => l.id === o.courant)) ?? tries[0])?.[0];
-  return [...tete, ...tries.map(([s, ls]) => ({ id: `service:${s}`, titre: s, lignes: ls, ouvert: s === repli, dit: false }))];
+  return [
+    ...tete,
+    ...tries.map(([s, ls]) => ({ id: `service:${s}`, titre: s, lignes: ls, ouvert: s === repli || ls.some((l) => l.service === null), dit: false })),
+    ...(plus.length ? [{ id: "plus", titre: "Plus de modèles", lignes: plus, ouvert: false, dit: false, passager: true }] : []),
+  ];
 }

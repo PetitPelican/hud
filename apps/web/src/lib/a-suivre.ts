@@ -1,7 +1,7 @@
 // La section « À suivre », en haut de la liste : tout agent qui n'est pas au repos y monte, et retourne dans sa section
 // quand il n'y a plus rien à en attendre (demandé le 29/12/2026 ; forme et règles de Designer).
 import type { Project, Section, SessionSummary } from "../../../../packages/protocol/src/index.ts";
-import { etatListe } from "./etat.ts";
+import { auTravail, etatListe } from "./etat.ts";
 import { place, type Group } from "./groups.ts";
 import { unread, type Seen } from "./seen.ts";
 
@@ -70,8 +70,7 @@ export function avancer(suivi: Suivi | null, sessions: SessionSummary[], seen: S
     if (etat === "waiting_question") etats[s.id] = "question";
     else if (etat === "waiting_permission") etats[s.id] = "accord";
     else if (etat === "error") etats[s.id] = "erreur";
-    // Son tour est fini, mais un sous-agent travaille encore pour lui : il n'a pas rendu la main.
-    else if (etat === "running" || (etat === "idle" && s.sousAgents > 0)) monter(s.id, "travail");
+    else if (auTravail(s)) monter(s.id, "travail");
     // Fini : à relire ; ouvert, il est « Lu » sur-le-champ, et garde sa place tant que sa conversation est à l'écran.
     else if (etat === "idle" && unread(s, seen, false)) etats[s.id] = "fini";
     // Lu, mais ses essais tournent encore : il reprendra seul à leur fin. Une page servie, elle, reste allumée sans rien promettre.

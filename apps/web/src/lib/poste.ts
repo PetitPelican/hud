@@ -18,6 +18,7 @@ export function direPoste(cause: CausePoste, nom: string, detail = ""): { titre:
   if (cause === "reseau-eteint") return { titre: `Le réseau privé n'est pas connecté`, texte: `${nom} se joint par ce réseau.` };
   if (cause === "hors-ligne") return { titre: `${nom} est hors ligne sur le réseau privé`, texte: "Allume ce poste et vérifie qu'il est connecté au même réseau privé." };
   if (cause === "non-publie") return { titre: `HUD n'est pas publié sur ${nom}`, texte: `${nom} répond sur le réseau privé. Sur ce poste, lance HUD, puis dans un terminal : ${PUBLIER}` };
+  if (cause === "muet") return { titre: `HUD ne répond pas sur ${nom}`, texte: `${nom} est en ligne sur le réseau privé, mais rien ne revient. Il est peut-être en veille, ou une règle du réseau ou un pare-feu bloque HUD.` };
   return { titre: `${nom} ne s'ouvre pas`, texte: detail || "Sa réponse n'est pas celle attendue." };
 }
 

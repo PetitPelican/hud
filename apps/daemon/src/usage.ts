@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpConnection, type AgentCommand } from "./acp.ts";
 import type { MultiUsage, ProviderId, Usage, UsageLimit } from "../../../packages/protocol/src/index.ts";
+import { rangerLimites } from "../../../packages/protocol/src/limites.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -141,7 +142,8 @@ abstract class Releve {
 
   protected poser(u: Usage): Usage {
     this.essaye = this.now();
-    return (this.last = u);
+    // Chaque moteur annonce ses limites dans son ordre à lui : tout ce qui sort d'ici suit le même.
+    return (this.last = { ...u, limits: rangerLimites(u.limits) });
   }
 
   read(fresh = false): Promise<Usage> {
@@ -562,12 +564,11 @@ export class OpencodeUsageProbe extends Releve {
  * Agrège les forfaits dans la forme attendue par `/api/usage` (rétro-compatible). `arrive` : chacun dès qu'il est lu,
  * sans attendre les autres.
  */
-export async function readAllUsage(claude: UsageProbe, antigravity: AntigravityUsageProbe | null, opencode: OpencodeUsageProbe | null, fresh = false, arrive: (provider: ProviderId, u: Usage) => void = () => {}): Promise<MultiUsage> {
+export async function readAllUsage(claude: UsageProbe, antigravity: AntigravityUsageProbe | null, opencode: OpencodeUsageProbe | null, fresh = false, arrive: (provider: ProviderId, u: Usage) => Usage | void = () => {}): Promise<MultiUsage> {
   const lire = async (provider: ProviderId, p: { read(fresh: boolean): Promise<Usage> } | null): Promise<Usage | undefined> => {
     if (!p) return undefined;
     const u: Usage = { ...(await p.read(fresh)), provider };
-    arrive(provider, u);
-    return u;
+    return arrive(provider, u) ?? u;
   };
   const [c, a, o] = await Promise.all([lire("claude", claude), lire("antigravity", antigravity), lire("opencode", opencode)]);
   const cu = c!;

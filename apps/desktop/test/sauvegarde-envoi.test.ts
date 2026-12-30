@@ -15,7 +15,7 @@ import { agentsDe, type Contenu, dernierEnvoye, distantInattendu, ecrireConfig, 
 import { type App, AppMorte, type Depot, Github, type Lien } from "../src/envoi/github.ts";
 import { assistantGit, ecrireReglage, lireReglage, lireResultat, ouvrirPage, paquetRefuse, pousser } from "../src/envoi/main.ts";
 import { entier } from "../src/envoi/fenetre.ts";
-import { type Deps, type Ecran, ecranFinal, nommer, parcours, type Reglage, type ResultatPaquet, type Trace } from "../src/envoi/parcours.ts";
+import { PAGE_PERIMEE_MS, type Deps, type Ecran, ecranFinal, nommer, parcours, type Reglage, type ResultatPaquet, type Trace } from "../src/envoi/parcours.ts";
 
 const URL_GIT = "https://github.com/moi/memoires.git";
 const git = (depot: string, ...a: string[]) => execFileSync("git", ["-C", depot, ...a], { encoding: "utf8", env: envGit() });
@@ -176,6 +176,8 @@ type Monde = {
   sansReponse?: boolean;
   /** `jamais` : l'humain ne crée pas l'app, la fenêtre attend. */
   creation?: "jamais" | Error;
+  /** Combien de fois la page de GitHub expire sous les yeux de l'humain. */
+  perimees?: number;
   /** L'accès d'envoi que GitHub refuse d'ouvrir. */
   ouverture?: Error;
   preparer?: string | null;
@@ -208,6 +210,7 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
   const contenus = [...(m.contenus ?? [CONTENU])];
   const liens = Array.isArray(m.liens) ? [...m.liens] : null;
   let regards = 0;
+  let perimees = m.perimees ?? 0;
   const reste = Object.fromEntries(Object.entries(clics).map(([k, v]) => [k, Array.isArray(v) ? [...v] : [v]]));
   const faux = {
     creerApp: async (ouvrir: (u: string) => void, s: AbortSignal) => {
@@ -246,12 +249,15 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
 
   // Comme dans la vraie fenêtre : un clic vaut pour l'écran montré à cet instant, même montré après qu'on l'attende.
   let attente: ((id: string) => void) | null = null;
+  /** L'écran que l'humain regarde sans cliquer (« - »). */
+  let laisse: Ecran | null = null;
   const jouerClic = () =>
     void setImmediate(() => {
       const e = ecrans.at(-1);
-      if (!attente || !e) return;
+      if (!attente || !e || e === laisse) return;
       const id = reste[e.titre]?.shift();
       if (id === undefined) return; // personne ne clique
+      if (id === "-") return void (laisse = e);
       if (id === "x") return ferme.abort();
       assert.ok(e.boutons?.some((b) => b.id === id), `« ${e.titre} » n'a pas de bouton ${id}`);
       const ok = attente;
@@ -281,7 +287,12 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
       if (m.paquet instanceof Error) throw m.paquet;
       return m.paquet ?? { etat: "ok", raison: null };
     },
-    dormir: (_ms, s) => new Promise<void>((ok, ko) => setImmediate(() => (s?.aborted ? ko(new Error("abandonné")) : ok()))),
+    dormir: (ms, s) =>
+      new Promise<void>((ok, ko) => {
+        // Le délai de la page de GitHub ne passe que si l'essai le demande.
+        if (ms === PAGE_PERIMEE_MS && perimees-- <= 0) return void s?.addEventListener("abort", () => ko(new Error("abandonné")), { once: true });
+        setImmediate(() => (s?.aborted ? ko(new Error("abandonné")) : ok()));
+      }),
     fenetre: {
       signal: ferme.signal,
       montrer: (e) => {
@@ -764,6 +775,17 @@ test("création de l'app en attente : la page fermée se rouvre à la même adre
   assert.equal(r.fin.occupe, undefined, "c'est à l'humain d'agir : rien ne tourne");
   assert.match(r.fin.garde!, /Rouvrir GitHub/);
   assert.deepEqual(r.reglages, []);
+  assert.equal(r.traces.at(-1)!.etat, "abandonne");
+});
+
+test("la page de GitHub expire : la fenêtre le dit avant lui, « Rouvrir GitHub » la refait, et l'annulation tient", async () => {
+  assert.ok(PAGE_PERIMEE_MS < 5 * 60_000, "GitHub l'oublie à cinq minutes");
+  const r = await jouer({ creation: "jamais", perimees: 1, reglage: NEUF }, { "Relie HUD à GitHub": ["creer", "-", "annuler"], "La page de GitHub a expiré": "ouvrir" });
+  assert.deepEqual(r.titres, ["Relie HUD à GitHub", "Relie HUD à GitHub", "La page de GitHub a expiré", "Relie HUD à GitHub"]);
+  assert.deepEqual(r.ouvertes, ["local", "local"]);
+  assert.equal(boutons(r.ecrans[2]!), "Rouvrir GitHub* | Annuler");
+  // Le message exact de GitHub, celui que l'humain a sous les yeux.
+  for (const e of r.ecrans.slice(1)) assert.match(e.garde!, /We didn't find an App Manifest/);
   assert.equal(r.traces.at(-1)!.etat, "abandonne");
 });
 

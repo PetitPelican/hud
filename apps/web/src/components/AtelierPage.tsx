@@ -10,7 +10,6 @@ import { Accueil } from "./AtelierAccueil.tsx";
 import { Lecteur, PageAgent, resumeConsignes, sessionDe } from "./AtelierAgent.tsx";
 import { PageAgents } from "./AtelierAgents.tsx";
 import { Picto, type NomPicto } from "./AtelierVisuel.tsx";
-import { Abonnements } from "./Bascule.tsx";
 import { Automatismes, GestesRepetes, Mesures } from "./AtelierAvance.tsx";
 import { copieGithub } from "../lib/github.ts";
 import { Bloc, Ligne, Liste, ouvrirPage, Pastille, Retour, Rond, Tete } from "./AtelierBase.tsx";
@@ -85,7 +84,7 @@ export function useIndicateurs(maintenant: number): Partial<Record<Entree, React
       </span>
     ),
     outils: outils !== null && <span className="text-[12.5px] text-muted tabular-nums">{outils}</span>,
-    sauvegarde: sauvegarde && (refus ? signe("al", "text-bad", "Le dernier envoi a été refusé") : !sauvegarde.envoi ? signe("al", "text-accent-text", "Pas encore de copie") : signe("ok", "text-ok", "Une copie est envoyée")),
+    sauvegarde: sauvegarde && (refus ? signe("ok", "text-accent-text", "Le dernier envoi a été refusé") : !sauvegarde.envoi ? signe("al", "text-accent-text", "Pas encore de copie") : signe("ok", "text-ok", "Une copie est envoyée")),
     entretien: corriger ? <Pastille n={corriger} /> : monitoring && !monitoring.error && !jamais.length ? signe("ok", "text-ok", "Rien à corriger") : null,
   };
 }
@@ -125,7 +124,7 @@ export function RetourAtelier() {
   const agent = useStore((s) => s.atelierAgent);
   const nom = useStore((s) => (agent ? s.harnais?.agents.find((a) => normPath(a.cwd) === normPath(agent.cwd)) : undefined));
   if (entree === "agent" && agent?.partie) return <Retour vers="agent" nom={nom ? nomCourt(nom) : "Agent"} onClick={() => ouvrirPage("agent", { cwd: agent.cwd, partie: null })} />;
-  const parent = PAGES[entree].parent;
+  const parent = PAGES[entree === "abonnements" ? "agents" : entree].parent;
   if (parent && parent !== "accueil") return <Retour vers={parent} />;
   return <Retour vers="accueil" nom="Atelier" onClick={() => useStore.getState().set({ sidebar: true })} />;
 }
@@ -142,7 +141,7 @@ export function AtelierPage() {
   return (
     // Une page neuve s'ouvre en haut.
     <div key={`${entree}:${partie ?? ""}`} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-      <div className={`atv mx-auto w-full px-4 pt-3 pb-12 md:px-10 md:pt-[26px] ${entree === "agents" ? "max-w-[1240px]" : "max-w-[1060px]"}`}>
+      <div className={`atv mx-auto w-full px-4 pt-3 pb-12 md:px-10 md:pt-[26px] ${entree === "agents" || entree === "abonnements" ? "max-w-[1240px]" : "max-w-[1060px]"}`}>
         <Contenu entree={entree} maintenant={maintenant} />
       </div>
     </div>
@@ -154,14 +153,14 @@ function Contenu({ entree, maintenant }: { entree: Entree; maintenant: number })
   switch (entree) {
     case "accueil":
       return <Accueil maintenant={maintenant} />;
+    // « Abonnements » a disparu dans « Tes agents » : un ancien lien y mène.
+    case "abonnements":
     case "agents":
       return <PageAgents />;
     case "agent":
       return <PageAgent vu={agentVu} />;
     case "regles":
       return <Regles />;
-    case "abonnements":
-      return <Sous entree={entree}><div className="mt-[22px]"><Abonnements /></div></Sous>;
     case "choisir-savoir":
       return <ChoisirAgent entree={entree} partie={null} />;
     case "choisir-outils":
@@ -176,9 +175,9 @@ function Contenu({ entree, maintenant }: { entree: Entree; maintenant: number })
       return (
         <div>
           <Tete titre={PAGES.avance.titre} phrase={PAGES.avance.phrase} />
-          <div className="atv-grille mt-[22px]">
+          <div className="atv-liste atv-grille mt-5">
             {AVANCE.map((x) => (
-              <button key={x} type="button" onClick={() => ouvrirPage(x)} className="atv-ca atv-avc">
+              <button key={x} type="button" onClick={() => ouvrirPage(x)} className="atv-rang atv-avc">
                 <span className="atv-pic">
                   <Picto nom={AVANCE_PICTO[x]!} />
                 </span>
@@ -198,7 +197,7 @@ function Contenu({ entree, maintenant }: { entree: Entree; maintenant: number })
     case "depots":
       return (
         <Sous entree={entree}>
-          <div className="mt-[22px]">
+          <div className="mt-4">
             <GitReposSettingsTab />
           </div>
         </Sous>
@@ -206,7 +205,7 @@ function Contenu({ entree, maintenant }: { entree: Entree; maintenant: number })
     case "roles":
       return (
         <Sous entree={entree}>
-          <div className="mt-[22px]">
+          <div className="mt-3">
             <DefautsAgents />
           </div>
         </Sous>
@@ -230,7 +229,7 @@ const AVANCE_PICTO: Partial<Record<Entree, NomPicto>> = { automatismes: "eclair"
 
 function Initiale({ nom }: { nom: string }) {
   return (
-    <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-sel text-[13px] font-semibold">
+    <span aria-hidden className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[7px] bg-sel text-xs font-semibold">
       {nom.charAt(0).toUpperCase()}
     </span>
   );

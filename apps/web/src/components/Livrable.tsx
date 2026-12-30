@@ -3,7 +3,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { FileView } from "../lib/files.ts";
 import { NOM_SORTE, premieresLignes, sorteDeNom, titreDuTexte, type Livrable, type Sorte } from "../lib/fil.ts";
 import { documentMiniature, MINIATURE_MAX } from "../lib/miniature.ts";
-import { remoteUrl, useStore } from "../lib/store.ts";
+import { useStore } from "../lib/store.ts";
 import { baseName } from "../lib/timeline.ts";
 import { Montres, useAvis } from "./Avis.tsx";
 import { D, Trait } from "./Pictos.tsx";
@@ -60,7 +60,7 @@ function Miniature({ sorte, fiche, plan }: { sorte: Sorte; fiche: FileView | "ra
   const [casse, setCasse] = useState(false);
   const view = fiche && fiche !== "rate" ? fiche : null;
   const page = useMemo(
-    () => (view?.kind === "html" && !view.truncated && view.size <= MINIATURE_MAX ? documentMiniature(view.text ?? "", new URL(remoteUrl(view.raw), location.href).href) : null),
+    () => (view?.kind === "html" && !view.truncated && view.size <= MINIATURE_MAX ? documentMiniature(view.text ?? "", new URL(view.raw, location.href).href) : null),
     [view],
   );
   const picto = (
@@ -71,7 +71,7 @@ function Miniature({ sorte, fiche, plan }: { sorte: Sorte; fiche: FileView | "ra
   if (plan !== undefined) return <Lignes texte={plan} />;
   if (!view) return picto;
   if (page) return <iframe title="" aria-hidden tabIndex={-1} sandbox="" referrerPolicy="no-referrer" srcDoc={page} className="pointer-events-none block h-[264px] w-[592px] origin-top-left scale-25 border-0 bg-white" />;
-  if (view.kind === "image" && view.size <= IMAGE_MAX && !casse) return <img src={remoteUrl(view.raw)} alt="" onError={() => setCasse(true)} className="block w-[148px] max-w-none" />;
+  if (view.kind === "image" && view.size <= IMAGE_MAX && !casse) return <img src={view.raw} alt="" onError={() => setCasse(true)} className="block w-[148px] max-w-none" />;
   if ((view.kind === "markdown" || view.kind === "text") && view.text?.trim()) return <Lignes texte={view.text} />;
   return picto;
 }

@@ -169,6 +169,8 @@ export async function togglePlugin(opts: {
     ecrireReglages(file, JSON.stringify(data, null, 2) + "\n");
     return;
   }
+  // Chaque moteur est nommé : un autre ne retombe jamais sur la commande d'Antigravity.
+  if (opts.provider !== "antigravity") throw new Error("Les extensions d'OpenCode ne se règlent pas depuis HUD : règle-les dans OpenCode.");
   const c = opts.agyCommand?.();
   if (!c || !c.ok) throw new Error(c?.reason ?? "Antigravity CLI introuvable");
   const baseArgs = c.cmd.args.filter((a) => a !== "acp");

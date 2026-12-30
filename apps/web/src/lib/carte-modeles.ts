@@ -18,10 +18,11 @@ export const dollars = (v: number, decimales = 2): string => (v === 0 ? "0 $" : 
 /** La note de qualité, à une décimale seulement quand elle en a. */
 export const note = (v: number): string => v.toFixed(v % 1 ? 1 : 0).replace(".", ",");
 
-export const AXES: Record<AxeCarte, { label: string; droite: string; fmt: (v: number) => string }> = {
-  cost: { label: "Prix par tâche", droite: "Moins cher", fmt: (v) => dollars(v) },
-  speed: { label: "Vitesse", droite: "Plus rapide", fmt: (v) => `${Math.round(v)} tok/s` },
-  price: { label: "Tarif", droite: "Moins cher", fmt: (v) => dollars(v, v < 1 ? 2 : 0) },
+/** `titre` sous l'axe ; `coin` et `chaque` finissent les mots de la légende. */
+export const AXES: Record<AxeCarte, { label: string; titre: string; coin: string; chaque: string; fmt: (v: number) => string }> = {
+  cost: { label: "Prix par tâche", titre: "Prix par tâche (échelle logarithmique)", coin: "doué et pas cher", chaque: "à chaque prix", fmt: (v) => dollars(v) },
+  speed: { label: "Vitesse", titre: "Vitesse (tokens par seconde)", coin: "doué et rapide", chaque: "à chaque vitesse", fmt: (v) => `${Math.round(v)} tok/s` },
+  price: { label: "Tarif", titre: "Tarif du million de tokens en sortie (échelle logarithmique)", coin: "doué et pas cher", chaque: "à chaque tarif", fmt: (v) => dollars(v, v < 1 ? 2 : 0) },
 };
 
 const VALEUR: Record<AxeCarte, (e: BenchmarkEntry) => number | null> = { cost: (e) => e.costPerTaskUsd, speed: (e) => e.speedTps, price: (e) => e.priceOutPerM };
@@ -47,25 +48,90 @@ export function parModele(entries: BenchmarkEntry[]): [string, BenchmarkEntry[]]
   return [...par].map(([m, l]): [string, BenchmarkEntry[]] => [m, l.sort(parEffort)]).sort((a, b) => haut(b[1]) - haut(a[1]) || a[0].localeCompare(b[0]));
 }
 
+// ── Les graduations ──────────────────────────────────────────────────────────
+
+/** Le plus petit pas rond (1 ; 2 ; 2,5 ; 5, à une puissance de dix près) au moins égal à `min`. */
+function pasRond(min: number): number {
+  const dix = 10 ** Math.floor(Math.log10(min));
+  return [1, 2, 2.5, 5, 10].map((m) => m * dix).find((p) => p >= min * (1 - 1e-9))!;
+}
+/** Les multiples d'un pas rond entre `a` et `b` : `n` intervalles au plus, par dix au moins dès que la place est là. */
+function auPas(a: number, b: number, n: number): number[] {
+  const pas = pasRond(Math.max((b - a) / n, Math.min(10, (b - a) / 3)));
+  const k0 = Math.ceil(a / pas);
+  return Array.from({ length: Math.floor(b / pas) - k0 + 1 }, (_, i) => Number(((k0 + i) * pas).toPrecision(12)));
+}
+/** 1, 2, 5 par décade entre `a` et `b` : les puissances de dix d'abord, puis les 5, puis les 2. */
+function parDecade(a: number, b: number): number[] {
+  const k0 = Math.floor(Math.log10(a));
+  const decades = Array.from({ length: Math.ceil(Math.log10(b)) - k0 + 1 }, (_, i) => k0 + i);
+  return [1, 5, 2].flatMap((m) => decades.map((k) => Number(`${m}e${k}`))).filter((v) => v >= a && v <= b);
+}
+
+/**
+ * Les valeurs rondes à écrire sous l'axe, entre `a` et `b`, à `ecart` pixels au moins l'une de l'autre.
+ * Un prix se lit par décade ; dans une vue trop serrée pour en montrer deux, au pas rond comme la vitesse.
+ */
+export function graduations(a: number, b: number, log: boolean, x: (v: number) => number, ecart: number, n: number): number[] {
+  const espacer = (l: number[]) => l.reduce<number[]>((o, v) => (o.every((w) => Math.abs(x(v) - x(w)) >= ecart) ? [...o, v] : o), []);
+  const decades = log ? espacer(parDecade(a, b)) : [];
+  return (decades.length > 1 ? decades : espacer(auPas(a, b, n))).sort((u, v) => u - v);
+}
+
+/** Une graduation s'écrit court : « 10 $ », « 0,50 $ », « 0,002 $ », et sans unité pour la vitesse. */
+export function graduation(v: number, axe: AxeCarte): string {
+  const court = String(v);
+  if (axe === "speed") return court.replace(".", ",");
+  const decimales = court.split(".")[1]?.length ?? 0;
+  return `${(decimales ? v.toFixed(Math.max(2, decimales)) : court).replace(".", ",")} $`;
+}
+
 type Boite = readonly [number, number, number, number];
 type Pose = { x: number; y: number };
 export type PointCourbe = { e: BenchmarkEntry; x: number; y: number; effort: (Pose & { texte: string }) | null };
 export type Courbe = { nom: string; service: BenchmarkEntry["provider"]; points: PointCourbe[]; etiquette: Pose | null };
 
+type Segment = readonly [number, number, number, number];
+
+/** Le trait [x1, y1, x2, y2] passe-t-il par ce rectangle ? */
+export function traverse([x1, y1, x2, y2]: Segment, [x, y, w, h]: Boite): boolean {
+  let debut = 0;
+  let fin = 1;
+  for (const [d, avant, apres] of [[x2 - x1, x - x1, x + w - x1], [y2 - y1, y - y1, y + h - y1]] as const) {
+    if (d === 0) {
+      if (avant > 0 || apres < 0) return false;
+      continue;
+    }
+    debut = Math.max(debut, Math.min(avant / d, apres / d));
+    fin = Math.min(fin, Math.max(avant / d, apres / d));
+  }
+  return debut <= fin;
+}
+
 /** Jusqu'à ce nombre de modèles, l'effort s'écrit à chaque point : en large, puis au téléphone. */
 export const PEU = { large: 7, etroit: 3 } as const;
 
 /** Les courbes d'effort des modèles montrés ; `null` quand aucun n'a la mesure. */
-export function courbes(entries: BenchmarkEntry[], axe: AxeCarte, etroit: boolean) {
-  const W = etroit ? 340 : 918;
+export function courbes(
+  /** Les entrées montrées. */
+  entries: BenchmarkEntry[],
+  axe: AxeCarte,
+  /** La place réelle, en pixels : dessinée à sa taille, la carte garde ses textes lisibles partout. */
+  largeur: number,
+  /** Toutes les entrées, filtres ou pas : le meilleur coin se mesure sur elles. */
+  toutes: BenchmarkEntry[],
+) {
+  const etroit = largeur < 560;
+  const W = Math.max(280, Math.round(largeur));
   const H = etroit ? 430 : 520;
   const gauche = 30;
   const droite = W - 14;
-  const haut = 14;
+  const haut = 30;
   const bas = H - 46;
   const valeur = VALEUR[axe];
   const log = LOG[axe];
-  const mesurees = entries.filter((e) => e.aaIndex !== null && (valeur(e) ?? 0) > 0);
+  const mesure = (e: BenchmarkEntry) => e.aaIndex !== null && (valeur(e) ?? 0) > 0;
+  const mesurees = entries.filter(mesure);
   const vus = new Set(mesurees.map((e) => e.model));
   const sans = [...new Set(entries.map((e) => e.model))].filter((m) => !vus.has(m));
   if (!mesurees.length) return null;
@@ -77,11 +143,8 @@ export function courbes(entries: BenchmarkEntry[], axe: AxeCarte, etroit: boolea
   const ys = mesurees.map((e) => e.aaIndex!);
   const y0 = Math.floor((Math.min(...ys) - 2) / 10) * 10;
   const y1 = Math.ceil((Math.max(...ys) + 2) / 10) * 10;
-  // Un prix bas est à droite, une grande vitesse aussi.
-  const X = (v: number) => {
-    const t = (f(v) - x0) / (x1 - x0);
-    return gauche + (log ? 1 - t : t) * (droite - gauche);
-  };
+  // La valeur monte vers la droite, prix compris.
+  const X = (v: number) => gauche + ((f(v) - x0) / (x1 - x0)) * (droite - gauche);
   const Y = (v: number) => haut + (1 - (v - y0) / (y1 - y0)) * (bas - haut);
 
   const modeles: Courbe[] = parModele(mesurees).map(([nom, l]) => ({
@@ -90,22 +153,40 @@ export function courbes(entries: BenchmarkEntry[], axe: AxeCarte, etroit: boolea
     points: l.map((e) => ({ e, x: X(valeur(e)!), y: Y(e.aaIndex!), effort: null })),
     etiquette: null,
   }));
-  // Les noms puis les efforts se posent sans recouvrir ni un point ni un autre texte.
-  const prises: Boite[] = modeles.flatMap((m) => m.points.map((p): Boite => [p.x - 7, p.y - 7, 14, 14]));
-  const poser = (w: number, essais: [number, number][]): Pose | null => {
-    const libre = essais.find(([x, y]) => x >= gauche && x + w <= W && y > 0 && !prises.some((b) => x < b[0] + b[2] && b[0] < x + w && y < b[1] + b[3] && b[1] < y + 14));
+  // Les noms puis les efforts se posent sans recouvrir ni le titre de la qualité, ni un point, ni un autre texte.
+  const prises: Boite[] = [[gauche - 22, 3, 48, 14], ...modeles.flatMap((m) => m.points.map((p): Boite => [p.x - 7, p.y - 7, 14, 14]))];
+  const poser = (w: number, essais: (readonly [number, number])[], bon: (b: Boite) => boolean = () => true): Pose | null => {
+    const libre = essais.find(([x, y]) => x >= gauche && x + w <= W && y > 0 && bon([x, y, w, 14]) && !prises.some((b) => x < b[0] + b[2] && b[0] < x + w && y < b[1] + b[3] && b[1] < y + 14));
     if (!libre) return null;
     prises.push([libre[0], libre[1], w, 14]);
     return { x: libre[0], y: libre[1] + 11 };
   };
   const muets: string[] = [];
-  for (const m of modeles) {
+  const traits = modeles.map((m) => m.points.slice(1).map((p, i): Segment => [m.points[i]!.x, m.points[i]!.y, p.x, p.y]));
+  const entre = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+  for (const [i, m] of modeles.entries()) {
+    const autres = traits.flatMap((t, j) => (j === i ? [] : t));
+    // Un nom se lit avec le point le plus proche : il est du modèle, et la courbe d'un autre ne passe ni sur le nom, ni entre les deux.
+    const etrangers = modeles.flatMap((x, j) => (j === i ? [] : x.points));
+    const loin = (b: Boite) => (p: { x: number; y: number }) => Math.hypot(p.x - entre(p.x, b[0], b[0] + b[2]), p.y - entre(p.y, b[1], b[1] + b[3]));
+    const sien = (b: Boite) => {
+      if (autres.some((t) => traverse(t, b))) return false;
+      const d = loin(b);
+      const voisin = Math.min(...etrangers.map(d));
+      return m.points.some((p) => {
+        const x = entre(p.x, b[0], b[0] + b[2]);
+        const y = entre(p.y, b[1], b[1] + b[3]);
+        if (d(p) > 26 || d(p) > voisin) return false;
+        const lien: Boite = [Math.min(p.x, x), Math.min(p.y, y), Math.abs(p.x - x), Math.abs(p.y - y)];
+        return !autres.some((t) => traverse(t, lien));
+      });
+    };
     const h = m.points.reduce((a, b) => (b.e.aaIndex! >= a.e.aaIndex! ? b : a));
     const w = m.nom.length * 6.7;
     m.etiquette = poser(w, [
       [h.x - w / 2, h.y - 26], [h.x + 11, h.y - 7], [h.x - w - 11, h.y - 7], [h.x + 8, h.y - 22], [h.x - w - 6, h.y - 22], [h.x - w / 2, h.y + 11],
       ...m.points.flatMap((p): [number, number][] => [[p.x + 10, p.y - 16], [p.x + 11, p.y - 7], [p.x - w - 10, p.y + 4], [p.x - w - 11, p.y - 7], [p.x - w / 2, p.y - 24], [p.x - w / 2, p.y + 10]]),
-    ]);
+    ], sien);
     if (!m.etiquette) muets.push(m.nom);
   }
   if (modeles.length <= (etroit ? PEU.etroit : PEU.large))
@@ -114,14 +195,34 @@ export function courbes(entries: BenchmarkEntry[], axe: AxeCarte, etroit: boolea
         if (p.e.effort === null) continue;
         const texte = nomEffort(p.e.effort);
         const w = texte.length * 6.2;
-        const pose = poser(w, [[p.x + 7, p.y - 18], [p.x - w - 7, p.y + 5], [p.x - w / 2, p.y + 10], [p.x - w / 2, p.y - 24], [p.x + 9, p.y + 3]]);
+        // Les courbes montent : au-dessus à gauche ou en dessous à droite d'abord, pour ne pas croiser le trait.
+        const pose = poser(w, [[p.x - w - 5, p.y - 20], [p.x + 6, p.y + 7], [p.x - w / 2, p.y + 11], [p.x - w / 2, p.y - 25], [p.x - w - 11, p.y - 7], [p.x + 11, p.y - 7]]);
         p.effort = pose && { ...pose, texte };
       }
   const lignes = Array.from({ length: (y1 - y0) / 10 + 1 }, (_, i) => y0 + i * 10).map((v) => ({ v, y: Y(v) }));
-  const n = log && etroit ? 3 : 4;
-  // Une échelle de prix se lit en valeurs rondes : 10 $, 1 $, 0,10 $. Moins de deux dans la vue : à parts égales.
-  const ronds = log ? Array.from({ length: 9 }, (_, i) => 10 ** (4 - i)).filter((v) => Math.log(v) >= x0 && Math.log(v) <= x1) : [];
-  const valeurs = ronds.length > 1 ? ronds : Array.from({ length: n }, (_, i) => x0 + ((x1 - x0) * (i + 0.5)) / n).map((t) => (log ? Math.exp(t) : t));
-  const reperes = valeurs.map((v) => ({ v, x: X(v) }));
-  return { W, H, gauche, droite, bas, Y, modeles, lignes, reperes, sans, muets };
+  const borne = (t: number) => (log ? Math.exp(t) : t);
+  const reperes = graduations(borne(x0), borne(x1), log, X, etroit ? 48 : 58, etroit ? 4 : 8).map((v) => ({ v, x: X(v) }));
+
+  // Le meilleur coin : la moitié la plus douée, côté pas cher ou côté rapide. Hors champ, il n'y en a pas.
+  const tout = toutes.filter(mesure);
+  const milieu = (l: number[]) => (Math.min(...l) + Math.max(...l)) / 2;
+  const cx = Math.max(gauche, Math.min(droite, gauche + ((milieu(tout.map((e) => f(valeur(e)!))) - x0) / (x1 - x0)) * (droite - gauche)));
+  const cy = Math.max(haut, Math.min(bas, Y(milieu(tout.map((e) => e.aaIndex!)))));
+  const zone = { x: log ? gauche : cx, y: haut, width: log ? cx - gauche : droite - cx, height: cy - haut };
+  const coin = zone.width > 1 && zone.height > 1 ? zone : null;
+
+  // Les meilleurs : du moins cher (ou du plus rapide) au plus doué, chaque point qui monte plus haut que les précédents.
+  let sommet = -Infinity;
+  const front =
+    modeles.length < 3
+      ? []
+      : [...mesurees]
+          .sort((a, b) => (log ? valeur(a)! - valeur(b)! : valeur(b)! - valeur(a)!) || b.aaIndex! - a.aaIndex!)
+          .filter((e) => {
+            if (e.aaIndex! <= sommet) return false;
+            sommet = e.aaIndex!;
+            return true;
+          })
+          .map((e) => ({ e, x: X(valeur(e)!), y: Y(e.aaIndex!) }));
+  return { W, H, gauche, droite, haut, bas, Y, modeles, lignes, reperes, coin, front: front.length > 1 ? front : [], sans, muets };
 }

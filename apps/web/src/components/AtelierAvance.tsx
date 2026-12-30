@@ -1,11 +1,12 @@
 // Les pages d'« Avancé », dans l'Atelier : ce qui se déclenche tout seul, les gestes répétés, et les
 // mesures. Rien ici n'est nécessaire au quotidien : les noms techniques y restent.
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { HarnaisHookEntry, HarnaisRepetitionsReport } from "../../../../packages/protocol/src/index.ts";
 import { pluriel } from "../../../../packages/protocol/src/mots.ts";
 import { HOOK_KIND_VISUAL } from "../lib/harnaisVisuals.ts";
 import { ageLisible, dateMesure, lignesSante } from "../lib/sante.ts";
 import { useStore } from "../lib/store.ts";
+import { DISCRET } from "./AtelierBase.tsx";
 import { MonitoringTab } from "./MonitoringTab.tsx";
 import { Select } from "./Select.tsx";
 import { AutorisationsActives } from "./Sheets.tsx";
@@ -72,7 +73,7 @@ export function Automatismes() {
   return (
     <div className="mt-[22px]">
       {docViewer && (
-        <div className="mb-4 space-y-2.5 rounded-2xl border border-line bg-bg/90 p-4 shadow-lg">
+        <div className="mb-4 space-y-2.5 rounded-xl border border-line bg-bg/90 p-4 shadow-lg">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
             <div className="min-w-0">
               <div className="truncate text-sm font-medium text-ink">{docViewer.title}</div>
@@ -149,69 +150,31 @@ export function Automatismes() {
               const items = hooksByEvent.get(grp.event);
               if (!items || items.length === 0) return null;
               return (
-                <section key={grp.event} className="space-y-2.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-meta font-medium text-muted">
-                        {grp.title}
-                      </h3>
-                      <span className="tabular-nums text-xs text-muted">{items.length}</span>
-                    </div>
-                    <span className="text-xs text-muted">{grp.desc}</span>
+                <section key={grp.event}>
+                  <div className="mx-1 mb-[7px] flex flex-wrap items-baseline gap-x-2 text-[13px]">
+                    <h3 className="font-medium text-muted">{grp.title}</h3>
+                    <span className="tabular-nums">{items.length}</span>
+                    <span className="ml-auto text-muted max-md:ml-0">{grp.desc}</span>
                   </div>
 
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    {items.map((h) => {
-                      const kv = HOOK_KIND_VISUAL[h.kind];
-                      return (
-                        <div
-                          key={h.id}
-                          style={{ "--c": kv.color } as CSSProperties}
-                          className="hud-neon-card flex flex-col justify-between rounded-[10px] p-3.5"
-                        >
-                          <div className="flex items-start gap-2.5">
-                            <div className="hud-neon-ring grid h-8 w-8 shrink-0 place-items-center rounded-full">
-                              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-                                <path d={kv.icon} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                              </svg>
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                <span className="truncate text-[13px] font-medium text-ink">{h.name}</span>
-                                <span className="shrink-0 text-xs font-medium text-muted">{kv.label}</span>
-                              </div>
-                              <p className="mt-1 text-xs leading-relaxed text-muted">{h.summary}</p>
-                            </div>
-                          </div>
-                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-line/50 pt-2 text-xs">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {h.matcher && (
-                                <span className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-ink/85">
-                                  {gestesDits(h.matcher)}
-                                </span>
-                              )}
-                              <span className="rounded-md border border-line/70 bg-surface/70 px-1.5 py-0.5 text-muted">
-                                {h.engines === "both" ? "Claude, Antigravity" : h.engines === "claude" ? "Claude" : "Antigravity"}
-                              </span>
-                              {h.source !== "harnais" && (
-                                <span className="rounded-md border border-transparent bg-sel px-1.5 py-0.5 text-accent-text">
-                                  {h.scope}
-                                </span>
-                              )}
-                            </div>
-                            {h.path && /\.(py|sh|ps1|mjs|js|ts)$/i.test(h.path) && (
-                              <button
-                                type="button"
-                                onClick={() => void openDoc(`${h.name} (${h.scope})`, h.path!)}
-                                className="rounded-md border border-line bg-surface px-2 py-0.5 text-xs text-ink hover:bg-hover"
-                              >
-                                Lire
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className="atv-liste atv-auto">
+                    {items.map((h) => (
+                      <div key={h.id} className="atv-rang">
+                        <b title={h.name}>{h.name}</b>
+                        <span className="atv-auto-dit">{h.summary}</span>
+                        <span className="atv-auto-ou">
+                          {h.matcher && <span>{gestesDits(h.matcher)}</span>}
+                          <span>{h.engines === "both" ? "Claude, Antigravity" : h.engines === "claude" ? "Claude" : "Antigravity"}</span>
+                          {h.source !== "harnais" && <span className="text-accent-text">{h.scope}</span>}
+                        </span>
+                        <span className="atv-auto-sorte">{HOOK_KIND_VISUAL[h.kind].label}</span>
+                        {h.path && /\.(py|sh|ps1|mjs|js|ts)$/i.test(h.path) && (
+                          <button type="button" onClick={() => void openDoc(`${h.name} (${h.scope})`, h.path!)} className={"atv-auto-lire " + DISCRET}>
+                            Lire
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 </section>
               );
@@ -240,12 +203,12 @@ export function GestesRepetes() {
   };
   return (
     <div className="mt-[22px]">
-      <div className="space-y-4">
-        <div className="rounded-2xl border border-line bg-raised/75 p-4">
+      <div className="space-y-3">
+        <div>
           <p className="text-xs leading-relaxed text-muted">
             Observe la forme des gestes que tes agents refont d'une session à l'autre (scripts réécrits, commandes répétées, captures relues) pour repérer les futurs super-outils à créer. Aucune donnée sensible ne sort.
           </p>
-          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <Select
               aria-label="Périmètre du veilleur"
               value={repScope}
@@ -292,9 +255,9 @@ export function GestesRepetes() {
                 Aucune répétition notable détectée sur cette période.
               </div>
             ) : (
-              <div className="divide-y divide-line/60 overflow-hidden rounded-xl border border-line bg-raised/60">
+              <div className="atv-liste">
                 {repReport.items.map((it, idx) => (
-                  <div key={idx} className="space-y-1 px-4 py-3">
+                  <div key={idx} className="atv-rang block">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-meta font-medium text-accent-text">
@@ -348,18 +311,18 @@ export function Mesures() {
     ["Jetons épargnés par tour", fmtK(agents.reduce((t, a) => t + a.savedTokensEstimate, 0))],
   ];
   return (
-    <div className="mt-[22px] space-y-8">
-      <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+    <div className="mt-3 space-y-5">
+      <dl className="flex flex-wrap gap-x-[26px] gap-y-1 text-[13px]">
         {chiffres.map(([nom, v]) => (
-          <div key={nom} className="rounded-xl border border-line bg-raised p-3">
-            <dt className="text-xs text-muted">{nom}</dt>
-            <dd className="mt-1 text-lg font-medium tabular-nums">{v}</dd>
+          <div key={nom} className="flex items-baseline gap-[7px]">
+            <dt className="text-muted">{nom}</dt>
+            <dd className="text-sm font-medium tabular-nums">{v}</dd>
           </div>
         ))}
       </dl>
       <MonitoringTab rep={monitoring} recharger={async () => void (await loadMonitoring())} maintenant={maintenant} />
-      <div className="space-y-3.5">
-        <div className="rounded-2xl border border-line bg-raised/75 p-4">
+      <div className="space-y-2.5">
+        <div className="rounded-xl border border-line bg-raised px-3 py-[9px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium text-ink">Santé du harnais, agent par agent (lecture seule)</span>
             <div className="flex items-center gap-2">

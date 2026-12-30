@@ -1,30 +1,34 @@
 // Sous la saisie, à droite, comme dans l'app Claude : le modèle, l'effort, le
 // mode et la jauge du forfait. Chacun est un mot simple qui ouvre son menu
 // au-dessus de lui ; l'effort a son bouton à lui, séparé du modèle.
+import { AutresComptes } from "./ChoixCompte.tsx";
 import { Marque, NOM } from "./Marque.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ouvrirPage } from "./AtelierBase.tsx";
 import { basculer } from "./Bascule.tsx";
+import { clicDehors } from "../lib/clic-dehors.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels, toggle } from "../lib/reglages.ts";
 import { ContextPop } from "./ContextPop.tsx";
+import { suivreBouton } from "../lib/suit-bouton.ts";
 import { departAuDessus } from "../lib/place-menu.ts";
 import { ChoixModeles, effortDuMenu } from "./ChoixModeles.tsx";
 import { listeLongue } from "../lib/modeles.ts";
 import type { Jauge } from "../lib/contexte.ts";
-import { ageReleve, headline, headlineLimit, nomLimite, resetText, tonForfait } from "../lib/usage.ts";
+import { ageReleve, headline, headlineLimit, nomLimite, resetText, tonForfait, usageDe } from "../lib/usage.ts";
 import { Nom } from "./Menu.tsx";
 import type { Choice, ProviderId, SessionOption, SessionSummary, Usage } from "../../../../packages/protocol/src/index.ts";
+import { rangerLimites } from "../../../../packages/protocol/src/limites.ts";
 
 /** `bord` : le bord droit visé ; la place à gauche se calcule une fois le menu mesuré. */
-type At = { bottom: number; bord: number; maxHeight: number };
+type At = { bottom?: number; top?: number; bord: number; maxHeight: number };
 
 /**
  * Un bouton et son menu, ouvert au-dessus de lui en position fixe (la saisie est
  * en bas de l'écran). Au clavier : flèches, Début, Fin, un chiffre choisit la
  * ligne qui le porte, Échap rend la main au bouton.
  */
-function Pop({ label, title, value, disabled, className = "", width = "w-72", aide, children }: { aide?: string; label: ReactNode; title: string; value?: string; disabled?: boolean; className?: string; width?: string; children: (close: () => void) => ReactNode }) {
+export function Pop({ label, title, value, disabled, className = "", width = "w-72", aide, dessous, children }: { /** En haut de l'écran, il s'ouvre sous son bouton. */ dessous?: boolean; aide?: string; label: ReactNode; title: string; value?: string; disabled?: boolean; className?: string; width?: string; children: (close: () => void) => ReactNode }) {
   const [at, setAt] = useState<At | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -46,10 +50,7 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ai
     };
     // La main va à la ligne cochée, sinon à la première.
     (panel.current?.querySelector<HTMLElement>("[data-item][aria-checked=true]") ?? items()[0])?.focus();
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!panel.current?.contains(t) && !btn.current?.contains(t)) close();
-    };
+    const dehors = clicDehors(() => [panel.current, btn.current], close);
     const onKey = (e: KeyboardEvent) => {
       const rows = items();
       const i = rows.indexOf(document.activeElement as HTMLElement);
@@ -73,23 +74,22 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ai
         }
       }
     };
-    const onScroll = (e: Event) => {
-      if (!panel.current?.contains(e.target as Node)) close();
-    };
     const onResize = () => close();
-    window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onScroll, true);
+    // Posé au-dessus de la saisie, qui change de hauteur : il suit son bouton.
+    const lacher = suivreBouton(() => btn.current, () => open());
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      dehors();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll, true);
+      lacher();
     };
-  }, [at]);
+  }, [Boolean(at)]);
   const open = () => {
-    const r = btn.current!.getBoundingClientRect();
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return setAt(null);
+    if (dessous) return setAt({ top: r.bottom + 6, bord: r.right + 4, maxHeight: Math.max(160, window.innerHeight - r.bottom - 16) });
     setAt({ bottom: window.innerHeight - r.top + 6, bord: r.right + 4, maxHeight: Math.max(160, r.top - 16) });
   };
   return (
@@ -113,7 +113,7 @@ function Pop({ label, title, value, disabled, className = "", width = "w-72", ai
           ref={panel}
           role="menu"
           aria-label={title}
-          style={{ position: "fixed", bottom: at.bottom, maxHeight: at.maxHeight }}
+          style={{ position: "fixed", top: at.top, bottom: at.bottom, maxHeight: at.maxHeight }}
           className={`z-50 ${width} max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl`}
         >
           {children(() => close(true))}
@@ -472,10 +472,18 @@ function AgeReleve({ u }: { u: Usage | null }) {
   return <p className="pt-1.5 text-2xs text-muted" title={u.reason ?? undefined}>{ageReleve(u.checkedAt)}{u.reason ? " · le suivant n'a pas abouti" : ""}</p>;
 }
 
-function UsagePop({ provider }: { provider: ProviderId }) {
-  const { usage, usages, set } = usePick("usage", "usages", "set");
-  const u = usages[provider] ?? (provider === "claude" ? usage : null);
-  const name = NOM[provider];
+/** Le relevé d'un compte qui n'est pas l'actif se refait passé ce délai, comme sur la page des comptes. */
+const RELEVE_AUTRE_MS = 5 * 60_000;
+
+function UsagePop({ session }: { session: SessionSummary }) {
+  const { usage, usages, accountProfiles, loadAccountProfiles, probeAccountProfileUsage, set } = usePick("usage", "usages", "accountProfiles", "loadAccountProfiles", "probeAccountProfileUsage", "set");
+  const { usage: u, autre } = usageDe(session, { usage, usages, accountProfiles });
+  useEffect(() => void loadAccountProfiles(), [session.accountId, loadAccountProfiles]);
+  const perime = autre !== null && Date.now() - (u?.checkedAt ?? 0) > RELEVE_AUTRE_MS;
+  useEffect(() => {
+    if (autre && perime) void probeAccountProfileUsage(autre);
+  }, [autre, perime, probeAccountProfileUsage]);
+  const name = [NOM[session.provider], session.account].filter(Boolean).join(" · ");
   const n = headline(u);
   const top = headlineLimit(u);
   if (n === null) return null; // pas encore mesuré : un anneau vide ne dirait rien
@@ -510,21 +518,20 @@ function UsagePop({ provider }: { provider: ProviderId }) {
           {!u && <p className="py-2 text-meta text-muted">Relevé en cours…</p>}
           {u && !u.available && <p className="py-2 text-meta text-muted">{u.reason ?? "Rien à montrer pour l'instant."}</p>}
           {u?.available &&
-            u.limits.map((l) => (
+            rangerLimites(u.limits).map((l) => (
               <div key={l.name + l.window} className="py-1.5">
                 <div className="flex items-baseline gap-2 text-sm">
                   <span className="min-w-0 flex-1 truncate">{nomLimite(l)}</span>
-                  <span className="shrink-0 text-meta text-muted">
-                    {resetText(l.resetsAt) ?? ""} {resetText(l.resetsAt) ? "· " : ""}
-                    <span className="tabular-nums">{Math.round(l.used)} %</span>
-                  </span>
+                  <span className="shrink-0 text-meta text-muted tabular-nums">{Math.round(l.used)} %</span>
                 </div>
                 <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-line">
                   <div className={`h-full rounded-full ${l.used >= 90 ? "bg-bad" : "bg-live"}`} style={{ width: `${Math.min(100, Math.max(0, l.used))}%` }} />
                 </div>
+                {resetText(l.resetsAt) && <div className="mt-1 text-meta text-muted">{resetText(l.resetsAt)!.replace("Remise à zéro", "repart")}</div>}
               </div>
             ))}
-          <AgeReleve u={u} />
+          {autre ? u?.available && <p className="pt-1.5 text-2xs text-muted">{ageReleve(u.checkedAt)}</p> : <AgeReleve u={u} />}
+          {session.provider === "claude" && <AutresComptes session={session} onFini={close} />}
         </div>
       )}
     </Pop>
@@ -548,7 +555,7 @@ export function SessionSettings({ session, running, liveUsage = null, compactEnF
         </span>
       )}
       <ContextPop session={session} liveUsage={liveUsage} running={running} compactEnFile={compactEnFile} />
-      <span className="contents max-md:hidden"><UsagePop provider={session.provider} /></span>
+      <span className="contents max-md:hidden"><UsagePop session={session} /></span>
     </div>
   );
 }

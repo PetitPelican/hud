@@ -19,8 +19,8 @@ test("dix gestes à la seconde : rien ne bouge, puis le dernier s'affiche", () =
   assert.deepEqual(jouer([...rafale, [5000, "fetch"]], 9000), [[0, "think"], [5000 + BREF_MS, "fetch"]]);
 });
 
-test("un geste montré reste au moins deux secondes", () => {
-  const vus = jouer([[3000, "read"], [3900, "execute"], [9000, "search"]], 20_000);
+test("un geste montré reste au moins cinq secondes", () => {
+  const vus = jouer([[6000, "read"], [7500, "execute"], [20_000, "search"]], 40_000);
   assert.deepEqual(vus.map(([, g]) => g), ["think", "read", "execute", "search"]);
   for (let i = 2; i < vus.length; i++) assert.ok(vus[i]![0] - vus[i - 1]![0] >= TENUE_MS);
 });

@@ -3,11 +3,13 @@
 // plug-ins avec bascule directe, et mode d'autorisation) avec sous-menus latéraux au survol.
 import { Nom } from "./Menu.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { clicDehors } from "../lib/clic-dehors.ts";
 import { completeCommand, shortDescription } from "../lib/commands.ts";
 import { modeLabel } from "../lib/reglages.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import type { ExtrasInfo, ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { useSorteOutils } from "../lib/outils-onglet.ts";
+import { HORS_HUD } from "../lib/atelier.ts";
 
 type Sub = null | "folder" | "commands" | "connectors" | "plugins" | "mode";
 
@@ -101,10 +103,7 @@ export function PlusMenu({
 
   useEffect(() => {
     if (!at) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!panel.current?.contains(t) && !flyout.current?.contains(t) && !btn.current?.contains(t)) close();
-    };
+    const dehors = clicDehors(() => [panel.current, flyout.current, btn.current], close);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -117,11 +116,10 @@ export function PlusMenu({
       }
     };
     const onResize = () => close();
-    window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onResize);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      dehors();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onResize);
     };
@@ -318,7 +316,7 @@ export function PlusMenu({
                 <path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               <span className="min-w-0 flex-1 truncate">Extensions</span>
-              {totalPlugins !== null && <span className="shrink-0 text-2xs text-muted tabular-nums">{totalPlugins}</span>}
+              {totalPlugins !== null && provider !== "opencode" && <span className="shrink-0 text-2xs text-muted tabular-nums">{totalPlugins}</span>}
               <Chevron />
             </button>
 
@@ -456,7 +454,8 @@ export function PlusMenu({
                     {!extras ? (
                       <p className="px-2.5 py-2 text-xs text-muted">Lecture des services branchés…</p>
                     ) : activeConnectors.length === 0 ? (
-                      <p className="px-2.5 py-2 text-xs text-muted">Aucun serveur MCP configuré.</p>
+                      // Pour OpenCode, « aucun » serait faux : HUD ne les lit pas, la phrase dessous le dit.
+                      provider !== "opencode" && <p className="px-2.5 py-2 text-xs text-muted">Aucun serveur MCP configuré.</p>
                     ) : (
                       activeConnectors.map((c) => (
                         <button
@@ -475,6 +474,7 @@ export function PlusMenu({
                       ))
                     )}
                   </div>
+                  {provider === "opencode" && <p className="shrink-0 px-2.5 py-2 text-xs text-muted">{HORS_HUD.services}</p>}
                   <div className="mt-1 shrink-0 border-t border-line pt-1">
                     {session?.commands.some((c) => c.name === "mcp") && (
                       <button

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ONGLETS_TRAVAIL } from "../src/lib/conversations.ts";
-import { dernierAFaire, garderAFaire, aFaire, attendUnClic, AVANCE, constatDit, duree, ecrireResume, entreeDuSommaire, entretien, etatAgent, groupesAgents, lireEntree, lireResume, liste, misesAJour, nomCourt, nomDocument, PAGES, phraseOutilsAgent, phraseTravail, pointsSante, presentation, SANS_SUIVI, servicesBranches, SOMMAIRE, texteUtiliser, trouve, uniteDe, versionAgent, type Point } from "../src/lib/atelier.ts";
+import { dernierAFaire, garderAFaire, aFaire, attendUnClic, AVANCE, constatDit, duree, ecrireResume, entreeDuSommaire, entretien, etatAgent, groupesAgents, HORS_HUD, lireEntree, lireResume, liste, misesAJour, nomCourt, nomDocument, PAGES, phraseOutilsAgent, phraseTravail, pointsSante, presentation, SANS_SUIVI, servicesBranches, SOMMAIRE, texteUtiliser, trouve, uniteDe, versionAgent, type Point } from "../src/lib/atelier.ts";
 import type { LigneSante } from "../src/lib/sante.ts";
 import type { MonitoringReport, SauvegardeInventaire } from "../../../packages/protocol/src/index.ts";
 
@@ -340,4 +340,18 @@ test("le dernier « À faire » se garde par poste ; illisible ou refusé, il va
   const refuse = { getItem: () => { throw new Error("refusé"); }, setItem: () => { throw new Error("plein"); } };
   assert.equal(dernierAFaire(null, refuse), null);
   assert.doesNotThrow(() => garderAFaire(null, p, refuse));
+});
+
+test("OpenCode : l'écran dit ce que HUD ne lit ni ne règle chez lui", () => {
+  assert.match(HORS_HUD.services, /OpenCode/);
+  assert.match(HORS_HUD.extensions, /OpenCode/);
+  assert.match(lire("components/AtelierTaches.tsx"), /HORS_HUD\[sorte\]/);
+  assert.match(lire("components/PlusMenu.tsx"), /HORS_HUD\.services/);
+});
+
+test("les Réglages : les autorisations lues sont dites celles de Claude, aucun titre ne s'arrête à deux moteurs", () => {
+  const src = lire("components/Sheets.tsx");
+  assert.match(src, /title="Règles d'autorisation de Claude"/);
+  assert.match(src, /Lues dans les réglages de Claude seul/);
+  assert.doesNotMatch(src, /Claude \+ Antigravity"|\(Claude \+ Antigravity\)|\(Claude \/ Antigravity\)/);
 });

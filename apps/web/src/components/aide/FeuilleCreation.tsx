@@ -5,6 +5,7 @@ import { useAide } from "../../lib/aide.ts";
 import { cleanFolderName, demandeCreation, membresEquipe, prefixeEquipe } from "../../lib/creation.ts";
 import { useServices } from "../../lib/services.ts";
 import { useCrees } from "../../lib/cto.ts";
+import { useMoteurNouveaux } from "../../lib/reglages-service.ts";
 import { usePick, useStore } from "../../lib/store.ts";
 import type { ProviderId } from "../../../../../packages/protocol/src/index.ts";
 import { Select } from "../Select.tsx";
@@ -26,7 +27,8 @@ export function FeuilleCreation() {
   const [existe, setExiste] = useState(false);
   const champ = useRef<HTMLInputElement>(null);
   const equipe = feuille.forme === "equipe";
-  const provider = choisi ?? utilisables.find((p) => p.id === draftProvider)?.id ?? utilisables[0]?.id ?? draftProvider;
+  const prefere = useMoteurNouveaux() ?? draftProvider;
+  const provider = choisi ?? utilisables.find((p) => p.id === prefere)?.id ?? utilisables[0]?.id ?? draftProvider;
   const fiches = harnais?.profiles ?? [];
   // Une bibliothèque de fiches peut ne pas avoir le métier demandé : la première alors, et le choix le montre.
   const fiche = equipe ? null : (fiches.find((f) => f.id === profil) ?? fiches[0] ?? null);

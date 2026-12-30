@@ -176,7 +176,22 @@ export class AcpConnection extends EventEmitter {
     await this.done;
   }
 
+  /**
+   * Ce qu'il faut finir avant d'éteindre l'agent. Sous Windows, ses commandes de fond lui survivent sinon, sans plus
+   * personne pour les arrêter (mesuré le 30/12/2026).
+   */
+  avantFermeture: (() => Promise<unknown> | null) | null = null;
+  private fermeture = false;
+
   close(): void {
+    if (this.closed || this.fermeture) return;
+    this.fermeture = true;
+    const avant = this.avantFermeture?.();
+    if (avant) void avant.catch((e: Error) => console.error("avant d'éteindre l'agent :", e.message)).then(() => this.eteindre());
+    else this.eteindre();
+  }
+
+  private eteindre(): void {
     if (this.closed) return;
     try {
       this.child.stdin?.end();

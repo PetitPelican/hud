@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import type { ProviderId } from "../../../packages/protocol/src/index.ts";
 import { opencodeExe } from "./config.ts";
+import { comparerVersions, lireVersion } from "../../../packages/protocol/src/familles.ts";
 
 export const AA_BASE = "https://artificialanalysis.ai/api/v2";
 // 5 : le relevé de la v4 lisait le créateur par un « slug » absent de la réponse, et restait vide.
@@ -105,6 +106,27 @@ const nomCourt = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, ""
  * Google servi aussi par Go reste chez Claude ou Gemini.
  */
 export function parseAaModels(models: unknown[], goIds: readonly string[] = []): BenchmarkEntry[] {
+  return dernieresVersions(entreesNotees(models, goIds));
+}
+
+/**
+ * Une famille, une seule version : la dernière sortie parmi celles qui ont une note, avec tous ses efforts. Une version
+ * neuve pas encore notée ne fait donc pas disparaître la famille.
+ */
+export function dernieresVersions(entries: BenchmarkEntry[]): BenchmarkEntry[] {
+  const cle = (e: BenchmarkEntry) => `${e.provider}|${e.creator}|${lireVersion(e.model).famille}`;
+  const date = (e: BenchmarkEntry) => (e.releaseDate && Date.parse(e.releaseDate)) || 0;
+  const gardee = new Map<string, BenchmarkEntry>();
+  for (const e of entries) {
+    if (e.aaIndex === null) continue;
+    const g = gardee.get(cle(e));
+    if (!g || date(e) > date(g) || (date(e) === date(g) && comparerVersions(lireVersion(e.model).version, lireVersion(g.model).version) > 0)) gardee.set(cle(e), e);
+  }
+  return entries.filter((e) => gardee.get(cle(e))?.model === e.model);
+}
+
+/** Toutes les entrées notées, anciennes versions comprises. */
+function entreesNotees(models: unknown[], goIds: readonly string[]): BenchmarkEntry[] {
   const go = new Map<string, string>();
   for (const id of goIds) if (id.startsWith("opencode-go/")) go.set(nomCourt(id.slice("opencode-go/".length)), id);
   const all: BenchmarkEntry[] = [];
@@ -230,7 +252,8 @@ export class BenchmarkStore {
       const p = JSON.parse(readFileSync(this.file, "utf8")) as Partial<BenchmarksPayload>;
       // Un cache d'un autre schéma (dont les chiffres écrits à la main d'avant) ne se lit pas.
       if (p.schemaVersion !== SCHEMA_VERSION || !Array.isArray(p.entries)) return null;
-      return { ...(p as BenchmarksPayload), keyConfigured: this.keys.status().configured };
+      // Un relevé d'avant ce tri porte encore les anciennes versions.
+      return { ...(p as BenchmarksPayload), entries: dernieresVersions(p.entries), keyConfigured: this.keys.status().configured };
     } catch {
       return null;
     }
@@ -293,6 +316,7 @@ export class BenchmarkStore {
     } catch (e) {
       note = `Catalogue d'OpenCode Go illisible (${(e as Error).message}) : ses modèles manquent.`;
     }
+    const notees = entreesNotees(models, goIds);
     const payload: BenchmarksPayload = {
       schemaVersion: SCHEMA_VERSION,
       indexVersion: indexVersion ? `Artificial Analysis Intelligence Index v${indexVersion.replace(/^v/i, "")}` : "Artificial Analysis Intelligence Index",
@@ -300,9 +324,9 @@ export class BenchmarkStore {
       source: "aa",
       note,
       keyConfigured: true,
-      entries: parseAaModels(models, goIds),
+      entries: dernieresVersions(notees),
     };
-    const vus = new Set(payload.entries.map((e) => e.goId));
+    const vus = new Set(notees.map((e) => e.goId));
     const sans = goIds.filter((id) => !vus.has(id));
     if (sans.length) payload.goSansChiffres = sans;
     try {

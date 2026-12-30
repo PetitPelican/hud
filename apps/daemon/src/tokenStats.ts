@@ -1,14 +1,15 @@
 // Analyse de la consommation réelle de jetons par agent, moteur et période (1 h, 24 h, 7 j, 30 j).
 // Combine deux sources exactes :
-// 1. Les événements `turn_complete` de HUD (Antigravity et tout agent dont le pont fournit `usage`).
+// 1. Les événements `turn_complete` de HUD (Antigravity, OpenCode et tout agent dont le pont fournit `usage`).
 // 2. Les journaux `.jsonl` horodatés de Claude Code (`~/.claude/projects` et comptes additionnels).
 import { anciennes } from "./vider.ts";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Store } from "./store.ts";
+import type { ProviderId } from "../../../packages/protocol/src/index.ts";
 
 export type TokenPeriod = "1h" | "24h" | "7d" | "30d";
-export type TokenProviderFilter = "all" | "claude" | "antigravity";
+export type TokenProviderFilter = "all" | ProviderId;
 
 export interface TokenBucket {
   /** Jetons nouvellement traités ou générés (entrée + écriture cache + sortie, hors relecture de cache). */
@@ -26,7 +27,7 @@ export interface TokenBucket {
 export interface AgentTokenStat extends TokenBucket {
   key: string;
   name: string;
-  provider: "claude" | "antigravity";
+  provider: ProviderId;
 }
 
 export interface TokenStatsReport {
@@ -34,10 +35,7 @@ export interface TokenStatsReport {
   provider: TokenProviderFilter;
   since: number;
   totals: TokenBucket;
-  byProvider: {
-    claude: TokenBucket;
-    antigravity: TokenBucket;
-  };
+  byProvider: Record<ProviderId, TokenBucket>;
   agents: AgentTokenStat[];
 }
 
@@ -97,7 +95,7 @@ export function computeTokenStats(
   } = {},
 ): TokenStatsReport {
   const period: TokenPeriod = opts.period && opts.period in PERIOD_MS ? opts.period : "24h";
-  const provider: TokenProviderFilter = opts.provider === "claude" || opts.provider === "antigravity" ? opts.provider : "all";
+  const provider: TokenProviderFilter = opts.provider ?? "all";
   const now = opts.now ?? Date.now();
   const since = now - PERIOD_MS[period];
 
@@ -116,7 +114,7 @@ export function computeTokenStats(
   }
 
   const map = new Map<string, AgentTokenStat>();
-  const upsert = (key: string, name: string, prov: "claude" | "antigravity", delta: TokenBucket) => {
+  const upsert = (key: string, name: string, prov: ProviderId, delta: TokenBucket) => {
     if (delta.totalTokens <= 0 && delta.turns <= 0) return;
     let entry = map.get(key);
     if (!entry) {
@@ -183,11 +181,11 @@ export function computeTokenStats(
     }
   }
 
-  // 2. Événements HUD (`turn_complete` avec `usage` — source principale Antigravity ; repli Claude seulement si aucun `.jsonl` lu).
+  // 2. Événements HUD (`turn_complete` avec `usage` — source principale Antigravity et OpenCode ; repli Claude seulement si aucun `.jsonl` lu).
   const hudRows = store.turnUsageSince(since);
   for (const r of hudRows) {
     const s = byId.get(r.sessionId);
-    const prov: "claude" | "antigravity" = r.provider === "claude" ? "claude" : "antigravity";
+    const prov = r.provider;
     if (provider !== "all" && prov !== provider) continue;
     if (prov === "claude" && coveredClaudeSessions.has(r.sessionId)) continue;
     let payload: any;
@@ -222,7 +220,7 @@ export function computeTokenStats(
 
   const agents = [...map.values()].sort((a, b) => b.freshTokens - a.freshTokens || b.totalTokens - a.totalTokens);
   const totals = emptyBucket();
-  const byProvider = { claude: emptyBucket(), antigravity: emptyBucket() };
+  const byProvider: Record<ProviderId, TokenBucket> = { claude: emptyBucket(), antigravity: emptyBucket(), opencode: emptyBucket() };
   for (const a of agents) {
     addBucket(totals, a);
     addBucket(byProvider[a.provider], a);

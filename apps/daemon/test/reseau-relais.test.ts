@@ -146,6 +146,13 @@ test("une demande qui tarde sur un poste en ligne n'est pas dite « non publié 
   enLigne = true;
   assert.equal(await acces.expliquer(h, lent, false), lent);
   assert.ok((await acces.expliquer(h, lent, true)) instanceof ErreurReseau);
+  // À l'ouverture : rien n'est revenu, ce n'est pas un refus ; la cause peut être rangée dans l'erreur de `fetch`.
+  const direct = new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+  const refuse = new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" }) });
+  for (const [e, cause] of [[lent, "muet"], [direct, "muet"], [refuse, "non-publie"]] as const) assert.equal(causeDe(await acces.expliquer(h, e, true)), cause);
+  enLigne = false;
+  assert.equal(causeDe(await acces.expliquer(h, lent, true)), "hors-ligne");
+  enLigne = true;
 });
 
 // ── une liste de causes, la même pour les demandes et pour le fil ────────
@@ -352,7 +359,7 @@ test("le fil d'un poste qui ne répond jamais se ferme avec sa cause, en direct 
   const port = (s.address() as AddressInfo).port;
   try {
     const fins = await Promise.all([false, true].map((p) => avant(15_000, surLeFil(poser(port, p)))));
-    assert.deepEqual(fins, [{ code: 1011, cause: "injoignable" }, { code: 1011, cause: "non-publie" }]);
+    assert.deepEqual(fins, [{ code: 1011, cause: "injoignable" }, { code: 1011, cause: "muet" }]);
   } finally {
     for (const p of prises) p.destroy();
     s.closeAllConnections();
@@ -367,6 +374,7 @@ class AccesFeint extends AccesReseau {
   demandes: { url: string; jeton: boolean }[] = [];
   publiee: string;
   nom: string;
+  panne = new Error("connexion refusée");
   constructor(publiee: string, nom = "agent-cockpit") {
     super(fauxReseau);
     this.publiee = publiee;
@@ -374,7 +382,7 @@ class AccesFeint extends AccesReseau {
   }
   protected override async joindre(_h: RemoteHostSecret, url: string, init: RequestInit): Promise<Response> {
     this.demandes.push({ url, jeton: JSON.stringify([init.headers, init.body]).includes(LABAS) });
-    if (new URL(url).origin !== this.publiee) throw new Error("connexion refusée");
+    if (new URL(url).origin !== this.publiee) throw this.panne;
     if (url.endsWith("/api/health")) return Response.json({ ok: true, name: this.nom });
     if (url.endsWith("/api/login")) return Response.json({}, { headers: { "set-cookie": "cockpit_token=appareil; Path=/" } });
     return Response.json({ sessions: [] });
@@ -395,6 +403,17 @@ test("l'adresse avec le port local se corrige seule vers l'adresse publiée, et 
   assert.deepEqual(acces.demandes.filter((d) => d.url.endsWith("/api/health")), [{ url: `https://${NOM}/api/health`, jeton: false }]);
   await c.demander(hosts.get(id)!, "/api/bootstrap", { delai: 1000 });
   assert.equal(acces.demandes.filter((d) => d.url === `https://${NOM}/api/login`).length, 1);
+});
+
+test("un port muet, pare-feu compris, se corrige aussi vers l'adresse publiée", async () => {
+  enLigne = true;
+  const hosts = new HostStore(mkdtempSync(join(racine, "adresse-")));
+  const { id } = hosts.add({ name: "Mac", url: `https://${NOM}:4400`, token: LABAS, reseauPrive: true });
+  const acces = new AccesFeint(`https://${NOM}`);
+  acces.panne = Object.assign(new Error("trop long"), { name: "TimeoutError" });
+  const c = new ConnexionsDistantes(acces, (i, u) => hosts.corrigerAdresse(i, u));
+  assert.equal((await c.demander(hosts.get(id)!, "/api/bootstrap", { delai: 1000 })).status, 200);
+  assert.equal(hosts.get(id)!.url, `https://${NOM}`);
 });
 
 test("sans HUD à l'adresse publiée, rien ne change et le jeton n'y part pas", async () => {

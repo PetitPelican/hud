@@ -10,7 +10,7 @@ import type { MenuItem } from "./Menu.tsx";
 /** Un seul redémarrage à la fois par session : un second clic n'en lance pas un autre. */
 const enCours = new Set<string>();
 
-async function redemarrer(nom: string, ids: string[]): Promise<void> {
+export async function redemarrer(nom: string, ids: string[]): Promise<void> {
   const libres = ids.filter((id) => !enCours.has(id));
   if (ids.length && !libres.length) return;
   for (const id of libres) enCours.add(id);

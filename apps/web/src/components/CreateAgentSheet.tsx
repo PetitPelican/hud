@@ -2,6 +2,7 @@
 // création de nouveau dossier claire avec aperçu du chemin en direct,
 // cartes de fiches métiers visuelles et filtrables par domaine,
 // support du triptyque projet (PO · QA · OPS), et séparation Super-outils vs Capacités.
+import { ChoixPoste } from "./MarquePoste.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROVIDER } from "./Composer.tsx";
 import { Marque } from "./Marque.tsx";
@@ -9,6 +10,7 @@ import { Select } from "./Select.tsx";
 import { gardesDe } from "../lib/gardes.ts";
 import { toolVisual } from "../lib/harnaisVisuals.ts";
 import { commandeDeBase, partagerOutils } from "../lib/commandes.ts";
+import { useMoteurNouveaux } from "../lib/reglages-service.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import { aUnAgent } from "../lib/aide-logique.ts";
 import { useCrees } from "../lib/cto.ts";
@@ -89,7 +91,10 @@ export function CreateAgentSheet() {
   const [locationKind, setLocationKind] = useState<"root" | "existing">("root");
   const [parentDir, setParentDir] = useState("");
   const [subFolder, setSubFolder] = useState("");
-  const [provider, setProvider] = useState<ProviderId>(draftProvider);
+  // « Nouveaux agents sur … » : proposé tant que rien n'est choisi ici.
+  const nouveaux = useMoteurNouveaux();
+  const [choisiMoteur, setProvider] = useState<ProviderId | null>(null);
+  const provider = choisiMoteur ?? nouveaux ?? draftProvider;
   const [cap, setCap] = useState(propose?.objectif ?? "");
   const [teamMembers, setTeamMembers] = useState<TeamMemberSpec[]>(DEFAULT_TRIPTYQUE);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("dev");
@@ -377,6 +382,7 @@ export function CreateAgentSheet() {
             <p className="mt-0.5 text-xs text-muted">
               Un nom suffit. HUD prépare son dossier, sa mémoire et ses protections.{!gardes.entieres && ` ${gardes.phrase}`}
             </p>
+            <ChoixPoste className="mt-2" />
           </div>
           <button type="button" onClick={close} aria-label="Fermer" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:w-11">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>

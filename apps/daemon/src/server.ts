@@ -3,7 +3,7 @@
 // exécutent sur la machine : y accéder, c'est avoir la main sur elle.
 import { spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { realpathSync, createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import fastifyStatic from "@fastify/static";
@@ -41,10 +41,13 @@ import { montrerSurDisque, trouverVsCode } from "./ouvrir.ts";
 import { listProjects } from "./git.ts";
 import { routesDepot } from "./depot-routes.ts";
 import { monterReglages } from "./reglages-routes.ts";
+import { brancherConso } from "./conso-routes.ts";
 import { checkSubscription, knownPushService, loadVapid, sendPush, worthTelling, type PushMessage, type SendDeps, type Vapid } from "./push.ts";
 import { apnsJwt, checkDevice, http2Transport, loadApns, seal, type ApnsTransport } from "./apns.ts";
-import type { SessionManager } from "./sessions.ts";
+import { CONTOURNEMENT_ETEINT, type SessionManager } from "./sessions.ts";
 import { routesTodo } from "./todo-routes.ts";
+import { memeDossier } from "./dossier.ts";
+import { routesAvis } from "./avis-routes.ts";
 import { AntigravityUsageProbe, OpencodeUsageProbe, readAllUsage, UsageProbe } from "./usage.ts";
 import { Accounts } from "./accounts.ts";
 import { monterModeles } from "./modeles.ts";
@@ -56,7 +59,7 @@ import { PAS_D_INFORMATION, relayTokenOk } from "./relay.ts";
 const VERSION = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 import { Connexions } from "./connexions.ts";
 import { Terminals } from "./terminal.ts";
-import { ChangerPoste,
+import { ChangerPoste, CompteAgent, SuiteCompte,
   AgentPrefs,
   SauvegardeChoixRequest,
   SauvegardePreparerRequest,
@@ -70,6 +73,7 @@ import { ChangerPoste,
   ImageInput,
   AnswerInput,
   ProviderId,
+  type Usage,
   UpdateAgentToolsRequest,
   type NormalizedEvent,
   type ProviderInfo,
@@ -296,6 +300,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   });
 
   routesTodo(app, manager, config.roots);
+  routesAvis(app, manager);
 
   // Deux fils : l'état git d'un fil ne doit pas attendre le parcours de tout l'atelier.
   const atelier = new Ailleurs();
@@ -343,7 +348,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return { logo };
   });
 
-  monterReglages(app, manager.base(), () => listProjects(config.roots), (id) => manager.get(id)?.outside === true);
+  monterReglages(app, manager.base(), () => listProjects(config.roots), (id) => manager.get(id)?.outside === true, (id) => manager.reglagesEnRetard(id), { permis: () => manager.agentPrefs().allowBypassMode, refus: CONTOURNEMENT_ETEINT });
 
   app.get("/api/context-policy", async () => contextPolicyState());
 
@@ -434,8 +439,8 @@ export async function buildServer({ config, manager, providers: listProviders = 
   app.get<{ Querystring: { period?: string; provider?: string } }>("/api/harnais/token-stats", async (req) => {
     const p = req.query.period;
     const period = p === "1h" || p === "24h" || p === "7d" || p === "30d" ? p : "24h";
-    const prov = req.query.provider === "claude" || req.query.provider === "antigravity" ? req.query.provider : "all";
-    return manager.tokenStats(period, prov);
+    const prov = ProviderId.safeParse(req.query.provider);
+    return manager.tokenStats(period, prov.success ? prov.data : "all");
   });
 
   app.get<{ Querystring: { path?: string } }>("/api/harnais/doc", async (req, reply) => {
@@ -544,6 +549,19 @@ export async function buildServer({ config, manager, providers: listProviders = 
     }
   });
 
+  // Le compte Claude d'un seul agent ; `null` : il suit le compte choisi.
+  app.post("/api/sessions/:id/compte", async (req, reply) => {
+    const lu = CompteAgent.safeParse(req.body);
+    if (!lu.success) return reply.code(400).send({ error: "compte requis" });
+    const p = lu.data.compte === null ? null : profileStore.get(lu.data.compte);
+    if (lu.data.compte !== null && p?.provider !== "claude") return reply.code(404).send({ error: "compte Claude inconnu" });
+    try {
+      return manager.choisirCompte((req.params as { id: string }).id, p ? (p.configDir ?? "") : null);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
   // Bascule d'agent (Claude ↔ Antigravity) en gardant la même session et le fil.
   app.post("/api/sessions/:id/provider", async (req, reply) => {
     const id = (req.params as any).id as string;
@@ -592,14 +610,12 @@ export async function buildServer({ config, manager, providers: listProviders = 
   const profileStore = new AccountProfileStore(config.dataDir);
   const claudeProbes = new Map<string, UsageProbe>();
   const agyProbes = new Map<string, AntigravityUsageProbe>();
-  /** Les sessions tournent toutes sur le compte principal de la machine : ce qu'elles annoncent est à lui, à aucun autre. */
-  const COMPTE_DES_SESSIONS = "claude-default";
   const claudeProbeFor = (profileId: string): UsageProbe => {
     if (usage && profileId === "claude-default") return usage;
     let p = claudeProbes.get(profileId);
     if (!p) {
       const dir = profileId === "claude-default" ? join(config.dataDir, "usage") : join(config.dataDir, "usage", profileId);
-      p = new UsageProbe({ command: () => providerCommand("claude", profileStore.envFor("claude", profileId)), dir, ...(profileId === COMPTE_DES_SESSIONS ? { vivant: () => manager.quotaVivant("claude") } : {}) });
+      p = new UsageProbe({ command: () => providerCommand("claude", profileStore.envFor("claude", profileId)), dir, vivant: () => manager.quotaVivant("claude", profileStore.get(profileId)?.configDir ?? "") });
       claudeProbes.set(profileId, p);
     }
     return p;
@@ -618,28 +634,34 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // OpenCode n'a qu'un compte à la fois : une seule sonde. Un essai qui donne la sonde de Claude n'en lance pas d'autre.
   const ocProbe = opencodeUsage ?? (usage ? null : new OpencodeUsageProbe({ command: () => providerCommand("opencode") }));
 
+  /** Le compte Claude qui a ce dossier (« » : celui de la machine) ; `null` si aucun n'est connu là. */
+  const compteDuDossier = (dir: string): string | null => {
+    const principal = join(homedir(), ".claude");
+    return profileStore.state().profiles.find((p) => p.provider === "claude" && memeDossier(p.configDir || principal, dir || principal))?.id ?? null;
+  };
+
+  /** Un relevé se range sous son compte, puis va aux écrans : celui du compte actif d'un côté, les autres à part. */
+  const rangerUsage = (accountId: string, provider: ProviderId, lu: Usage): Usage => {
+    const u: Usage = { ...lu, provider, accountId };
+    // Retiré pendant son relevé : ses chiffres ne reviennent pas.
+    if (!profileStore.get(accountId)) return u;
+    profileStore.setCachedUsage(accountId, u);
+    const dit = conso.releve(accountId, u);
+    // L'actif se lit maintenant, pas au départ du relevé : il a pu changer entre les deux.
+    broadcast({ type: profileStore.activeProfile(provider).id === accountId ? "usage" : "usage_compte", provider, usage: dit });
+    return dit;
+  };
+
   // La consommation des forfaits : « fresh » refait le relevé.
   app.get("/api/usage", async (req) => {
     const q = (req.query ?? {}) as { fresh?: string; session?: string };
-    // Un agent ouvert ailleurs dépense sur le compte de son dossier, pas sur celui que HUD a d'actif.
-    const dir = q.session ? manager.outsideConfigDir(q.session) : null;
-    const real = (d: string) => {
-      try {
-        return realpathSync(d);
-      } catch {
-        return d;
-      }
-    };
-    const own = dir ? (profileStore.state().profiles.find((p) => p.provider === "claude" && real(p.configDir ?? join(homedir(), ".claude")) === real(dir))?.id ?? null) : null;
-    const cId = own ?? profileStore.activeProfile("claude").id;
+    // Un agent dépense sur le compte où il tourne, dans HUD ou ailleurs, pas sur celui que HUD a d'actif.
+    const dir = q.session ? manager.compteReel(q.session) : null;
+    const cId = (dir !== null ? compteDuDossier(dir) : null) ?? profileStore.activeProfile("claude").id;
     const aId = profileStore.activeProfile("antigravity").id;
-    const res = await readAllUsage(claudeProbeFor(cId), agyProbeFor(aId), ocProbe, q.fresh === "1", (provider, u) => {
-      profileStore.setCachedUsage(provider === "claude" ? cId : provider === "antigravity" ? aId : profileStore.activeProfile("opencode").id, u);
-      // Chacun va aux écrans dès qu'il est lu : un service lent ne retient pas les autres.
-      // Le compte d'un agent ouvert ailleurs n'est pas celui que les écrans montrent : il ne va qu'à qui l'a demandé.
-      if (provider !== "claude" || !own || own === profileStore.activeProfile("claude").id) broadcast({ type: "usage", provider, usage: u });
-    });
-    return res;
+    const comptes: Record<ProviderId, string> = { claude: cId, antigravity: aId, opencode: profileStore.activeProfile("opencode").id };
+    // Chacun va aux écrans dès qu'il est lu : un service lent ne retient pas les autres.
+    return readAllUsage(claudeProbeFor(cId), agyProbeFor(aId), ocProbe, q.fresh === "1", (provider, u) => rangerUsage(comptes[provider], provider, u));
   });
 
   // Le relais : ce qu'un agent demande au cockpit par ses outils « cockpit ».
@@ -834,7 +856,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // Multi-comptes (profils Claude / Antigravity) + relevé de consommation par compte (fonctionne aussi en Remote Control).
   app.get("/api/account-profiles", async () => ({
     ...profileStore.state(),
-    usages: profileStore.cachedUsages(),
+    usages: conso.tous(),
   }));
   app.post("/api/account-profiles", async (req, reply) => {
     const b = (req.body ?? {}) as { provider?: unknown; label?: unknown; agyAccount?: unknown; activate?: unknown };
@@ -852,7 +874,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
       });
       // Ajouter n'est pas basculer : le compte reste inactif tant qu'on ne clique pas « Basculer ».
       if (b.activate === true) profileStore.activate(created.id);
-      return { profile: created, ...profileStore.state(), usages: profileStore.cachedUsages() };
+      return { profile: created, ...profileStore.state(), usages: conso.tous() };
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }
@@ -908,9 +930,25 @@ export async function buildServer({ config, manager, providers: listProviders = 
   });
   app.post("/api/account-profiles/:pid/activate", async (req, reply) => {
     const pid = (req.params as { pid: string }).pid;
+    // Sans ce choix (un écran d'avant), comme avant : seuls les agents sans compte à eux suivent.
+    const agents = SuiteCompte.optional().safeParse((req.body as { agents?: unknown } | null)?.agents);
+    if (!agents.success) return reply.code(400).send({ error: "agents : « tous » ou « nouveaux »" });
     try {
+      const avant = profileStore.activeProfile("claude").configDir ?? "";
       const activated = profileStore.activate(pid);
-      return { profile: activated, ...profileStore.state(), usages: profileStore.cachedUsages() };
+      const suite = agents.data && activated.provider === "claude" ? manager.changerComptes(agents.data, avant) : undefined;
+      return { profile: activated, ...(suite ? { agents: suite } : {}), ...profileStore.state(), usages: conso.tous() };
+    } catch (e) {
+      return reply.code(404).send({ error: (e as Error).message });
+    }
+  });
+  app.post("/api/account-profiles/:pid/nom", async (req, reply) => {
+    const nom = (req.body as { nom?: unknown } | null)?.nom;
+    if (typeof nom !== "string") return reply.code(400).send({ error: "nom requis" });
+    try {
+      profileStore.renommer((req.params as { pid: string }).pid, nom);
+      manager.redire("claude"); // le nom suit chaque agent, sur tous les écrans
+      return { ...profileStore.state(), usages: conso.tous() };
     } catch (e) {
       return reply.code(404).send({ error: (e as Error).message });
     }
@@ -925,16 +963,16 @@ export async function buildServer({ config, manager, providers: listProviders = 
         : prof.provider === "claude"
           ? await claudeProbeFor(prof.id).read(true)
           : await (agyProbeFor(prof.id) ?? new AntigravityUsageProbe({ command: () => providerCommand("antigravity", profileStore.envFor("antigravity", prof.id)) })).read(true);
-    profileStore.setCachedUsage(prof.id, u);
-    return { profileId: prof.id, usage: u, usages: profileStore.cachedUsages() };
+    return { profileId: prof.id, usage: rangerUsage(prof.id, prof.provider, u), usages: conso.tous() };
   });
   app.delete("/api/account-profiles/:pid", async (req, reply) => {
     const pid = (req.params as { pid: string }).pid;
     try {
-      profileStore.remove(pid);
+      const dossier = profileStore.get(pid)?.configDir;
+      if (profileStore.remove(pid) && dossier) manager.detacherDe(dossier);
       await profileAccs.get(pid)?.close();
       profileAccs.delete(pid);
-      return { ok: true, ...profileStore.state(), usages: profileStore.cachedUsages() };
+      return { ok: true, ...profileStore.state(), usages: conso.tous() };
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }
@@ -1044,7 +1082,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return readExtras({ ...(homeDir ? { homeDir } : {}), cwd: safeCwd });
   });
 
-  // Activer ou désactiver un plug-in (Claude settings.json ou Antigravity CLI).
+  // Activer ou désactiver un plug-in (Claude settings.json ou Antigravity CLI) ; un autre moteur est refusé.
   app.post("/api/extras/plugin", async (req, reply) => {
     const b = (req.body ?? {}) as { provider?: unknown; id?: unknown; enabled?: unknown; cwd?: unknown };
     const p = ProviderId.safeParse(b.provider);
@@ -1143,15 +1181,15 @@ export async function buildServer({ config, manager, providers: listProviders = 
     }
     return { ok: true, hosts: hostStore.list() };
   });
-  // Un autre jeton, un autre accès protégé, ou le passage par le réseau privé. L'accès n'est gardé que si le poste
-  // l'accepte ; le passage seul se change sans le joindre.
+  // Un autre nom, un autre jeton, un autre accès protégé, ou le passage par le réseau privé. L'accès n'est gardé que si le poste
+  // l'accepte ; le nom ou le passage seul se change sans le joindre.
   app.patch("/api/hosts/:hid", async (req, reply) => {
     const h = hostStore.get((req.params as { hid: string }).hid);
     if (!h) return reply.code(404).send({ error: "poste distant inconnu" });
     const lu = ChangerPoste.safeParse(req.body);
     if (!lu.success) {
       const adresse = typeof req.body === "object" && req.body !== null && "url" in req.body;
-      return reply.code(400).send({ error: adresse ? "l'adresse d'un poste ne se change pas : retire-le et ajoute-le" : "un jeton, un accès protégé ou le choix du réseau privé est requis, et rien d'autre" });
+      return reply.code(400).send({ error: adresse ? "l'adresse d'un poste ne se change pas : retire-le et ajoute-le" : "un nom, un jeton, un accès protégé ou le choix du réseau privé est requis, et rien d'autre" });
     }
     const [token, cfClientId, cfClientSecret] = [lu.data.token, lu.data.cfClientId, lu.data.cfClientSecret].map((v) => v?.trim() || undefined);
     if (Boolean(cfClientId) !== Boolean(cfClientSecret)) return reply.code(400).send({ error: "l'accès protégé demande son identifiant et son secret" });
@@ -1167,7 +1205,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
         return { ok: false, cause, error: (e as Error).message };
       }
     }
-    hostStore.changer(h.id, { ...passage, ...reseauPrive, ...(token ? { token } : {}) });
+    hostStore.changer(h.id, { ...passage, ...reseauPrive, ...(token ? { token } : {}), ...(lu.data.name ? { name: lu.data.name } : {}) });
     return { ok: true, hosts: hostStore.list() };
   });
   app.post("/api/hosts/:hid/test", async (req, reply) => {
@@ -1505,11 +1543,25 @@ export async function buildServer({ config, manager, providers: listProviders = 
       asked.set(e.sessionId, { category: q ? "HUD_QUESTION" : "HUD_OPEN", requestId: p.requestId, body: p.questions.map((x: any) => x.question).join("\n"), ...(choices.length ? { choices } : {}) });
     } else if ((e.type === "permission_resolved" || e.type === "question_resolved") && asked.get(e.sessionId)?.requestId === p.requestId) asked.delete(e.sessionId);
   };
-  const tellPhones = async (s: SessionSummary, what: string) => {
+  /** Une alerte sur les iPhone abonnés : son contenu scellé, et en clair seulement `clair`. */
+  const versTelephones = async (content: { title: string; body: string; sessionId: string } & Record<string, unknown>, category: string, collapseId: string, clair: string) => {
     const phones = manager.devices().filter((d) => d.endpoint.startsWith("apns:"));
     const apns = phones.length ? loadApns(config.dataDir) : null;
     if (!apns) return;
     if (!jwt || Date.now() - jwt.at > 45 * 60_000) jwt = { value: apnsJwt(apns), at: Date.now() };
+    for (const d of phones) {
+      const r = await apnsSend({
+        deviceToken: d.endpoint.slice(5),
+        sandbox: d.auth === "sandbox",
+        topic: apns.topic,
+        collapseId,
+        jwt: jwt.value,
+        payload: { aps: { alert: { title: "HUD", body: clair }, sound: "default", category, "thread-id": content.sessionId, "mutable-content": 1 }, hud: seal(content, d.p256dh) },
+      });
+      if (r === "gone") manager.dropDevice(d.endpoint);
+    }
+  };
+  const tellPhones = async (s: SessionSummary, what: string) => {
     const waiting = s.status === "waiting_permission" || s.status === "waiting_question" ? asked.get(s.id) : undefined;
     const category = waiting?.category ?? (s.status === "idle" ? "HUD_DONE" : "HUD_OPEN");
     const content = {
@@ -1518,17 +1570,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
       sessionId: s.id,
       ...(waiting ? { requestId: waiting.requestId, allow: waiting.allow, reject: waiting.reject, choices: waiting.choices } : {}),
     };
-    for (const d of phones) {
-      const r = await apnsSend({
-        deviceToken: d.endpoint.slice(5),
-        sandbox: d.auth === "sandbox",
-        topic: apns.topic,
-        collapseId: s.id,
-        jwt: jwt.value,
-        payload: { aps: { alert: { title: "HUD", body: `Un agent ${what}` }, sound: "default", category, "thread-id": s.id, "mutable-content": 1 }, hud: seal(content, d.p256dh) },
-      });
-      if (r === "gone") manager.dropDevice(d.endpoint);
-    }
+    await versTelephones(content, category, s.id, `Un agent ${what}`);
   };
 
   app.post("/api/push/apns", async (req, reply) => {
@@ -1609,6 +1651,21 @@ export async function buildServer({ config, manager, providers: listProviders = 
   const broadcast = (msg: ServerMessage) => {
     for (const ws of sockets.keys()) send(ws, msg);
   };
+  // Les comptes bloqués, les alertes à 70 % et 90 %, et qui consomme.
+  const conso = brancherConso({
+    app,
+    manager,
+    profils: () => profileStore.state().profiles,
+    compteDuDossier,
+    releves: () => profileStore.cachedUsages(),
+    redire: (id, u) => broadcast({ type: profileStore.activeProfile("claude").id === id ? "usage" : "usage_compte", provider: "claude", usage: u }),
+    broadcast,
+    prevenir: async ({ titre, corps, tag, sessionId }) => {
+      if (!manager.devices().length) return;
+      await tell({ title: titre, body: corps, tag, ...(sessionId ? { sessionId } : {}) });
+      if (sessionId) await versTelephones({ title: titre, body: corps, sessionId }, "HUD_OPEN", tag, "Un compte approche de sa limite");
+    },
+  });
   const onEvent = (event: NormalizedEvent) => {
     for (const [ws, subs] of sockets) if (subs.has(event.sessionId)) envoi(ws).evenement(event);
   };
@@ -1620,13 +1677,13 @@ export async function buildServer({ config, manager, providers: listProviders = 
   manager.on("sessions", onSessions);
   manager.on("sections", onSections);
   manager.on("session", onStatus);
-  // Une session dit la consommation de son compte à chaque tour : les écrans suivent sans relevé.
-  const onQuota = (provider: ProviderId, status: unknown) => {
-    if (provider !== "claude") return;
-    const u = claudeProbeFor(COMPTE_DES_SESSIONS).note(status);
-    if (!u) return;
-    profileStore.setCachedUsage(COMPTE_DES_SESSIONS, { ...u, provider });
-    if (profileStore.activeProfile("claude").id === COMPTE_DES_SESSIONS) broadcast({ type: "usage", provider, usage: { ...u, provider } });
+  // Une session dit la consommation de son compte à chaque tour : les écrans suivent sans relevé. `dir` : le dossier du
+  // compte sur lequel elle est partie. Toutes étaient versées au compte principal, et sa jauge sautait d'un compte à
+  // l'autre à chaque tour (l'humain, 30/12/2026).
+  const onQuota = (provider: ProviderId, status: unknown, dir: string | undefined) => {
+    const compte = provider === "claude" && dir !== undefined ? compteDuDossier(dir) : null;
+    const u = compte && claudeProbeFor(compte).note(status);
+    if (u) rangerUsage(compte, provider, u);
   };
   manager.on("quota", onQuota);
   manager.on("event", onAsk);
@@ -1651,6 +1708,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     manager.off("sections", onSections);
     manager.off("session", onStatus);
     manager.off("quota", onQuota);
+    conso.arreter();
     manager.off("event", onAsk);
     for (const ws of sockets.keys()) ws.close();
   });
@@ -1737,7 +1795,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
           case "cancel":
             return manager.cancel(msg.sessionId);
           case "cancel_subagent":
-            return manager.cancelSubagent(msg.sessionId, msg.id);
+            return void manager.cancelSubagent(msg.sessionId, msg.id)?.catch((e) => fail(e, msg.sessionId));
           case "set_mode":
             return void manager.setMode(msg.sessionId, msg.mode).catch((e) => fail(e, msg.sessionId));
           case "set_model":

@@ -1,7 +1,7 @@
 // La consommation à l'écran : le chiffre de la jauge, la remise à zéro en clair, l'alerte de rythme.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ageReleve, headline, headlineLimit, nomLimite, paceWarning, resetText, runsOutAt, tonForfait } from "../src/lib/usage.ts";
+import { ageReleve, headline, headlineLimit, nomLimite, paceWarning, rangerReleve, resetText, runsOutAt, suivreActif, tonForfait, usageDe } from "../src/lib/usage.ts";
 import type { Usage, UsageLimit } from "../../../packages/protocol/src/index.ts";
 
 const H = 3_600_000;
@@ -19,6 +19,19 @@ test("le chiffre de la jauge : la limite la plus entamée, quelle qu'elle soit (
   assert.equal(headline(u([])), null);
   assert.equal(headline(u([lim("Tous les modèles", "week", 25)], false)), null);
   assert.equal(headline(null), null);
+});
+
+test("les jauges d'un agent sont celles du compte qu'il dépense, pas du compte actif", () => {
+  const actif = u([lim("Session en cours", "session", 52)]);
+  const perso = u([lim("Session en cours", "session", 9)]);
+  const comptes = { active: { claude: "pro", antigravity: "g", opencode: "o" }, usages: { perso } };
+  const r = { usage: actif, usages: { claude: actif }, accountProfiles: comptes };
+  assert.deepEqual(usageDe({ provider: "claude", accountId: "perso" }, r), { usage: perso, autre: "perso" });
+  assert.deepEqual(usageDe({ provider: "claude", accountId: "pro" }, r), { usage: actif, autre: null });
+  assert.deepEqual(usageDe({ provider: "claude" }, r), { usage: actif, autre: null }, "un service d'avant ne dit pas le compte");
+  // Pas encore relevé, ou comptes pas encore lus : rien, jamais le chiffre d'un autre.
+  assert.deepEqual(usageDe({ provider: "claude", accountId: "tiers" }, r), { usage: null, autre: "tiers" });
+  assert.deepEqual(usageDe({ provider: "claude", accountId: "perso" }, { ...r, accountProfiles: null }), { usage: null, autre: null });
 });
 
 test("la remise à zéro en clair : l'heure aujourd'hui, demain, le jour de la semaine, la date au-delà", () => {
@@ -71,4 +84,25 @@ test("l'âge d'un relevé se dit : un chiffre d'il y a une heure ne passe pas po
 
 test("l'anneau du forfait est bleu, et rouge dès 90 %", () => {
   assert.deepEqual([0, 25, 89, 90, 100].map(tonForfait), ["text-live", "text-live", "text-live", "text-bad", "text-bad"]);
+});
+
+test("deux comptes : un relevé ne touche les jauges que si son compte est l'actif", () => {
+  const releve = (accountId: string, used: number) => ({ available: true, reason: null, plan: null, checkedAt: 1, accountId, limits: [{ name: "Session en cours", window: "session" as const, used, resetsAt: null }] });
+  const a = releve("a", 12);
+  const active = { claude: "a", antigravity: "antigravity-default", opencode: "opencode-default" };
+  const avant = { usage: a, usages: { claude: a }, accountProfiles: { active, usages: { a } } };
+  const b = releve("b", 80);
+  // Le relevé d'un autre compte se range sous le sien, même quand les comptes ne sont pas encore lus.
+  assert.deepEqual(rangerReleve("claude", b, avant), { accountProfiles: { active, usages: { a, b } } });
+  assert.deepEqual(rangerReleve("claude", b, avant, "autre"), { accountProfiles: { active, usages: { a, b } } });
+  assert.deepEqual(rangerReleve("claude", b, { ...avant, accountProfiles: null }, "autre"), {});
+  // Celui de l'actif va aux jauges ; et l'actif choisi depuis un autre écran se suit.
+  assert.deepEqual(rangerReleve("claude", releve("a", 13), avant).usage?.limits[0]!.used, 13);
+  const suivi = rangerReleve("claude", b, avant, "actif");
+  assert.deepEqual([suivi.usage, suivi.accountProfiles?.active.claude], [b, "b"]);
+  // Changer de compte : ses chiffres, ou rien ; jamais ceux du précédent.
+  const vers = (id: string, usages: Record<string, typeof a>) => suivreActif({ claude: a }, { active: { ...active, claude: id }, usages });
+  assert.deepEqual(vers("b", { a, b }), { usage: b, usages: { claude: b } });
+  assert.deepEqual(vers("b", { a }), { usage: null, usages: {} });
+  assert.deepEqual(vers("a", { a }), {});
 });

@@ -103,6 +103,38 @@ export function resteDit(l: LigneSauvegarde): string {
   return `${debut}, dont ${s} qui ${s > 1 ? "contiennent" : "contient"} un secret.`;
 }
 
+/** La même chose en court, pour la colonne de la liste : « 1 secret, 3 fichiers ». */
+export function resteCourt(restent: GroupeExclus[]): string {
+  const compte = (secrets: boolean) => restent.filter((g) => SECRETS.has(g.raison) === secrets).reduce((t, g) => t + g.n, 0);
+  const s = compte(true);
+  const f = compte(false);
+  return [s ? pl(s, "secret") : "", f ? pl(f, "fichier") : ""].filter(Boolean).join(", ");
+}
+
+export type Equipe = { tete: LigneSauvegarde; membres: { l: LigneSauvegarde; nom: string }[] };
+
+const dossierDe = (l: LigneSauvegarde) => l.dossier.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+
+/** La liste comme elle se lit : les agents seuls, les équipes avec les leurs, puis le compte du poste. */
+export function groupesSauvegarde(lignes: LigneSauvegarde[]): { seuls: LigneSauvegarde[]; equipes: Equipe[]; comptes: LigneSauvegarde[] } {
+  const membresDe = (e: LigneSauvegarde) => lignes.filter((l) => l.sorte === "agent" && dossierDe(l).startsWith(dossierDe(e) + "/"));
+  // Une équipe dont aucun membre n'est à l'inventaire reste une ligne comme les autres.
+  const equipes = lignes
+    .filter((l) => l.sorte === "équipe")
+    .map((tete) => ({ tete, membres: membresDe(tete).map((l) => ({ l, nom: l.nom.startsWith(`${tete.nom} · `) ? l.nom.slice(tete.nom.length + 3) : l.nom })) }))
+    .filter((e) => e.membres.length > 0);
+  const prises = new Set(equipes.flatMap((e) => [e.tete.key, ...e.membres.map((m) => m.l.key)]));
+  const reste = lignes.filter((l) => !prises.has(l.key));
+  return { seuls: reste.filter((l) => l.sorte !== "compte"), equipes, comptes: reste.filter((l) => l.sorte === "compte") };
+}
+
+/** « 6 agents sur 17 » : les agents cochés parmi ceux qui peuvent partir ; ni une mémoire d'équipe, ni le compte. */
+export function agentsDits(lignes: LigneSauvegarde[], choix: string[]): string {
+  const agents = lignes.filter((l) => l.sorte === "agent" && !l.exclu);
+  const n = agents.filter((l) => l.cle !== null && choix.includes(l.cle)).length;
+  return `${pl(n, "agent")} sur ${agents.length}`;
+}
+
 /** « aujourd'hui à 10:05 », « hier à 18:40 », « le 27/12 à 18:40 », l'année en plus si ce n'est pas la nôtre. */
 export function quandDit(quand: string, maintenant = new Date()): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(quand);
@@ -141,6 +173,8 @@ export type Entete = {
   detail: string;
   /** Les fichiers en cause, par agent, quand un contrôle a bloqué ; `nom` absent : ce fichier n'est à aucun agent. */
   aCorriger?: { nom: string | null; chemins: string[] }[];
+  /** La liste des mots manque : le bandeau la demande à la place de l'envoi. */
+  mots?: true;
   /** Un seul bouton à la fois. `ouvrir` montre la fenêtre d'envoi ; `envoyer` prépare d'abord ce qui part. */
   bouton: { texte: string; geste: "ouvrir" | "envoyer"; plein: boolean; eteint?: boolean } | null;
 };
@@ -154,14 +188,10 @@ export function entete(e: SauvegardeEtat | null, partent: number, maintenant = n
   const titre = relie?.depot?.full_name ?? "GitHub";
   if (!e) return { ton: "neutre", titre, detail: "Lecture de l'état…", bouton: null };
   if (e.fenetre === "impossible") return { ton: "neutre", titre, detail: "L'envoi n'est pas encore possible depuis ce poste. Tes choix sont gardés.", bouton: null };
-  if (e.fenetre === "ouverte") return { ton: "neutre", titre, detail: "Continue dans la fenêtre ouverte sur le poste.", bouton: { texte: "Montrer la fenêtre", geste: "ouvrir", plein: false } };
-  if (!relie?.depot)
-    return {
-      ton: "neutre",
-      titre,
-      detail: relie ? "Il reste à choisir le dépôt privé où partira la sauvegarde." : partent ? "Tes choix sont gardés. Rien ne part tant que GitHub n'est pas relié." : "Garde une copie de tes agents dans un dépôt privé. À relier une seule fois, HUD te guide.",
-      bouton: { texte: relie ? "Choisir le dépôt" : "Se connecter à GitHub", geste: "ouvrir", plein: true },
-    };
+  if (e.fenetre === "ouverte")
+    return { ton: "neutre", titre: relie?.depot ? "Envoi en attente de ton accord" : titre, detail: "Continue dans la fenêtre ouverte sur ce poste.", bouton: { texte: "Montrer la fenêtre", geste: "ouvrir", plein: false } };
+  if (!relie) return { ton: "neutre", titre: "Pas encore de copie", detail: "Relie GitHub une seule fois. Rien ne part avant ton accord.", bouton: { texte: "Se connecter à GitHub", geste: "ouvrir", plein: true } };
+  if (!relie.depot) return { ton: "neutre", titre, detail: "Il reste à choisir le dépôt privé où partira la sauvegarde.", bouton: { texte: "Choisir le dépôt", geste: "ouvrir", plein: true } };
 
   const p = e.preparation;
   const env = e.envoi;
@@ -181,8 +211,8 @@ export function entete(e: SauvegardeEtat | null, partent: number, maintenant = n
       const quoi = en.every((b) => b.secret) ? "un secret" : "un texte qui ne doit pas sortir";
       return {
         ton: "mauvais",
-        titre: `Rien ne peut partir : ${en.map((b) => b.nom).join(", ")} ${plusieurs ? "contiennent" : "contient"} ${quoi}`,
-        detail: `Retire-le ou décoche ${plusieurs ? "ces agents" : "cet agent"}, puis recommence.`,
+        titre: "Rien n'est parti",
+        detail: `${en.map((b) => b.nom).join(", ")} ${plusieurs ? "contiennent" : "contient"} ${quoi}. Retire-le ou décoche ${plusieurs ? "ces agents" : "cet agent"}, puis recommence.`,
         aCorriger: en.map((b) => ({ nom: b.cle === null ? null : b.nom, chemins: b.chemins })),
         bouton: encore,
       };
@@ -197,8 +227,9 @@ export function entete(e: SauvegardeEtat | null, partent: number, maintenant = n
     if (env.etat === "en_retard") return { ton: "attention", titre, detail: phrase(env.raison ?? "GitHub ne répond pas"), bouton: encore };
   }
   const envoyes = [env, g].filter((x) => x?.etat === "ok" || x?.etat === "rien").map((x) => x!.quand).sort();
-  const dernier = envoyes.length ? `Dernier envoi ${quandDit(envoyes.at(-1)!, maintenant)}.` : "Jamais envoyé.";
-  return { ton: "neutre", titre, detail: partent ? dernier : `${dernier} Choisis au moins un agent.`, bouton: envoyer };
+  const dernier = envoyes.length ? `Dernier envoi ${quandDit(envoyes.at(-1)!, maintenant)}` : "Jamais envoyé";
+  const ou = `Dans ${titre}, ton dépôt privé.`;
+  return { ton: "neutre", titre: dernier, detail: partent ? ou : `${ou} Choisis au moins un agent.`, bouton: envoyer };
 }
 
 const phrase = (raison: string, s = raisonDite(raison)) => s.charAt(0).toUpperCase() + s.slice(1).replace(/\.?$/, ".");

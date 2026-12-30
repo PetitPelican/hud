@@ -22,7 +22,10 @@ export function lienDeConnexion(lien: string | undefined): string | null {
 }
 
 /** Pourquoi un poste distant ne s'ouvre pas : un code, le même au service et à l'écran, qui a ses mots. */
-export const CAUSES_POSTE = ["jeton", "injoignable", "acces", "autre", "reseau-eteint", "hors-ligne", "non-publie"] as const;
+export const CAUSES_POSTE = ["jeton", "injoignable", "acces", "autre", "reseau-eteint", "hors-ligne", "non-publie", "muet"] as const;
 export type CausePoste = (typeof CAUSES_POSTE)[number];
 /** Celles que seul un poste du réseau privé peut donner. */
-export type CauseReseau = Extract<CausePoste, "reseau-eteint" | "hors-ligne" | "non-publie">;
+export type CauseReseau = Extract<CausePoste, "reseau-eteint" | "hors-ligne" | "non-publie" | "muet">;
+
+/** Le fil d'un poste qui refuse son jeton se ferme avec ce code : inutile de réessayer, il faut un autre jeton. */
+export const JETON_REFUSE = 4403;

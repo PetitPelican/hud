@@ -6,6 +6,7 @@ import type { AgentRegle } from "../../../../packages/protocol/src/reglages.ts";
 import { arc, etapesVues, teinte } from "../lib/atelier-visuel.ts";
 import { ditJetons, jauge, PAS_MESURE } from "../lib/reglage-defaut.ts";
 import "./atelier-visuel.css";
+import "./atelier-compact.css";
 
 export const PICTOS = {
   accueil: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",

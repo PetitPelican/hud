@@ -12,6 +12,7 @@ import { APP_ID, COOKIE, allowed, decide, fitBounds, gesteRecent, iconesBureau, 
 import { fichierApparence, LOGO_DU_SERVICE, logoGarde, type LogoChoisi } from "../../daemon/src/apparence.ts";
 import { freePort, launch, probe, waitReady, type Launched } from "./service.ts";
 import type { SessionSummary } from "../../../packages/protocol/src/index.ts";
+import { JETON_REFUSE } from "../../../packages/protocol/src/reseau.ts";
 
 const here = import.meta.dirname;
 const root = join(here, "..", "..", ".."); // le dépôt — ou le dossier de l'application une fois empaquetée
@@ -66,8 +67,12 @@ let origin = "";
 let token: string | null = null; // le jeton du cockpit local ; `null` quand le cockpit est ailleurs
 let quitting = false;
 let stopped = false;
-let seeded = false;
-const sessions = new Map<string, SessionSummary>();
+/** Une session suivie, et le poste où elle tourne (`null` : celui-ci). */
+type Suivie = SessionSummary & { poste: string | null };
+const sessions = new Map<string, Suivie>();
+/** Les postes distants enregistrés, par identifiant : leur nom, et de quoi cesser de les suivre. */
+const postes = new Map<string, { nom: string; arreter: () => void }>();
+const cle = (poste: string | null, id: string) => `${poste ?? ""}/${id}`;
 const toasts = new Map<string, Notification>();
 let dot: NativeImage | null = null;
 
@@ -350,13 +355,13 @@ function hint(): void {
   if (process.platform === "win32") tray?.displayBalloon({ title: "HUD reste ouvert", content: "Les agents continuent. Un clic sur cette icône rouvre la fenêtre ; clic droit, « Quitter », pour tout arrêter.", iconType: "info" });
 }
 
-function show(sessionId?: string): void {
+function show(sessionId?: string, poste: string | null = null): void {
   if (!win) createWindow();
   const w = win!;
   if (w.isMinimized()) w.restore();
   w.show();
   w.focus();
-  if (sessionId) w.webContents.send("open-session", sessionId);
+  if (sessionId) w.webContents.send("open-session", sessionId, poste);
 }
 
 function menu(): void {
@@ -418,7 +423,7 @@ function refresh(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Ouvrir HUD", click: () => show() },
-      ...(waiting.length ? [{ type: "separator" } as MenuItemConstructorOptions, ...waiting.map((s): MenuItemConstructorOptions => ({ label: `${s.title.slice(0, 48)} — t'attend`, click: () => show(s.id) }))] : []),
+      ...(waiting.length ? [{ type: "separator" } as MenuItemConstructorOptions, ...waiting.map((s): MenuItemConstructorOptions => ({ label: `${s.title.slice(0, 48)}${s.poste ? ` · ${postes.get(s.poste)?.nom ?? ""}` : ""} — t'attend`, click: () => show(s.id, s.poste) }))] : []),
       { type: "separator" },
       ...login,
       { label: "Quitter", click: () => void quit() },
@@ -442,23 +447,30 @@ function pastille(size = 32): NativeImage {
   return nativeImage.createFromBitmap(px, { width: size, height: size });
 }
 
-/** Une session a changé : la retenir, prévenir si ça le mérite, remettre l'icône à jour. */
-function note(s: SessionSummary): void {
-  const before = sessions.get(s.id)?.status;
-  sessions.set(s.id, s);
-  if (!seeded) return;
-  const watching = Boolean(win && win.isVisible() && win.isFocused());
-  const t = toast(before, s, watching);
-  if (!t) return;
-  toasts.get(s.id)?.close(); // une session ne s'empile pas : sa dernière nouvelle remplace la précédente
+/** L'humain regarde-t-il ce poste ? L'écran affiché dit lequel ; sans réponse de lui, celui-ci. */
+async function regarde(poste: string | null): Promise<boolean> {
+  if (!win || !win.isVisible() || !win.isFocused()) return false;
+  const affiche: unknown = await win.webContents.executeJavaScript('document.documentElement.dataset.poste ?? ""').catch(() => "");
+  return affiche === (poste ?? "");
+}
+
+/** Une session a changé : la retenir, et prévenir si ça le mérite (`premiere` : l'état trouvé en arrivant ne prévient de rien). */
+async function note(s: SessionSummary, poste: string | null, premiere: boolean): Promise<void> {
+  const k = cle(poste, s.id);
+  const before = sessions.get(k)?.status;
+  sessions.set(k, { ...s, poste });
+  if (premiere) return;
+  const t = toast(before, s, false, poste ? postes.get(poste)?.nom : undefined);
+  if (!t || (await regarde(poste))) return;
+  toasts.get(k)?.close(); // une session ne s'empile pas : sa dernière nouvelle remplace la précédente
   const n = new Notification({ title: t.title, body: t.body, icon: icones().notification });
-  n.on("click", () => show(s.id));
+  n.on("click", () => show(s.id, poste));
   n.on("close", () => {
-    if (toasts.get(s.id) === n) toasts.delete(s.id);
+    if (toasts.get(k) === n) toasts.delete(k);
   });
-  toasts.set(s.id, n);
+  toasts.set(k, n);
   n.show();
-  log(`notification : ${t.body} (session ${s.id.slice(0, 8)})`);
+  log(`notification : ${t.body} (session ${s.id.slice(0, 8)}${poste ? ", poste distant" : ""})`);
   if (urgent(s.status)) {
     win?.flashFrame(true);
     if (MAC && app.dock) app.dock.bounce("informational");
@@ -472,53 +484,109 @@ async function bearer(): Promise<string | null> {
   return found[0] ? decodeURIComponent(found[0].value) : null;
 }
 
-/** Suit l'état des sessions par le fil du service, comme un écran de plus, et se rebranche s'il casse. */
-function watch(): void {
+/**
+ * Suit l'état des sessions d'un poste par le fil du service, comme un écran de plus, et se rebranche s'il casse.
+ * Un poste distant passe par le relais du service d'ici, qui garde son jeton. Rend de quoi cesser.
+ */
+function suivre(poste: string | null): () => void {
   let delay = 1000;
+  let fini = false;
+  let attente: NodeJS.Timeout | undefined;
+  let courant: WebSocket | null = null;
   const again = () => {
-    if (quitting) return;
-    setTimeout(() => void open(), delay);
-    delay = Math.min(delay * 2, 15000);
+    if (quitting || fini) return;
+    attente = setTimeout(() => void open(), delay);
+    delay = Math.min(delay * 2, poste ? 120_000 : 15_000); // un poste éteint se redemande sans insister
+  };
+  const oublier = () => {
+    for (const [k, s] of [...sessions]) if (s.poste === poste) sessions.delete(k);
+    refresh();
   };
   const open = async (): Promise<void> => {
-    if (quitting) return;
+    if (quitting || fini) return;
     const b = await bearer().catch(() => null);
+    if (fini) return;
     if (!b) return again(); // cockpit distant, pas encore connecté
     let ws: WebSocket;
     try {
       // L'en-tête d'autorisation n'est pas dans la norme du navigateur ; le WebSocket de Node l'accepte.
-      ws = new (WebSocket as unknown as new (url: string, init: { headers: Record<string, string> }) => WebSocket)(origin.replace(/^http/, "ws") + "/ws", { headers: { authorization: "Bearer " + b } });
+      const chemin = poste ? `/ws/host/${encodeURIComponent(poste)}` : "/ws";
+      ws = new (WebSocket as unknown as new (url: string, init: { headers: Record<string, string> }) => WebSocket)(origin.replace(/^http/, "ws") + chemin, { headers: { authorization: "Bearer " + b } });
     } catch (e) {
       log("fil : " + (e as Error).message);
       return again();
     }
+    courant = ws;
+    let seeded = false;
+    let entendu = Date.now();
     const ping = setInterval(() => {
-      if (ws.readyState === 1) ws.send(JSON.stringify({ type: "ping" }));
-    }, 30000);
-    ws.addEventListener("open", () => (delay = 1000));
+      // Un poste endormi ne ferme pas son fil : plus un mot, on le refait.
+      if (Date.now() - entendu > 90_000) ws.close();
+      else if (ws.readyState === 1) ws.send(JSON.stringify({ type: "ping" }));
+    }, 30_000);
     ws.addEventListener("message", (e) => {
+      entendu = Date.now();
       let m: { type?: string; sessions?: SessionSummary[]; session?: SessionSummary };
       try {
         m = JSON.parse(String(e.data));
       } catch {
         return;
       }
+      if (fini) return;
       if (m.type === "sessions" && Array.isArray(m.sessions)) {
+        delay = 1000; // le poste a vraiment répondu
         const alive = new Set(m.sessions.map((s) => s.id));
-        for (const id of [...sessions.keys()]) if (!alive.has(id)) sessions.delete(id);
-        for (const s of m.sessions) note(s);
-        seeded = true; // la première liste ne prévient de rien : c'est l'état trouvé en arrivant
-      } else if (m.type === "session" && m.session) note(m.session);
+        for (const [k, s] of [...sessions]) if (s.poste === poste && !alive.has(s.id)) sessions.delete(k);
+        for (const s of m.sessions) void note(s, poste, !seeded);
+        seeded = true;
+      } else if (m.type === "session" && m.session) void note(m.session, poste, !seeded);
       else return;
       refresh();
     });
-    ws.addEventListener("close", () => {
+    ws.addEventListener("close", (e) => {
       clearInterval(ping);
+      if (e.code === JETON_REFUSE) delay = 600_000; // rien ne changera avant un autre jeton
+      if (poste) oublier(); // son état n'est plus connu : il n'attend plus rien de nous
       again();
     });
     ws.addEventListener("error", () => undefined);
   };
   void open();
+  return () => {
+    fini = true;
+    clearTimeout(attente);
+    courant?.close();
+    oublier();
+  };
+}
+
+/** Suit aussi chaque poste distant enregistré : ses agents préviennent comme ceux d'ici. La liste se relit chaque minute. */
+async function suivrePostes(): Promise<void> {
+  try {
+    const b = await bearer();
+    if (!b) return;
+    const r = await fetch(`${origin}/api/hosts`, { headers: { authorization: "Bearer " + b }, signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) return;
+    const { hosts } = (await r.json()) as { hosts: { id: string; name: string }[] };
+    for (const [id, p] of [...postes])
+      if (!hosts.some((h) => h.id === id)) {
+        postes.delete(id);
+        p.arreter();
+      }
+    for (const h of hosts) {
+      const p = postes.get(h.id);
+      if (p) p.nom = h.name;
+      else postes.set(h.id, { nom: h.name, arreter: suivre(h.id) });
+    }
+  } catch (e) {
+    log("postes distants : " + (e as Error).message); // relu à la minute suivante
+  }
+}
+
+function watch(): void {
+  suivre(null);
+  void suivrePostes();
+  setInterval(() => void (quitting || suivrePostes()), 60_000);
 }
 
 // ── arrêt ───────────────────────────────────────────────────────────────

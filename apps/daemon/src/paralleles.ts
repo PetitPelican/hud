@@ -70,6 +70,12 @@ export class Paralleles {
   /** Une mise à jour reçue sous `session`. Vrai : elle parle d'un sous-agent, le fil n'a rien à en faire. */
   prendre(session: unknown, u: any, suivie: () => boolean = () => false): boolean {
     if (!u || typeof u !== "object") return false;
+    if (typeof u.sessionUpdate === "string" && u.sessionUpdate.startsWith("async_task_")) {
+      this.tache(u);
+      return true;
+    }
+    // Son accusé d'arrêt, en anglais : la ligne de la commande le dit déjà, dans les mots de HUD.
+    if (u.sessionUpdate === "notice" && u.title === "Task stopped by user") return true;
     if (u.sessionUpdate === "subagent_update" && typeof u.sessionId === "string") {
       this.naitOuFinit(String(session), u);
       return true;
@@ -216,22 +222,76 @@ export class Paralleles {
     const appel = { nom: mot(u.name) ?? avant?.nom, input: u.rawInput && typeof u.rawInput === "object" && Object.keys(u.rawInput).length ? u.rawInput : avant?.input };
     this.appels.set(u.toolCallId, appel);
     const id = mot(u._meta?.claudeCode?.toolResponse?.backgroundTaskId);
-    if (id && !this.fond.has(id)) {
-      const command = court(String(appel.input?.command ?? ""), DETAIL_MAX);
-      const sortie = mot(u._meta.claudeCode.toolResponse.backgroundOutputPath);
-      const c: CommandeFond = { id, toolCallId: u.toolCallId, title: court(mot(appel.input?.description) ?? (command || "Commande"), 200), command, state: "running", suivie: suivie(), startedAt: Date.now(), ...(sortie ? { sortie } : {}) };
-      this.fond.set(id, c);
-      this.emettre("background_command", { ...c });
-      this.change();
-    }
+    const sortie = mot(u._meta?.claudeCode?.toolResponse?.backgroundOutputPath);
+    if (id && !this.fond.has(id)) this.nait({ id, toolCallId: u.toolCallId, suivie: suivie(), sortie });
+    // Déjà annoncée par le connecteur : le journal, relu, dira son code.
+    else if (id) (suivie(), this.preciser(id, { sortie }));
     if (u.status === "completed" && ARRETS.has(appel.nom ?? "")) this.commandeFinie(String(appel.input?.task_id ?? appel.input?.shell_id ?? ""), "cancelled");
     if (u.status === "completed" || u.status === "failed") this.appels.delete(u.toolCallId);
   }
 
+  private nait(o: { id: string; toolCallId: string; suivie: boolean; titre?: string; sortie?: string; arretable?: true }): void {
+    const input = this.appels.get(o.toolCallId)?.input;
+    const command = court(String(input?.command ?? ""), DETAIL_MAX);
+    const c: CommandeFond = { id: o.id, toolCallId: o.toolCallId, title: court(mot(input?.description) ?? o.titre ?? (command || "Commande"), 200), command, state: "running", suivie: o.suivie, startedAt: Date.now(), ...(o.sortie ? { sortie: o.sortie } : {}), ...(o.arretable ? { arretable: true } : {}) };
+    this.fond.set(o.id, c);
+    this.emettre("background_command", { ...c });
+    this.change();
+  }
+
+  private preciser(id: string, plus: { sortie?: string; arretable?: true; suivie?: true }): void {
+    const c = this.fond.get(id);
+    if (!c) return;
+    const n: CommandeFond = { ...c, ...Object.fromEntries(Object.entries(plus).filter(([, v]) => v !== undefined)) };
+    if (JSON.stringify(n) === JSON.stringify(c)) return;
+    this.fond.set(id, n);
+    this.emettre("background_command", { ...n });
+  }
+
+  /**
+   * Une tâche de fond telle que le connecteur la suit : commande, surveillance ou enchaînement. Son identifiant est celui
+   * de la commande, et elle s'arrête seule par « _session/async_task/stop » (mesuré le 30/12/2026, 0.120.1).
+   */
+  private tache(u: any): void {
+    const id = mot(u.asyncTaskId);
+    if (!id) return;
+    if (u.sessionUpdate === "async_task_spawned") {
+      if (u.taskType === "turn") return; // un tour que Claude ouvre seul : le fil le montre déjà
+      const arretable = u.canStop === true ? (true as const) : undefined;
+      if (this.fond.has(id)) this.preciser(id, { suivie: true, arretable, sortie: mot(u.outputFilePath) });
+      else this.nait({ id, toolCallId: mot(u.toolCallId) ?? id, suivie: true, titre: mot(u.name), sortie: mot(u.outputFilePath), arretable });
+    } else if (u.sessionUpdate === "async_task_progress") this.preciser(id, { sortie: mot(u.outputFilePath) });
+    else if (u.sessionUpdate === "async_task_state_update") {
+      const fin: EtatParallele | undefined = u.state === "completed" ? "done" : u.state === "failed" ? "failed" : u.state === "stopped" ? "cancelled" : undefined;
+      if (fin) this.commandeFinie(id, fin, codeDit(mot(u.summary) ?? ""));
+    }
+  }
+
+  /** L'humain demande l'arrêt d'une commande : vrai s'il y en a une à arrêter, que son agent sait arrêter. */
+  demanderArretCommande(id: string): boolean {
+    const c = this.fond.get(id);
+    if (!c?.arretable || !vivant(c.state)) return false;
+    this.demandees.add(id);
+    return true;
+  }
+
+  /** L'arrêt a échoué : si elle finit plus tard, ce ne sera pas de son fait. */
+  arretRefuse(id: string): void {
+    this.demandees.delete(id);
+  }
+
+  private readonly demandees = new Set<string>();
+
   commandeFinie(id: string, state: EtatParallele, code?: number): void {
     const c = this.fond.get(id);
-    if (!c || !vivant(c.state)) return;
-    const n: CommandeFond = { ...c, state, endedAt: Date.now(), ...(code !== undefined ? { code } : {}) };
+    if (!c) return;
+    if (!vivant(c.state)) {
+      // Deux sources disent sa fin ; le code n'est parfois que dans la seconde.
+      if (code === undefined || c.code !== undefined || c.state !== state) return;
+      this.fond.set(id, { ...c, code });
+      return this.emettre("background_command", { ...c, code });
+    }
+    const n: CommandeFond = { ...c, state, endedAt: Date.now(), ...(code !== undefined ? { code } : {}), ...(state === "cancelled" && this.demandees.delete(id) ? { parToi: true } : {}) };
     this.fond.set(id, n);
     this.emettre("background_command", { ...n });
     this.change();
@@ -262,6 +322,12 @@ export class Paralleles {
 
 // ── la fin d'une commande en arrière-plan ───────────────────────────────
 
+/** Le code rendu, lu dans la phrase de fin de Claude Code. */
+function codeDit(phrase: string): number | undefined {
+  const n = /exit code (-?\d+)/.exec(phrase)?.[1];
+  return n === undefined ? undefined : Number(n);
+}
+
 export type FinCommande = { id: string; state: EtatParallele; code?: number };
 
 /**
@@ -283,8 +349,8 @@ export function finsDeCommandes(lignes: string): FinCommande[] {
     const id = lu("task-id");
     const s = lu("status");
     if (!id || !s) continue;
-    const code = /\(exit code (-?\d+)\)/.exec(lu("summary") ?? "")?.[1] ?? /exit code (-?\d+)/.exec(lu("summary") ?? "")?.[1];
-    out.push({ id, state: s === "completed" ? "done" : s === "failed" ? "failed" : "cancelled", ...(code !== undefined ? { code: Number(code) } : {}) });
+    const code = codeDit(lu("summary") ?? "");
+    out.push({ id, state: s === "completed" ? "done" : s === "failed" ? "failed" : "cancelled", ...(code !== undefined ? { code } : {}) });
   }
   return out;
 }

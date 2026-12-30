@@ -65,7 +65,7 @@ export const AtelierSommaire = aLaDemande(async () => (await atelier()).AtelierS
 export const AgentSheet = aLaDemande(async () => (await agent()).AgentSheet);
 export const RetourAtelier = aLaDemande(async () => (await atelier()).RetourAtelier);
 export const SettingsSheet = aLaDemande(async () => (await feuilles()).SettingsSheet);
-export const UsageSheet = aLaDemande(async () => (await feuilles()).UsageSheet);
+export const UsageSheet = aLaDemande(async () => (await import("./Consommation.tsx")).UsageSheet);
 export const ImportSheet = aLaDemande(async () => (await feuilles()).ImportSheet);
 export const TerminalPanel = aLaDemande(async () => (await terminal()).TerminalPanel, undefined, true);
 export const CreateAgentSheet = aLaDemande(async () => (await creation()).CreateAgentSheet);

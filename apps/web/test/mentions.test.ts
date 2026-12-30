@@ -12,7 +12,9 @@ test("sans au moins un mot, « Envoyer » s'éteint et l'en-tête dit quoi faire
     const t = avecListe(envoyer, m(etat));
     assert.equal(t.bouton?.eteint, true);
     assert.equal(t.ton, "attention");
-    assert.match(t.detail, /liste de mots/);
+    assert.match(t.titre, /mots à ne jamais envoyer/);
+    assert.match(t.detail, etat === "illisible" ? /L'envoi est bloqué/ : /Sans cette liste, rien ne part/);
+    assert.equal(t.mots, true, "le bandeau demande la liste");
   }
 });
 

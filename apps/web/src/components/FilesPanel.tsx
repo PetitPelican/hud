@@ -30,17 +30,6 @@ export function FilesPanel({ sessionId, tick }: { sessionId: string; tick: numbe
   const [gitMap, setGitMap] = useState<Record<string, string>>({});
   const [ctxMenu, setCtxMenu] = useState<{ path: string; dossier: boolean; x: number; y: number } | null>(null);
 
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    window.addEventListener("click", close);
-    window.addEventListener("contextmenu", close);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("contextmenu", close);
-    };
-  }, [ctxMenu]);
-
   const loadDir = useCallback(
     async (subPath: string) => {
       const entries = await tree(sessionId, subPath ? { path: subPath } : {});

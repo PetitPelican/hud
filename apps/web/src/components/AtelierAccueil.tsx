@@ -1,5 +1,6 @@
 // L'accueil de l'Atelier (forme de Designer) : ce qui attend un geste en cartes, les agents au travail avec leur
 // étape, et ce qu'on peut faire ici. Au téléphone, c'est le sommaire : les entrées y sont en tuiles.
+import { LignePostes } from "./LignePostes.tsx";
 import { PAGES, aideDe, attendUnClic, etatAgent, groupesAgents, nomCourt, normPath, SOMMAIRE, type Entree, type Point } from "../lib/atelier.ts";
 import { useStore } from "../lib/store.ts";
 import { sessionDe } from "./AtelierAgent.tsx";
@@ -24,7 +25,7 @@ function Dessin({ p }: { p: Point }) {
   const fait = p.geste?.fait;
   const session = useStore((s) => (fait?.quoi === "session" ? s.sessions[fait.id] : undefined));
   const agent = useStore((s) => (session ? s.harnais?.agents.find((a) => normPath(a.cwd) === normPath(session.cwd)) : undefined));
-  if (session) return <Avatar nom={agent ? nomCourt(agent) : session.title} ton="accent" parcours={agent?.parcours} taille={40} />;
+  if (session) return <Avatar nom={agent ? nomCourt(agent) : session.title} ton="accent" parcours={agent?.parcours} taille={26} />;
   const cle = p.cle;
   const picto: NomPicto = cle.startsWith("maj:") ? "maj" : cle === "copie" ? "sauvegarde" : "entretien";
   return (
@@ -35,9 +36,9 @@ function Dessin({ p }: { p: Point }) {
 }
 
 function Carte({ p }: { p: Point }) {
-  const { dit, bouton } = useGeste(p);
+  const { dit, bouton } = useGeste(p, true);
   return (
-    <div className="atv-ca" title={p.technique} data-point={p.cle}>
+    <div className="atv-rang atv-afr" title={p.technique} data-point={p.cle}>
       <Dessin p={p} />
       <h3>{p.titre}</h3>
       <p>
@@ -60,12 +61,12 @@ function EnCeMoment() {
   return (
     <section className="atv-bl">
       <h2 className="atv-h2">En ce moment</h2>
-      <div className="atv-poste">
+      <div className="atv-liste atv-poste">
         {travail.map(({ a, ton }) => {
           const p = a.parcours && a.parcours.total > 0 ? a.parcours : null;
           return (
-            <button key={a.cwd} type="button" onClick={() => voir(a.cwd)} className="atv-ca atv-po">
-              <Avatar nom={nomCourt(a)} ton={ton} parcours={a.parcours} taille={60} />
+            <button key={a.cwd} type="button" onClick={() => voir(a.cwd)} className="atv-rang atv-po">
+              <Avatar nom={nomCourt(a)} ton={ton} parcours={a.parcours} taille={26} />
               <div>
                 <h3>{nomCourt(a)}</h3>
                 <p>{p?.current ?? "Au travail"}</p>
@@ -79,11 +80,11 @@ function EnCeMoment() {
           );
         })}
         {repos.length > 0 && (
-          <div className="atv-ca atv-repos">
+          <div className="atv-rang atv-repos">
             <div>
               {repos.map(({ a, ton }) => (
                 <button key={a.cwd} type="button" onClick={() => voir(a.cwd)} aria-label={`Ouvrir ${nomCourt(a)}`} title={nomCourt(a)} className="rounded-full">
-                  <Avatar nom={nomCourt(a)} ton={ton} parcours={a.parcours} taille={38} />
+                  <Avatar nom={nomCourt(a)} ton={ton} parcours={a.parcours} taille={26} />
                 </button>
               ))}
             </div>
@@ -106,19 +107,20 @@ export function Accueil({ maintenant }: { maintenant: number }) {
   return (
     <div>
       <header>
-        <h1 className="text-[22px] font-semibold tracking-[-0.015em] max-md:text-[26px]">Atelier</h1>
+        <h1 className="text-[20px] font-semibold tracking-[-0.015em] max-md:text-[24px]">Atelier</h1>
+        <LignePostes tous={false} className="-mx-2.5 md:hidden" />
         {harnais && lu && <p className="text-sm text-muted">{`${n ? `${pl(n, "chose")} à faire` : "Rien ne t'attend"}, ${pl(travail, "agent")} au travail.`}</p>}
       </header>
       <section className="atv-bl">
         <h2 className="atv-h2">À faire</h2>
         {points.length ? (
-          <div className="atv-af" inert={!lu}>
+          <div className="atv-liste atv-af" inert={!lu}>
             {points.map((p) => (
               <Carte key={p.cle} p={p} />
             ))}
           </div>
         ) : (
-          <div className={`atv-ca atv-rien ${connu ? "" : "atv-lecture"}`}>
+          <div className={"atv-ca atv-rien"}>
             {connu && (
               <span className="atv-pic ok">
                 <Picto nom="ok" />
@@ -133,7 +135,7 @@ export function Accueil({ maintenant }: { maintenant: number }) {
         {SOMMAIRE.filter((x) => x.id !== "accueil").map((x) => (
           <button key={x.id} type="button" data-aide={aideDe(x.id)} onClick={() => ouvrirPage(x.id)} className="atv-ca">
             <span className="flex min-h-[22px] w-full items-center justify-between">
-              <Picto nom={TUILE[x.id]!} taille={21} />
+              <Picto nom={TUILE[x.id]!} taille={18} />
               {indicateurs[x.id]}
             </span>
             <span>

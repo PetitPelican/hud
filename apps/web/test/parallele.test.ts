@@ -71,7 +71,10 @@ test("une commande que personne ne suit n'est jamais dite au travail, et ne comp
   assert.equal(rangeParallele(l).auTravail, 2);
   assert.equal(etatDit(l[1]!, 722_000), "Lancée il y a 12 min");
   assert.equal(lignesParallele({ agents: [], commandes: [cmd("c", { state: "failed", code: 1 })] })[0]!.dit, "Échec, code 1");
-  assert.ok(l.every((x) => x.sorte === "agent" || !x.arretable));
+  assert.ok(l.every((x) => x.sorte === "agent" || !x.arretable), "un service d'avant ne sait pas l'arrêter");
+  const une = (o: object) => lignesParallele({ agents: [], commandes: [cmd("c", { arretable: true, ...o })] })[0]!;
+  assert.equal(une({}).arretable, true);
+  assert.deepEqual([une({ state: "cancelled", parToi: true })].map((x) => [x.arretable, x.dit]), [[false, "Arrêtée par toi"]]);
 });
 
 test("au travail et en échec devant, les finis ensuite, les effacés nulle part", () => {

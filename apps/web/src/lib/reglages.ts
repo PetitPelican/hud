@@ -2,6 +2,7 @@
 // Claude : le modèle, l'effort et le mode, chacun son bouton et son menu, en
 // français. Les noms viennent de l'agent ; ceux qu'on connaît sont traduits.
 import type { Choice, SessionOption } from "../../../../packages/protocol/src/index.ts";
+import { dernieres } from "./modeles.ts";
 
 /** L'effort de réflexion, parmi les réglages qu'annonce l'agent. */
 export const isEffort = (o: Pick<SessionOption, "id" | "name">): boolean => /effort|thought/i.test(o.id) || /effort|thinking/i.test(o.name);
@@ -45,7 +46,7 @@ export function modeLabel(m: Choice): { name: string; description: string | null
   return k ? { name: k.name, description: k.description, danger: Boolean(k.danger) } : { name: m.name, description: m.description ?? null, danger: false };
 }
 
-/** Combien de modèles le menu montre d'emblée ; les autres sous « Plus de modèles ». */
+/** Combien de modèles le menu montre d'emblée quand aucun n'est dépassé ; les autres sous « Plus de modèles ». */
 export const PRIMARY = 4;
 
 /**
@@ -58,7 +59,8 @@ export function splitModels(models: Choice[], current: string | null): { primary
   const target = def?.description ? list.find((m) => m.name === def.description) : undefined;
   const byDefault = target?.id ?? null;
   const label = current === null ? null : current === "default" ? (target?.name ?? "Par défaut") : (models.find((m) => m.id === current)?.name ?? current);
-  return { primary: list.slice(0, PRIMARY), more: list.slice(PRIMARY), byDefault, label };
+  const { recents, anciens } = dernieres(list);
+  return { ...(anciens.length ? { primary: recents, more: anciens } : { primary: list.slice(0, PRIMARY), more: list.slice(PRIMARY) }), byDefault, label };
 }
 
 /**

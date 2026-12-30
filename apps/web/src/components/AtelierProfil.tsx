@@ -121,10 +121,12 @@ export function ProfilAgent({ agent, ecrire, reglages, regle }: { agent: Harnais
   const rapport = apercu?.rapport?.ok ? apercu.rapport : null;
   const refus = apercu && !rapport ? phraseRefus(apercu.code, apercu.message, apercu.detail) : null;
   const propre = regle ? reglages?.reglages.agents[regle.cle] : undefined;
+  const moteur = regle?.service ?? null;
+  const modelePropre = moteur ? propre?.modeles?.[moteur] : undefined;
   // Les cases que l'humain a réglées à part et que la fiche remplacerait, dites avec leur valeur.
   const ecrasees = (apercu?.ecrase ?? []).map((c) => {
-    if (c === "modele") return reglages && propre?.modele ? `Modèle (${ditModele(reglages, propre.modele)})` : "Modèle";
-    if (c === "effort") return reglages && propre?.effort ? `Effort (${ditEffort(reglages, propre.modele?.service ?? regle?.modele.valeur?.service ?? null, propre.effort)})` : "Effort";
+    if (c === "modele") return reglages && moteur && modelePropre ? `Modèle (${ditModele(reglages, { service: moteur, id: modelePropre })})` : "Modèle";
+    if (c === "effort") return reglages && propre?.effort ? `Effort (${ditEffort(reglages, moteur, propre.effort)})` : "Effort";
     return propre?.plafond !== undefined ? `Plafond de contexte (${ditJetons(propre.plafond)})` : "Plafond de contexte";
   });
 

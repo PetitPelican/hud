@@ -14,6 +14,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { noticeTag } from "../../../packages/protocol/src/index.ts";
+import { separerAvis } from "../../../packages/protocol/src/avis.ts";
 
 export type AppGroup = { origin: string; name: string; order: number };
 export type AppSession = {
@@ -528,9 +529,16 @@ export function readClaudeTranscript(
     if (entry?.isMeta === true) continue;
     const kind = entry?.type;
     if (kind !== "user" && kind !== "assistant") continue;
-    const raw = extractClaudeText(entry?.message?.content).trim();
+    let raw = extractClaudeText(entry?.message?.content).trim();
     if (!raw) continue;
     if (kind === "user") {
+      // Les avis joints par HUD : le message d'abord, leur trace dessous.
+      const { avis, reste } = separerAvis(raw);
+      if (avis) {
+        if (reste && noticeTag(reste) === null) list.push({ role: "user", text: reste });
+        list.push({ role: "notice", text: avis });
+        continue;
+      }
       const tag = noticeTag(raw);
       if (tag === "silent") continue;
       if (tag) {

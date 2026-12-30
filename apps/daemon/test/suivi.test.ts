@@ -139,6 +139,29 @@ test("il travaille, écrit, finit : HUD le montre au fur et à mesure", async ()
   assert.equal(launched, 0);
 });
 
+test("deux messages de suite de l'agent ne se collent pas ; les morceaux d'un même message, si", async () => {
+  suivi.start();
+  fiche({ status: "busy" });
+  await until(() => mgr.list()[0]!.status === "running", "au travail");
+  const dit = (id: string, text: string) => line("assistant", [{ type: "text", text }], { message: { id, role: "assistant", content: [{ type: "text", text }] } });
+  appendFileSync(transcript, dit("m1", "Le compte ") + dit("m1", "actif.") + dit("m2", "Fait."));
+  await until(() => texts("assistant_text_delta").length === 3, "les textes");
+  assert.equal(texts("assistant_text_delta").join(""), "Le compte actif.\n\nFait.");
+  // Un geste les sépare déjà : rien n'est ajouté.
+  appendFileSync(transcript, line("assistant", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }]) + dit("m3", "Vu."));
+  await until(() => texts("assistant_text_delta").length === 4, "la suite");
+  assert.equal(texts("assistant_text_delta").at(-1), "Vu.");
+});
+
+test("un agent ouvert dans un terminal garde son compte : c'est dit, jamais fait semblant", () => {
+  suivi.start();
+  const s = mgr.list()[0]!;
+  const avant = store.getSetting("claudeDirs");
+  assert.throws(() => mgr.choisirCompte(s.id, ""), /ouvert dans un terminal/);
+  assert.deepEqual(mgr.changerComptes("tous", ""), { changes: 0, terminal: ["Vitrine"] });
+  assert.deepEqual(store.getSetting("claudeDirs"), avant);
+});
+
 test("ce qui s'est dit pendant que HUD ne suivait pas vient au fil, une fois", () => {
   const row = store.createSession({ id: "a", provider: "claude", title: "Vitrine", cwd: work, origin: "cli:" + CONV, providerSessionId: CONV });
   store.appendEvent(row.id, "claude", "history", { role: "user", text: "bonjour" });

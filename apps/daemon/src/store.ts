@@ -5,6 +5,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { IndexJournal, type Geste } from "./index-journal.ts";
 import { Tranches } from "./tranches.ts";
 import { Modeles } from "./modeles.ts";
+import { AvisGardes } from "./avis.ts";
 import { isQuotaLimitMessage } from "./normalize.ts";
 import type { Hit } from "./search.ts";
 import type {
@@ -48,6 +49,8 @@ export class Store {
   private readonly tranches: Tranches;
   /** Favoris et plis du menu des modèles, et les messages envoyés par modèle. */
   readonly modeles: Modeles;
+  /** Les avis « Validé » notés, qui attendent le prochain tour. */
+  readonly avis: AvisGardes;
   /** Les requêtes de l'écriture d'un événement, préparées une fois (audit du CTO, 22/12 : 1,2 à 1,4 ms par événement). */
   private ecriture?: { seq: StatementSync; insert: StatementSync; update: StatementSync };
 
@@ -99,6 +102,7 @@ export class Store {
     this.index = new IndexJournal(this.db, signaler);
     this.tranches = new Tranches(this.db, signaler);
     this.modeles = new Modeles(this.db, this, signaler);
+    this.avis = new AvisGardes(this.db);
   }
 
   /**
@@ -430,6 +434,7 @@ export class Store {
     try {
       this.db.prepare("UPDATE sessions SET parent_id = ? WHERE parent_id = ?").run(parent, id);
       this.index.oublier(id);
+      this.avis.oublier(id);
       this.db.prepare("DELETE FROM events WHERE session_id = ?").run(id);
       this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
       this.db.exec("COMMIT");
@@ -514,7 +519,7 @@ export class Store {
     const prefix: NormalizedEvent[] = [];
     if (firstSeq > 1) {
       // Derniers états globaux avant la fenêtre (contexte, plan).
-      for (const kind of ["context_usage", "plan"] as const) {
+      for (const kind of ["context_usage", "plan", "avis"] as const) {
         const row = this.db
           .prepare("SELECT seq, ts, type, payload FROM events WHERE session_id = ? AND seq < ? AND type = ? ORDER BY seq DESC LIMIT 1")
           .get(sessionId, firstSeq, kind);
@@ -743,6 +748,13 @@ export class Store {
     }
     if (ancienUnParUn) items = items.map((i) => (i.from ? i : { ...i, seul: true as const }));
     return { items, paused: paused && items.length > 0, ancienUnParUn };
+  }
+
+  /** Les tours terminés depuis `since` qui disent leur compte. */
+  toursDepuis(since: number): { sessionId: string; ts: number; payload: string }[] {
+    return this.db
+      .prepare("SELECT session_id AS sessionId, ts, payload FROM events WHERE type = 'turn_complete' AND ts >= ? AND payload LIKE '%accountId%'")
+      .all(since) as { sessionId: string; ts: number; payload: string }[];
   }
 
   /** Tous les tours terminés avec relevé d'usage depuis `since` (ms), pour l'analyse de consommation de jetons. */

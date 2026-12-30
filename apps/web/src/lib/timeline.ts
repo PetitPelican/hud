@@ -17,6 +17,7 @@ const NOTICE_LABEL: Record<string, string> = {
   "artifact-content-authored-by-others": "Avis sur un contenu écrit par d'autres",
   "handoff-agent": "Changement d'agent",
   "auto-compact": "Auto-compactage HUD",
+  compaction: "Contexte compacté",
   "tour-hors-hud": "Tour hors HUD : session remise au repos",
 };
 
@@ -26,6 +27,8 @@ export function noticeLabel(tag: string, text: string): string {
     const name = /<command-name>\s*([^<\s]{1,60})\s*<\/command-name>/.exec(text)?.[1];
     return name ? `Commande ${name.startsWith("/") ? name : "/" + name}` : "Commande";
   }
+  // L'avis de l'agent porte son titre : il se lit sans déplier.
+  if (tag === "avis-agent") return /^\s*<avis-agent>([^\n<]*)/.exec(text)?.[1]?.trim() || "Avis de l'agent";
   return NOTICE_LABEL[tag] ?? `Avis de l'app · ${tag}`;
 }
 
@@ -140,7 +143,7 @@ export type Item =
   | { kind: "thinking"; key: string; text: string; startedAt: number; endedAt: number | null }
   | { kind: "assistant"; key: string; text: string }
   /** Un avis glissé dans la conversation (session liée, commande, hook) : une ligne repliée, qui se déplie. */
-  | { kind: "notice"; key: string; tag: string; text: string }
+  | { kind: "notice"; key: string; tag: string; text: string; at?: number }
   /** La conversation a été vidée ici : l'agent ne garde rien de ce qui est au-dessus. */
   | { kind: "vidage"; key: string }
   /** La pose du harnais chez le CTO : une seule carte, à la place où elle a commencé. */
@@ -155,7 +158,12 @@ export type Item =
   | { kind: "refused"; key: string; message: string; title: string }
   | { kind: "turn_end"; key: string; stopReason: string; durationMs: number }
   /** Un fichier que l'agent montre (outil `show_artifact`) : une carte qui l'ouvre dans le panneau d'aperçu. */
-  | { kind: "artifact"; key: string; path: string; title?: string };
+  | { kind: "artifact"; key: string; path: string; title?: string }
+  /** Les « Validé » que HUD a joints au message au-dessus : `text` est ce que l'agent a lu. */
+  | { kind: "avis"; key: string; text: string };
+
+/** Un « Validé » noté que l'agent n'a pas encore ; `seq` : l'événement de la version jugée. */
+export type AvisNote = { seq: number; path: string };
 
 export type Timeline = {
   items: Item[];
@@ -179,11 +187,12 @@ export type Timeline = {
   queued: Queued[];
   /** File d'attente mise en pause par l'humain (les messages s'empilent sans partir). */
   queuePaused: boolean;
+  notes: AvisNote[];
   running: boolean;
   lastSeq: number;
 };
 
-export const emptyTimeline = (): Timeline => ({ items: [], pending: [], asks: [], hidden: [], agents: [], commandes: [], usage: null, plan: null, planDoc: null, suggestion: null, queued: [], queuePaused: false, running: false, lastSeq: 0 });
+export const emptyTimeline = (): Timeline => ({ items: [], pending: [], asks: [], hidden: [], agents: [], commandes: [], usage: null, plan: null, planDoc: null, suggestion: null, queued: [], queuePaused: false, notes: [], running: false, lastSeq: 0 });
 
 /** Ajoute un événement au fil. Rend un NOUVEAU fil (l'ancien n'est pas touché) ; un événement déjà vu est ignoré. */
 export function reduce(tl: Timeline, e: NormalizedEvent): Timeline {
@@ -246,6 +255,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
   let suggestion = from.suggestion;
   let queued = from.queued;
   let queuePaused = from.queuePaused;
+  let notes = from.notes;
   let running = from.running;
   let lastSeq = from.lastSeq;
   let toolIndex: Map<string, [number, number]> | null = null;
@@ -593,16 +603,25 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         }
         const tag = p.role === "assistant" ? null : noticeTag(p.text);
         if (tag === "silent") break;
-        if (tag || p.role === "notice") pushItem({ kind: "notice", key, tag: tag ?? "avis", text: p.text });
+        if (tag === "hud-avis") pushItem({ kind: "avis", key, text: p.text });
+        else if (tag === "compaction") {
+          // Les fils d'avant le 30/12 portent la même compaction deux fois, à moins d'une seconde.
+          const avant = items.at(-1);
+          if (avant?.kind === "notice" && avant.tag === tag && e.timestamp - (avant.at ?? 0) < 3000) break;
+          pushItem({ kind: "notice", key, tag, text: p.text, at: e.timestamp });
+        } else if (tag || p.role === "notice") pushItem({ kind: "notice", key, tag: tag ?? "avis", text: p.text });
         else pushItem(p.role === "user" ? { kind: "user", key, text: p.text } : { kind: "assistant", key, text: p.text });
         break;
       }
+      case "avis":
+        if (Array.isArray(p?.notes)) notes = p.notes;
+        break;
       case "artifact":
         if (typeof p?.path === "string" && p.path) pushItem({ kind: "artifact", key, path: p.path, ...(typeof p.title === "string" && p.title ? { title: p.title } : {}) });
         break;
     }
   }
-  return { items, pending, asks, hidden, agents, commandes, usage, plan, planDoc, suggestion, queued, queuePaused, running, lastSeq };
+  return { items, pending, asks, hidden, agents, commandes, usage, plan, planDoc, suggestion, queued, queuePaused, notes, running, lastSeq };
 }
 
 // ── la ligne de résumé d'un groupe d'outils ─────────────────────────────

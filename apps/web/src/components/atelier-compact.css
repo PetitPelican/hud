@@ -1,0 +1,707 @@
+/* L'Atelier compact (forme de Designer du 30/12) : une carte seulement pour un dessin ; le reste en liste, lignes de
+   44 px (52 au téléphone), le nom et sa phrase sur la même ligne. Classes communes : `atv-liste`, `atv-rang`,
+   `atv-txt`. */
+.atv-liste {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+}
+.atv-liste > * + * {
+  border-top: 1px solid var(--line);
+}
+.atv-rang {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--l, 44px);
+  padding: 5px 12px;
+  font-size: 14px;
+  text-align: left;
+}
+.atv-rang :is(b, h3) {
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.atv-txt {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.atv-txt > :is(b, h3) {
+  font-size: 14px;
+  font-weight: 500;
+}
+.atv-txt > :is(span, p) {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* les listes en colonnes : un dessin, le nom, sa phrase, le geste */
+:is(.atv-af, .atv-grille) > .atv-rang {
+  display: grid;
+  grid-template-columns: 26px 210px minmax(0, 1fr) auto;
+  gap: 0 12px;
+}
+.atv-af > .atv-rang {
+  grid-template-columns: 26px minmax(0, auto) minmax(0, 1fr) auto;
+}
+:is(.atv-af, .atv-grille) p {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-geste {
+  grid-column: 4;
+}
+.atv-oc .bas {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 4;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-oc .bas button {
+  color: var(--ink);
+}
+.atv-avc:hover {
+  background: var(--hover);
+}
+
+/* l'accueil */
+.atv-rien {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--l);
+  padding: 8px 12px;
+}
+.atv-po:hover {
+  background: var(--hover);
+}
+.atv-po > div {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  min-width: 0;
+}
+.atv-po p {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-po p + p {
+  margin-left: auto;
+}
+.atv-repos {
+  justify-content: space-between;
+}
+.atv-repos > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.atv-repos > span {
+  flex: none;
+}
+.atv-ge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.atv-ge button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 13px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+.atv-ge button:hover {
+  background: var(--hover);
+}
+.atv-ge .atv-pic {
+  width: 18px;
+  height: 18px;
+  background: none;
+}
+.atv-tuiles {
+  display: none;
+}
+@container atv (width < 660px) {
+  .atv-tuiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .atv-tuiles button {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 11px 12px;
+    text-align: left;
+  }
+}
+/* étroit : la phrase passe sous le nom */
+@container atv (width < 600px) {
+  :is(.atv-af, .atv-grille) > .atv-rang {
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    padding: 8px 12px;
+  }
+  :is(.atv-af, .atv-grille) > .atv-rang > :first-child {
+    grid-row: 1 / 3;
+  }
+  :is(.atv-af, .atv-grille) h3,
+  .atv-avc b {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  :is(.atv-af, .atv-grille) p {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .atv-geste,
+  .atv-oc .bas {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .atv-po p + p {
+    margin-left: 0;
+  }
+}
+@media (max-width: 767px) {
+  .atv-txt {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .atv-geste button,
+  .atv-oc .bas button,
+  .atv-ge button {
+    min-height: 44px;
+  }
+}
+
+/* avancé : les automatismes et les dépôts en colonnes alignées */
+.atv-auto > .atv-rang {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) 170px 86px 52px;
+  gap: 2px 12px;
+}
+.atv-auto-dit,
+.atv-auto-ou,
+.atv-auto-sorte,
+.atv-dpt-br,
+.atv-dpt-ou,
+.atv-dpt-ag,
+.atv-dpt-etat {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.atv-auto-ou {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.atv-auto-sorte {
+  text-align: right;
+  color: var(--ink);
+}
+.atv-auto-lire {
+  grid-column: 5;
+}
+.atv-dpt > .atv-rang {
+  display: grid;
+  grid-template-columns: 150px 90px minmax(0, 1fr) minmax(0, 180px) 126px;
+  gap: 2px 12px;
+}
+.atv-dpt-br,
+.atv-dpt-ou {
+  font-family: var(--font-mono, monospace);
+}
+.atv-dpt-ag {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.atv-dpt-etat {
+  text-align: right;
+}
+/* les deux couleurs d'état passent devant le gris commun */
+.atv-dpt-etat.text-ok {
+  color: var(--ok);
+}
+.atv-dpt-etat.text-accent-text,
+.atv-auto-ou > .text-accent-text {
+  color: var(--accent-text);
+}
+@container atv (width < 760px) {
+  .atv-auto > .atv-rang {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 9px 12px;
+  }
+  .atv-auto-sorte {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .atv-auto-dit {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .atv-auto-ou {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .atv-auto-lire {
+    grid-column: 2;
+    grid-row: 3;
+  }
+  .atv-dpt > .atv-rang {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 9px 12px;
+  }
+  .atv-dpt-etat {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .atv-dpt-br {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .atv-dpt-ou,
+  .atv-dpt-ag {
+    grid-column: 1 / -1;
+  }
+}
+
+/* les pages de réglages faites de sections et de rangées communes au reste de l'app */
+.atv .reg-section + .reg-section {
+  margin-top: 20px;
+}
+.atv .reg-titre {
+  padding: 0 4px 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.atv .reg-rang {
+  min-height: var(--l);
+  padding: 5px 12px;
+}
+.atv .reg-dit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+.atv .reg-dit > * {
+  font-size: 14px;
+}
+.atv .reg-dit > * + * {
+  font-size: 13px;
+}
+.atv .reg-rang [role="switch"] {
+  transform: scale(0.8);
+  transform-origin: right center;
+}
+@media (max-width: 767px) {
+  .atv .reg-dit {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .atv .reg-rang [role="radio"] {
+    padding: 6px 9px;
+    font-size: 13px;
+  }
+}
+
+/* la sauvegarde : le bandeau d'état */
+.sv-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+}
+.sv-h > svg {
+  flex: none;
+}
+.sv-dit {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sv-dit h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.sv-dit p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.sv-h.am h2 {
+  color: var(--accent-text);
+}
+.sv-h.ko h2 {
+  color: var(--bad);
+}
+.sv-p {
+  flex: none;
+  padding: 7px 15px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 500;
+}
+.sv-p:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.sv-p:disabled {
+  opacity: 0.5;
+}
+.sv-p.cr {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* ce que le bandeau dit en plus, sous un trait */
+.sv-s {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sv-e {
+  display: grid;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding-left: 36px;
+}
+.sv-e li {
+  display: flex;
+  gap: 12px;
+}
+.sv-e li > span {
+  flex: 0 0 90px;
+  min-width: 0;
+  font-weight: 500;
+}
+.sv-e li > div {
+  min-width: 0;
+}
+:is(.sv-e, .sv-dep) code {
+  display: block;
+  font: 12px/20px var(--font-mono, monospace);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sv-abs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sv-abs > div {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+}
+.sv-abs b {
+  font-weight: 500;
+}
+.sv-abs span {
+  color: var(--muted);
+}
+
+/* la liste */
+.sv-t {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  margin: 20px 2px 7px;
+  font-size: 13px;
+}
+.sv-t h2 {
+  font-weight: 500;
+  color: var(--muted);
+}
+.sv-t > span {
+  font-variant-numeric: tabular-nums;
+}
+.sv-t .sv-lecture {
+  color: var(--muted);
+}
+.sv-t button {
+  margin-left: auto;
+  color: var(--muted);
+}
+.sv-t button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.sv-t button:disabled {
+  opacity: 0.5;
+}
+.sv {
+  font-size: 14px;
+}
+.sv-l {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 190px 190px 16px;
+  gap: 0 12px;
+  align-items: center;
+  min-height: var(--l);
+  padding: 0 12px;
+}
+.sv-th {
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sv-l.sv-in {
+  min-height: 36px;
+  padding-left: 42px;
+}
+/* les lignes d'une équipe ouverte se suivent sans trait */
+.atv-liste > .sv-in {
+  border-top: 0;
+}
+.sv-n {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  min-width: 0;
+  padding: 6px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.sv-n::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.sv-n b {
+  font-weight: 500;
+}
+.sv-m {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.sv-m.sv-s2 {
+  color: var(--accent-text);
+}
+.sv-ko {
+  font-size: 12.5px;
+  color: var(--bad);
+}
+.sv-pt {
+  display: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sv-f {
+  color: var(--muted);
+}
+.sv-cad {
+  display: flex;
+  justify-content: center;
+  color: var(--muted);
+}
+.sv-cad .atv-ico {
+  width: 14px;
+  height: 14px;
+}
+.sv-c {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  height: 36px;
+  margin: 0 -7px;
+  cursor: pointer;
+}
+.sv-c input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.sv-c i {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+  color: transparent;
+}
+.sv-c i .atv-ico {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3.4;
+}
+.sv-c input:checked + i,
+.sv-c input:indeterminate + i {
+  background: var(--ink);
+  box-shadow: none;
+  color: var(--bg);
+}
+/* une équipe en partie cochée : un tiret à la place de la coche */
+.sv-c input:indeterminate + i .atv-ico {
+  display: none;
+}
+.sv-c input:indeterminate + i::after {
+  content: "";
+  width: 9px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--bg);
+}
+.sv-c input:focus-visible + i {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.atv-liste > .sv-dep {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 24px;
+  align-items: start;
+  padding: 2px 12px 12px 42px;
+  border-top: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-liste > .sv-dep.sv-in {
+  padding-left: 72px;
+}
+.sv-dep > div {
+  min-width: 0;
+}
+.sv-dep p {
+  margin-bottom: 3px;
+  color: var(--ink);
+}
+.sv-dep .sv-raison {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.sv-plus {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* les mots à ne jamais envoyer, puis ce qui ne part jamais */
+.sv-mots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 12px;
+  min-height: var(--l);
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  font-size: 14px;
+}
+.sv-mots.am h3 {
+  color: var(--accent-text);
+}
+.sv-j {
+  margin: 12px 2px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+@container atv (width < 600px) {
+  .sv-h .sv-p {
+    flex: 1 1 100%;
+    min-height: 44px;
+  }
+  .sv-abs .sv-p {
+    flex: none;
+  }
+  .sv-l {
+    grid-template-columns: 22px minmax(0, 1fr) auto 16px;
+  }
+  .sv-th,
+  .sv-l .sv-r {
+    display: none;
+  }
+  .sv-l.sv-in {
+    padding-left: 34px;
+  }
+  .sv-c {
+    height: 44px;
+  }
+  .sv-c i {
+    width: 20px;
+    height: 20px;
+  }
+  .sv-pt {
+    display: inline-block;
+  }
+  .atv-liste > .sv-dep,
+  .atv-liste > .sv-dep.sv-in {
+    grid-template-columns: 1fr;
+    padding-left: 34px;
+  }
+  .sv-e {
+    padding-left: 0;
+  }
+  .sv-t button,
+  .sv-plus {
+    min-height: 32px;
+  }
+}
+
+/* deux gestes ne tiennent pas à côté de la phrase : ils passent dessous, sinon elle s'écrase lettre à lettre */
+@container atv (width < 760px) {
+  .atv-grille > .atv-oc > .bas:has(> :nth-child(2)) {
+    grid-column: 2 / -1;
+    grid-row: 3;
+    justify-content: flex-start;
+    margin-top: 4px;
+  }
+}
+/* un dépôt à plusieurs agents : ils prennent leur propre ligne, pas une colonne en hauteur */
+.atv-dpt > .atv-rang > .atv-dpt-ag:has(> :nth-child(3)) {
+  grid-column: 1 / -1;
+}

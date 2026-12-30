@@ -138,3 +138,13 @@ test("togglePlugin bascule enabledPlugins Claude en préservant le reste et reje
   assert.equal(r.permissions?.denyCount, 1);
   await assert.rejects(() => togglePlugin({ provider: "claude", id: "bad;id", enabled: true, homeDir: home }), /invalide/);
 });
+
+test("togglePlugin refuse OpenCode, sans retomber sur la commande d'Antigravity", async () => {
+  let appels = 0;
+  const agyCommand = () => {
+    appels += 1;
+    return { ok: false as const, reason: "Antigravity appelé" };
+  };
+  await assert.rejects(() => togglePlugin({ provider: "opencode", id: "x", enabled: true, homeDir: join(root, "home-oc"), agyCommand }), /OpenCode/);
+  assert.equal(appels, 0);
+});

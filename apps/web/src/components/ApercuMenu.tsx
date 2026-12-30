@@ -1,6 +1,7 @@
 // Les menus du panneau d'aperçu (titre et « … ») : des gestes, des coches, des sous-menus et, en bas, ce qu'on
 // consulte sans cliquer. Au clavier : flèches, Début, Fin, droite et gauche pour les sous-menus, Échap.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { clicDehors } from "../lib/clic-dehors.ts";
 import { placeMenu } from "../lib/place-menu.ts";
 import { LIGNE, Nom, SousListe } from "./Menu.tsx";
 import { D, Trait } from "./Pictos.tsx";
@@ -56,10 +57,7 @@ export function ApercuMenu({ label, ancre, entrees, fermer }: { label: string; a
   }, [sous]);
 
   useEffect(() => {
-    const dehors = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!cadre.current?.contains(t) && !ancre.current?.contains(t)) fermer();
-    };
+    const dehors = clicDehors(() => [cadre.current, ancre.current], fermer);
     // En capture : Échap ferme le menu avant que le panneau ne le voie.
     const touche = (e: KeyboardEvent) => {
       const racine = cadre.current;
@@ -93,15 +91,11 @@ export function ApercuMenu({ label, ancre, entrees, fermer }: { label: string; a
         actif.click();
       } else if (e.key === "ArrowLeft" && menu !== racine) replier();
     };
-    // La page cliquée dans son cadre isolé ne dit rien à la fenêtre, sinon qu'elle perd la main.
-    window.addEventListener("blur", fermer);
     window.addEventListener("resize", fermer);
-    window.addEventListener("mousedown", dehors);
     window.addEventListener("keydown", touche, true);
     return () => {
-      window.removeEventListener("blur", fermer);
       window.removeEventListener("resize", fermer);
-      window.removeEventListener("mousedown", dehors);
+      dehors();
       window.removeEventListener("keydown", touche, true);
     };
   }, [sous, fermer, ancre]);

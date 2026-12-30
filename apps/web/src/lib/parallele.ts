@@ -20,7 +20,7 @@ export type LigneParallele = {
   ton?: "bad" | "accent";
   debut: number;
   fin: number | null;
-  /** L'humain peut l'arrêter, lui seul. Une commande, non : aucun service n'offre ce geste. */
+  /** L'humain peut l'arrêter, lui seul. Une commande, seulement si son agent sait le faire. */
   arretable: boolean;
 };
 
@@ -58,10 +58,10 @@ function ligneCommande(c: CommandeVue): LigneParallele {
   const etat: Etat = vivant(c.state) && !c.suivie ? "inconnu" : etatDe(c.state);
   const dit: Pick<LigneParallele, "dit" | "ton"> =
     etat === "echec" ? { dit: c.code !== undefined ? `Échec, code ${c.code}` : "Échec", ton: "bad" }
-    : c.state === "cancelled" ? { dit: "Commande arrêtée" }
+    : c.state === "cancelled" ? { dit: c.parToi ? "Arrêtée par toi" : "Commande arrêtée" }
     : c.state === "lost" ? { dit: "Arrêtée avec l'agent" }
     : { dit: "Commande en arrière-plan" };
-  return { id: c.id, sorte: "commande", nom: c.title, modele: "", effort: "", etat, ...dit, debut: c.startedAt, fin: c.endedAt ?? null, arretable: false };
+  return { id: c.id, sorte: "commande", nom: c.title, modele: "", effort: "", etat, ...dit, debut: c.startedAt, fin: c.endedAt ?? null, arretable: Boolean(c.arretable) && vivant(c.state) };
 }
 
 /** Une ligne par sous-agent et par commande, dans l'ordre de lancement. */

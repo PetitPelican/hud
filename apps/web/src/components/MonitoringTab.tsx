@@ -150,25 +150,25 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
     return (
       <div key={v.nom} className="border-line [&+&]:border-t">
         {/* Au téléphone, le texte prend la largeur et l'état passe dessous avec son geste. */}
-        <div className={`flex items-start gap-2.5 py-3 pr-3.5 pl-2 max-md:flex-wrap ${ouvert ? "bg-sel" : ""}`}>
+        <div className={`flex min-h-11 items-center gap-2.5 py-1 pr-3 pl-2 max-md:flex-wrap max-md:py-2 ${ouvert ? "bg-sel" : ""}`}>
           <button
             type="button"
             onClick={basculer}
             disabled={!depliable}
             aria-expanded={depliable ? ouvert : undefined}
             aria-label={depliable ? (ouvert ? "Replier les écarts" : "Déplier les écarts") : undefined}
-            className="-m-1 mt-[-2px] grid h-6 w-6 shrink-0 place-items-center text-muted disabled:invisible pointer-coarse:-mx-2 pointer-coarse:-mt-3 pointer-coarse:h-11 pointer-coarse:w-9"
+            className="-m-1 grid h-6 w-6 shrink-0 place-items-center text-muted disabled:invisible pointer-coarse:-mx-2 pointer-coarse:h-11 pointer-coarse:w-9"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className={ouvert ? "" : "-rotate-90"}>
               <path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
-          <span className="mt-0.5">
+          <span>
             <Pic />
           </span>
-          <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
             <div className="text-sm font-medium text-ink">{v.libelle}</div>
-            <div title={frequenceTitre} className="mt-[3px] flex flex-wrap items-center gap-3 text-xs text-muted">
+            <div title={frequenceTitre} className="text-xs text-muted">
               <span>
                 {frequenceTexte(v.frequence_h)} ·{" "}
                 {r && t !== null ? (
@@ -184,10 +184,10 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
                 )}
               </span>
             </div>
-            {erreurs[v.nom] && <div className="mt-1 text-xs text-bad">{erreurs[v.nom]}</div>}
+            {erreurs[v.nom] && <div className="basis-full text-xs text-bad">{erreurs[v.nom]}</div>}
           </div>
           <div className="contents max-md:flex max-md:basis-full max-md:items-center max-md:justify-between max-md:gap-2.5 max-md:pl-9">
-          <span className={`mt-1.5 shrink-0 whitespace-nowrap text-right text-xs max-md:mt-0 ${ETAT_TON[e]}`}>
+          <span className={`shrink-0 whitespace-nowrap text-right text-xs ${ETAT_TON[e]}`}>
             {ETAT_TEXTE[e]}
           </span>
           {cours !== null ? (
@@ -264,10 +264,10 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
 
       {rep.etat === "ok" && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-line bg-raised px-4 py-3.5">
-            <div className="flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-line bg-raised px-3 py-[9px]">
+            <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="text-xs text-muted">Dernier passage</span>
-              <span className="text-[22px] leading-tight font-semibold tracking-[-0.01em] tabular-nums text-ink">{dernier ? ilYA(maintenant - dernier.quand) : "jamais"}</span>
+              <span className="text-[15px] font-semibold tabular-nums text-ink">{dernier ? ilYA(maintenant - dernier.quand) : "jamais"}</span>
               <span className="whitespace-nowrap text-xs text-muted">{dernier ? dateCourte(dernier.quand) : "rien n'a encore été lancé sur ce poste"}</span>
             </div>
             <div className="flex flex-wrap justify-end gap-1.5">
@@ -282,7 +282,7 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
             const r = rep.resultats[v.nom]!;
             const t = instant(r.quand) ?? maintenant;
             return (
-              <div key={v.nom} className="flex items-center gap-3 max-md:flex-wrap rounded-[14px] border border-bad/40 bg-[color-mix(in_srgb,var(--bad)_8%,var(--raised))] px-3.5 py-3">
+              <div key={v.nom} className="flex items-center gap-3 max-md:flex-wrap rounded-xl border border-bad/40 bg-[color-mix(in_srgb,var(--bad)_8%,var(--raised))] px-3 py-2">
                 <PicAlarme />
                 <div className="min-w-0 flex-1 max-md:basis-[calc(100%-2.5rem)]">
                   <p className={`text-[13px] font-medium ${ROUGE}`}>
@@ -302,14 +302,14 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
             );
           })}
 
-          {livrees.length > 0 && <div className="overflow-hidden rounded-[14px] border border-line bg-bg">{livrees.map(ligne)}</div>}
+          {livrees.length > 0 && <div className="overflow-hidden rounded-xl border border-line bg-raised">{livrees.map(ligne)}</div>}
 
           {pasLivrees.length > 0 && (
             <>
               <h3 className="mt-1.5 text-[13px] font-medium text-muted">
                 Pas encore livrées <span className="ml-1 tabular-nums">{pasLivrees.length}</span>
               </h3>
-              <div className="overflow-hidden rounded-[14px] border border-line bg-bg">
+              <div className="overflow-hidden rounded-xl border border-line bg-raised">
                 {pasLivrees.map((v) => (
                   <div key={v.nom} className="flex h-[31px] items-center gap-2.5 border-line px-3.5 text-[12.5px] text-muted max-md:h-auto max-md:flex-wrap max-md:py-2 [&+&]:border-t">
                     <span className="w-[18px] text-right text-[11.5px] tabular-nums opacity-80">{v.numero}</span>

@@ -3,15 +3,26 @@
 // Rendu via portail dans document.body pour ne jamais être rogné par un conteneur scrollable.
 // `multiple` : plusieurs choix cochés, le menu reste ouvert ; `recherche` : un champ filtre la liste.
 import { Nom } from "./Menu.tsx";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { D, Trait } from "./Pictos.tsx";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { clicDehors } from "../lib/clic-dehors.ts";
 
 export type SelectOption = {
   value: string;
   label: string;
   hint?: string;
   disabled?: boolean;
+  /** Le titre sous lequel la liste range ce choix ; dit une fois, au premier du groupe. */
+  groupe?: string;
+  /** La marque devant le titre du groupe. */
+  marque?: ReactNode;
+  /** Caché derrière « Plus de modèles » tant qu'on ne l'ouvre pas ; le choix fait et la recherche le montrent. */
+  plus?: boolean;
 };
+
+/** La ligne qui découvre les choix rangés d'un groupe. */
+const PLUS = "\0plus:";
 
 type Choix =
   | { multiple?: false; value: string; onChange: (value: string) => void }
@@ -32,6 +43,10 @@ type Props = Choix & {
   /** Style discret sans bordure (pour la barre de saisie). */
   variant?: "field" | "ghost";
   align?: "left" | "right";
+  /** Ce que le bouton montre à la place du choix (des marques, « 2 modèles »). */
+  contenu?: ReactNode;
+  /** Une phrase au pied de la liste ouverte. */
+  pied?: string;
 };
 
 const SIZE_CLS = {
@@ -54,11 +69,16 @@ export function Select(props: Props) {
   variant = "field",
   align = "left",
   recherche,
+  contenu,
+  pied,
   } = props;
   const coches = props.multiple ? props.values : [props.value];
   const [open, setOpen] = useState(false);
   const [cherche, setCherche] = useState("");
   const id = useId();
+  const [deplies, setDeplies] = useState<readonly string[]>([]);
+  /** La ligne à montrer après avoir découvert un groupe. */
+  const viser = useRef<string | null>(null);
   const [activeIdx, setActiveIdx] = useState(-1);
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number; maxH: number }>({
     top: 0,
@@ -73,14 +93,29 @@ export function Select(props: Props) {
   const selected = options.find((o) => coches.includes(o.value)) ?? null;
   const dit = props.multiple && props.values.length > 1 ? `${props.values.length} ${props.plusieurs}` : (selected?.label ?? placeholder);
   const q = cherche.trim().toLowerCase();
-  const vus = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  const range = (o: SelectOption) => Boolean(o.plus) && !coches.includes(o.value) && !deplies.includes(o.groupe ?? "");
+  const vus = q
+    ? options.filter((o) => `${o.label} ${o.groupe ?? ""}`.toLowerCase().includes(q))
+    : options.flatMap((o, i): SelectOption[] => {
+        const vu = range(o) ? [] : [o];
+        // Une seule ligne pour tous ceux du groupe, au bout du sien.
+        const bout = !options.some((x, j) => j > i && x.groupe === o.groupe) && options.some((x) => range(x) && x.groupe === o.groupe);
+        return bout ? [...vu, { value: PLUS + (o.groupe ?? ""), label: "Plus de modèles", groupe: o.groupe, marque: o.marque }] : vu;
+      });
   const actif = open && vus[activeIdx] ? `${id}-${activeIdx}` : undefined;
 
   const fermer = () => {
     setOpen(false);
     setCherche("");
+    setDeplies([]);
   };
   const choisir = (v: string) => {
+    if (v.startsWith(PLUS)) {
+      const groupe = v.slice(PLUS.length);
+      viser.current = options.find((o) => range(o) && (o.groupe ?? "") === groupe)?.value ?? null;
+      setDeplies((d) => [...d, groupe]);
+      return;
+    }
     onChange(v);
     // Plusieurs choix : le menu reste ouvert jusqu'à Échap, Tab ou un clic ailleurs.
     if (props.multiple) return;
@@ -109,7 +144,9 @@ export function Select(props: Props) {
   useLayoutEffect(() => {
     if (!open) return;
     updatePos();
-    setActiveIdx(Math.max(0, vus.findIndex((o) => !props.multiple && o.value === props.value)));
+    const but = viser.current;
+    viser.current = null;
+    setActiveIdx(Math.max(0, vus.findIndex((o) => (but !== null ? o.value === but : !props.multiple && o.value === props.value))));
   }, [open, props.multiple ? "" : props.value, vus.length]);
   // Cocher change le libellé du bouton, donc sa place : le menu le suit sans perdre la ligne active.
   useLayoutEffect(() => {
@@ -124,11 +161,7 @@ export function Select(props: Props) {
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      fermer();
-    };
+    const dehors = clicDehors(() => [btnRef.current, menuRef.current], fermer);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -165,12 +198,11 @@ export function Select(props: Props) {
       }
     };
     const onScrollOrResize = () => updatePos();
-    window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", onScrollOrResize);
     window.addEventListener("scroll", onScrollOrResize, true);
     return () => {
-      window.removeEventListener("mousedown", onDown, true);
+      dehors();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onScrollOrResize);
       window.removeEventListener("scroll", onScrollOrResize, true);
@@ -193,13 +225,13 @@ export function Select(props: Props) {
         data-coches={(props.multiple && props.values.length) || undefined}
         aria-controls={open ? `${id}-liste` : undefined}
         aria-activedescendant={recherche ? undefined : actif}
-        aria-label={props.multiple && ariaLabel ? `${ariaLabel} : ${coches.length ? options.filter((o) => coches.includes(o.value)).map((o) => o.label).join(", ") : "sans filtre"}` : ariaLabel}
+        aria-label={props.multiple && ariaLabel && !contenu ? `${ariaLabel} : ${coches.length ? options.filter((o) => coches.includes(o.value)).map((o) => o.label).join(", ") : "sans filtre"}` : ariaLabel}
         title={title ?? (selected ? dit : undefined)}
         disabled={disabled}
         onClick={() => !disabled && (open ? fermer() : setOpen(true))}
         className={`inline-flex min-w-0 items-center justify-between whitespace-nowrap transition-colors focus:outline-none focus-visible:border-muted/50 disabled:cursor-not-allowed disabled:opacity-45 ${SIZE_CLS[size]} ${baseVariant} ${className}`}
       >
-        <span className="min-w-0 truncate text-left">{dit}</span>
+        <span className="min-w-0 truncate text-left">{contenu ?? dit}</span>
         <svg
           width="13"
           height="13"
@@ -215,6 +247,7 @@ export function Select(props: Props) {
         createPortal(
           <div
             ref={menuRef}
+            data-liste-flottante
             style={{
               position: "fixed",
               top: pos.top,
@@ -247,9 +280,17 @@ export function Select(props: Props) {
               {vus.map((opt, idx) => {
                 const isSelected = coches.includes(opt.value);
                 const isActive = idx === activeIdx;
+                const titre = opt.groupe && opt.groupe !== vus[idx - 1]?.groupe ? opt.groupe : null;
+                const cases = props.multiple && !opt.groupe && !options.some((o) => o.groupe);
                 return (
+                  <Fragment key={opt.value + "::" + idx}>
+                  {titre && (
+                    <div role="presentation" className="mt-1 flex items-center gap-[7px] border-t border-line px-2.5 pt-2 pb-1 text-2xs text-muted">
+                      {opt.marque}
+                      {titre}
+                    </div>
+                  )}
                   <button
-                    key={opt.value + "::" + idx}
                     id={`${id}-${idx}`}
                     type="button"
                     role="option"
@@ -258,25 +299,27 @@ export function Select(props: Props) {
                     onMouseEnter={() => setActiveIdx(idx)}
                     onClick={() => !opt.disabled && choisir(opt.value)}
                     className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${props.multiple ? "max-md:min-h-11" : ""} ${
-                      isSelected && !props.multiple
+                      isSelected && !cases
                         ? "bg-sel/90 font-medium text-ink"
                         : isActive
                           ? "bg-hover text-ink"
                           : "text-ink/85 hover:bg-hover"
                     }`}
                   >
-                    {props.multiple && (
+                    {cases && (
                       <span aria-hidden className={`grid h-[15px] w-[15px] shrink-0 place-items-center rounded-[5px] ${isSelected ? "bg-ink text-bg" : "shadow-[inset_0_0_0_1.5px_var(--muted)]"}`}>
                         {isSelected && <Coche taille={11} />}
                       </span>
                     )}
                     <span className="min-w-0 flex-1">
                       <Nom className="block">{opt.label}</Nom>
-                      {opt.hint && !props.multiple && <Nom className="mt-0.5 block text-2xs text-muted">{opt.hint}</Nom>}
+                      {opt.hint && !cases && <Nom className="mt-0.5 block text-2xs text-muted">{opt.hint}</Nom>}
                     </span>
-                    {opt.hint && props.multiple && <span className="shrink-0 text-2xs text-muted tabular-nums">{opt.hint}</span>}
-                    {isSelected && !props.multiple && <Coche taille={14} className="shrink-0 text-accent-text" />}
+                    {opt.hint && cases && <span className="shrink-0 text-2xs text-muted tabular-nums">{opt.hint}</span>}
+                    {opt.value.startsWith(PLUS) && <Trait d={D.droite} taille={11} className="rotate-90 text-muted" />}
+                    {isSelected && !cases && <Coche taille={14} className="shrink-0 text-accent-text" />}
                   </button>
+                  </Fragment>
                 );
               })}
             </div>
@@ -285,6 +328,7 @@ export function Select(props: Props) {
                 Aucun résultat.
               </p>
             )}
+            {pied && <p className="shrink-0 border-t border-line px-2.5 py-2 text-2xs text-muted">{pied}</p>}
           </div>,
           document.body,
         )}

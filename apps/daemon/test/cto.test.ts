@@ -179,6 +179,8 @@ test("un plan approuvé ne sort pas du Manuel, et un mode pris de lui-même y re
   await attendre((e) => e.type === "turn_complete");
   const avant = recus(/set_mode/).length;
   await tour(s.id, "bascule bypassPermissions");
+  // L'agent annonce son mode et finit son tour d'un même souffle : l'ordre de HUD lui arrive juste après.
+  for (let i = 0; i < 500 && recus(/set_mode/).length === avant; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(recus(/set_mode/).length, avant + 1);
   assert.equal(recus(/set_mode/).at(-1)!.params.modeId, "default");
   assert.equal(mgr.get(s.id)!.mode, "default");

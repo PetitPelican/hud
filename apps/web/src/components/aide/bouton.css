@@ -1,6 +1,8 @@
 /* Le « n » : au repos, ou un trait qui court pendant l'attente. */
 @layer components {
 .ad-n { flex: none; overflow: visible; }
+.ad-mot { display: inline-flex; align-items: baseline; gap: 6px; } .ad-mot .ad-n { width: auto; height: 1.1em; margin-top: -.6em; }
+@media (min-width: 768px) { .ad-mot.seul { align-items: center; } .ad-mot.seul .ad-n { height: 18px; margin-top: 0; } .ad-mot.seul > span { display: none; } }
 .ad-n .ad-court { stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 18 90; animation: ad-court 1.2s linear infinite; }
 @keyframes ad-court { to { stroke-dashoffset: -108; } }
 @media (prefers-reduced-motion: reduce) { .ad-n .ad-court { animation: none; stroke-dasharray: none; stroke-width: 2; } }

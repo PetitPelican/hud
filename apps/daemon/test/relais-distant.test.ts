@@ -226,6 +226,11 @@ test("un poste qui ne s'ouvre pas dit pourquoi, et son accès se change sans per
   assert.equal(hosts.get(usurpe)!.url, labas.base, "l'adresse ne se change pas ici : le jeton gardé partirait ailleurs");
   assert.deepEqual(await ouvrir(usurpe), { statut: 200, cause: undefined });
 
+  // Le nom seul se change sans joindre le poste ; vide, il est refusé.
+  assert.equal((await changer(usurpe, { name: "  Bureau  " })).statut, 200);
+  assert.deepEqual([hosts.get(usurpe)!.name, hosts.get(usurpe)!.token], ["Bureau", LABAS]);
+  assert.equal((await changer(usurpe, { name: "  " })).statut, 400);
+
   // L'accès protégé : la page du gardien, puis un bon passage mais un jeton faux.
   const protege = hosts.add({ name: "Protégé", url: `http://127.0.0.1:${port}`, token: LABAS, cfClientId: "vieux", cfClientSecret: "vieux" }).id;
   for (const statut of [302, 401, 403]) {

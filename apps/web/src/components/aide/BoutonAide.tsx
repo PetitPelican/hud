@@ -14,9 +14,16 @@ export function BoutonAide({ className = "", seul = false }: { className?: strin
   const attente = useConversation((a) => a.courante.attente);
   const { blocage } = useBlocage(false);
   return (
-    <button type="button" data-bouton-aide aria-label={MOT_AIDE} title={seul ? MOT_AIDE : undefined} aria-expanded={ouverte} onClick={() => (ouverte ? useAide.getState().fermer() : useAide.getState().ouvrir())} className={`inline-flex shrink-0 items-center gap-1.5 font-medium ${className}`}>
-      <LettreN pense={attente} gris={Boolean(blocage)} />
-      {seul !== true && <span className={seul ? "md:hidden" : ""}>{MOT_AIDE}</span>}
+    <button type="button" data-bouton-aide aria-label={MOT_AIDE} title={seul ? MOT_AIDE : undefined} aria-expanded={ouverte} onClick={() => (ouverte ? useAide.getState().fermer() : useAide.getState().ouvrir())} className={`inline-flex shrink-0 items-center font-medium ${className}`}>
+      {seul === true ? (
+        <LettreN pense={attente} gris={Boolean(blocage)} />
+      ) : (
+        // Le « n » est une lettre : ses pieds sont sur la ligne du mot, à sa taille, et son point dépasse sans le pousser.
+        <span className={`ad-mot ${seul ? "seul" : ""}`}>
+          <LettreN pense={attente} gris={Boolean(blocage)} />
+          <span>{MOT_AIDE}</span>
+        </span>
+      )}
     </button>
   );
 }

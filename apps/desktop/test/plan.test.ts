@@ -117,6 +117,7 @@ test("une notification du système : la même règle que le téléphone, et rien
   assert.deepEqual(toast("running", s("a", "waiting_question", { provider: "antigravity" }), false), { title: "Session a", body: "Antigravity te pose une question" });
   assert.deepEqual(toast("running", s("a", "idle"), false), { title: "Session a", body: "Claude a terminé" });
   assert.deepEqual(toast("running", s("a", "error"), false), { title: "Session a", body: "Claude s'est arrêté sur une erreur" });
+  assert.deepEqual(toast("running", s("a", "idle"), false, "Bureau"), { title: "Session a · Bureau", body: "Claude a terminé" }, "un agent d'un autre poste dit lequel");
   assert.equal(toast("running", s("a", "waiting_permission"), true), null);
   assert.equal(toast("waiting_permission", s("a", "waiting_permission"), false), null); // rien n'a changé
   assert.equal(toast(undefined, s("a", "idle"), false), null); // une session qui naît au repos n'a rien fini

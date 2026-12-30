@@ -1,7 +1,7 @@
 // Trois entrées de l'Atelier (forme de Designer, lot 2) : Outils, Sauvegarde, Entretien.
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type { ExtrasInfo, HarnaisAgentStatus, HarnaisOverview, HarnaisToolRunRequest, HarnaisToolRunResult, PluginInfo } from "../../../../packages/protocol/src/index.ts";
-import { attendUnClic, entretien, groupesAgents, misesAJour, nomCourt, outilDit, PAGES, pointsSante, presentation, servicesBranches, suivisMaj, texteUtiliser, trouve } from "../lib/atelier.ts";
+import { attendUnClic, entretien, groupesAgents, HORS_HUD, misesAJour, nomCourt, outilDit, PAGES, pointsSante, presentation, servicesBranches, suivisMaj, texteUtiliser, trouve } from "../lib/atelier.ts";
 import { ecrireTexte, lireTexte } from "../lib/brouillons.ts";
 import { skillLabel } from "../lib/harnaisVisuals.ts";
 import { useSorteOutils, type Sorte } from "../lib/outils-onglet.ts";
@@ -12,6 +12,7 @@ import { useStore } from "../lib/store.ts";
 import { ecrireA, resumeConsignes, useCopie } from "./AtelierAgent.tsx";
 import { Bascule, Bloc, DISCRET, Ligne, LignePoint, Liste, PLEIN, Retour, Rond, Tete } from "./AtelierBase.tsx";
 import { Picto, Segments, type NomPicto } from "./AtelierVisuel.tsx";
+import { NOM } from "./Marque.tsx";
 import { SauvegardePanneau } from "./SauvegardePanneau.tsx";
 import { Select } from "./Select.tsx";
 import { InstallerEntretien, usePosteSansHarnais } from "./aide/CarteInstaller.tsx";
@@ -84,6 +85,7 @@ export function PageOutils() {
     { id: "services", nom: "Services branchés", n: extras.extras ? services.length : null },
     { id: "extensions", nom: "Extensions", n: extras.extras ? plugins.length : null },
   ];
+  const opencode = useStore((s) => s.providers.some((p) => p.id === "opencode" && p.available));
   const compte = sorte === "competences" ? vues.length : sorte === "services" ? services.length : plugins.length;
   const lu = sorte === "competences" ? Boolean(harnais) : Boolean(extras.extras);
   return (
@@ -103,6 +105,7 @@ export function PageOutils() {
           <input type="search" value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Chercher un outil" aria-label="Chercher un outil" />
         </label>
       </div>
+      {opencode && sorte !== "competences" && <p className="mx-1 mt-3 text-[13px] text-muted">{HORS_HUD[sorte]}</p>}
       {!lu ? (
         <p className="py-8 text-sm text-muted">Lecture des outils…</p>
       ) : !compte ? (
@@ -119,14 +122,14 @@ export function PageOutils() {
               <Resultat r={resultat.r} fin={() => setResultat(null)} />
             </div>
           )}
-          <div className="atv-grille mt-3.5">
+          <div className="atv-liste atv-grille mt-3.5">
             {vues.map((c) => (
-              <div key={c.cle} className="atv-ca atv-oc" title={c.commande} data-outil={c.cle}>
+              <div key={c.cle} className="atv-rang atv-oc" title={c.commande} data-outil={c.cle}>
                 <span className="atv-pic">
                   <Picto nom={PICTO_COMPETENCE[c.id] ?? "bloc"} />
                 </span>
                 <h3>{c.titre}</h3>
-                <p className="line-clamp-3">{c.phrase}</p>
+                <p>{c.phrase}</p>
                 <span className="bas">
                   {c.cle === "t:pbi" && (
                     <button type="button" aria-expanded={rapport} onClick={() => setRapport((v) => !v)} className={DISCRET}>
@@ -148,9 +151,9 @@ export function PageOutils() {
           </div>
         </>
       ) : sorte === "services" ? (
-        <div className="atv-grille mt-3.5">
+        <div className="atv-liste atv-grille mt-3.5">
           {services.map((x) => (
-            <div key={x.nom} className="atv-ca atv-oc" title={x.technique}>
+            <div key={x.nom} className="atv-rang atv-oc" title={x.technique}>
               <span className="atv-pic">
                 <Picto nom="prise" />
               </span>
@@ -271,14 +274,14 @@ function Extensions({ plugins, extras }: { plugins: PluginInfo[]; extras: Return
           {erreur}
         </p>
       )}
-      <div className="atv-grille mt-3.5">
+      <div className="atv-liste atv-grille mt-3.5">
         {plugins.map((p) => (
-          <div key={p.provider + p.id} className="atv-ca atv-oc" title={`${p.id}${p.version ? ` ${p.version}` : ""}`}>
+          <div key={p.provider + p.id} className="atv-rang atv-oc" title={`${p.id}${p.version ? ` ${p.version}` : ""}`}>
             <span className="atv-pic">
               <Picto nom="bloc" />
             </span>
             <h3>{p.name}</h3>
-            <p className="line-clamp-3">{p.description ?? (p.provider === "antigravity" ? "Pour Antigravity." : "Pour Claude.")}</p>
+            <p>{p.description ?? `Pour ${NOM[p.provider]}.`}</p>
             <span className="bas">
               <Bascule nom={p.name} on={p.enabled} disabled={occupe !== null} onChange={() => void basculer(p)} />
               {p.enabled ? "Allumée" : "Éteinte"}
@@ -319,21 +322,9 @@ export function PageSauvegarde() {
           {erreur ?? inventaire?.error}
         </p>
       )}
-      <div className="atv-reste" title={inv?.jamais.join("\n")}>
-        Restent toujours sur ce poste
-        <span>
-          <Picto nom="cadenas" />
-          Les mots de passe
-        </span>
-        <span>
-          <Picto nom="conversations" />
-          Les conversations
-        </span>
-        <span>
-          <Picto nom="code" />
-          Le code
-        </span>
-      </div>
+      <p className="sv-j" title={inv?.jamais.join("\n")}>
+        Ne partent jamais : les mots de passe, les conversations, le code.
+      </p>
     </div>
   );
 }
@@ -386,7 +377,7 @@ function Cadran({ e, verification, onTout }: { e: ReturnType<typeof useEntretien
           <span>sur {tons.length}</span>
         </div>
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="atv-cad-dit">
         <h2>{titre}</h2>
         <p className="text-[13px] text-muted">{e.dernier ? `Dernier passage ${e.dernier}.` : "Aucun passage pour l'instant."}</p>
         <div className="leg3">
@@ -413,7 +404,7 @@ function Cadran({ e, verification, onTout }: { e: ReturnType<typeof useEntretien
             </span>
           )}
         </div>
-        <div className="mt-[18px]">
+        <div className="atv-cad-geste">
           <button type="button" disabled={Boolean(verification)} onClick={onTout} className={PLEIN + " max-md:min-h-11"}>
             {verification ? `Vérification ${Math.min(verification.fait + 1, verification.total)} sur ${verification.total}…` : "Tout vérifier"}
           </button>

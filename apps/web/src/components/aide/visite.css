@@ -5,7 +5,9 @@
 .ad-bulle.libre { right: 18px; bottom: 70px; }
 .ad-bulle .h { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: -4px -8px 4px 0; } .ad-bulle .h b { padding-top: 5px; font-weight: 600; }
 .ad-bulle .h button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--muted); }
-.ad-bulle small { display: block; margin-top: 6px; color: var(--muted); }
-@media (max-width: 767px) { .ad-bulle { left: 10px !important; right: 10px; width: auto; } .ad-bulle .h button { width: 44px; height: 44px; } }
+.ad-bulle small { display: block; color: var(--muted); }
+.ad-bulle .pied { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; min-height: 32px; }
+.ad-bulle .pied button { display: inline-flex; align-items: center; gap: 6px; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--ink); font-weight: 500; cursor: pointer; }
+@media (max-width: 767px) { .ad-bulle { left: 10px !important; right: 10px; width: auto; } .ad-bulle .h button { width: 44px; height: 44px; } .ad-bulle .pied, .ad-bulle .pied button { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .ad-lum { transition: none; } }
 }

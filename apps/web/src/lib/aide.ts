@@ -3,10 +3,12 @@
 import { create } from "zustand";
 import type { AideReponse, Proposition } from "../../../../packages/protocol/src/aide.ts";
 import { creerConversation, type Appel } from "./aide-conversation.ts";
+import { ACCUEIL, aller, type Vue } from "./aide-pile.ts";
 import { ecranOuvert, texteDemande, type Ecran } from "./aide-ecran.ts";
 import { dejaOuvert, type Element } from "./aide-montrer.ts";
 import { jaugesCompte } from "./comptes.ts";
 import { useStore } from "./store.ts";
+import { usageDe } from "./usage.ts";
 
 const FAIT = "cockpit.premierLancement";
 const coffre = typeof localStorage === "undefined" ? null : localStorage;
@@ -23,8 +25,8 @@ const appeler: Appel = async (demande) => {
 export function ecranCourant(): Ecran {
   const s = useStore.getState();
   const tl = s.activeId ? s.timelines[s.activeId] : undefined;
-  const provider = s.activeId ? s.sessions[s.activeId]?.provider : undefined;
-  const usage = provider ? (s.usages[provider] ?? (provider === "claude" ? s.usage : null)) : s.usage;
+  const agent = s.activeId ? s.sessions[s.activeId] : undefined;
+  const usage = agent ? usageDe(agent, s).usage : s.usage;
   const jauges = jaugesCompte(usage, Date.now()).principales;
   return ecranOuvert({
     sheet: s.sheet,
@@ -48,13 +50,21 @@ export type AVerifier = Proposition & { origine?: string };
 type Aide = {
   /** La carte d'aide est ouverte. */
   ouverte: boolean;
-  /** La page du guide lue dans la carte ; `""` : le sommaire ; `null` : pas dans le guide. */
-  page: string | null;
-  /** « Montre-le-moi » : le chemin éclairé, et l'étape en cours. `arrive` : la page demandée était déjà ouverte. */
-  visite: { etapes: Element[]; i: number; arrive: boolean } | null;
+  /** Les écrans traversés dans la carte, l'accueil au fond ; le dernier est celui qu'on lit. */
+  pile: Vue[];
+  /** La question commencée quand un clic à côté a fermé la carte. */
+  brouillon: string;
+  voir: (vue: Vue) => void;
+  retour: () => void;
+  /** La question part, et sa réponse vient à l'écran, d'où qu'elle soit posée. */
+  demander: (question: string) => void;
+  /** « Montre-le-moi » : le chemin éclairé, et l'étape en cours. `arrive` : la page demandée était déjà ouverte.
+      `depart` : d'où le guide a été quitté, pour « Retour au guide ». */
+  visite: { etapes: Element[]; i: number; arrive: boolean; depart: { pile: Vue[]; conversation: string } } | null;
   ouvrir: () => void;
   fermer: () => void;
   montrer: (etapes: Element[]) => void;
+  revenir: () => void;
   /** La feuille courte « Vérifier et créer ». */
   feuille: AVerifier | null;
   /** Ce que « Tous les réglages » reporte dans la création en trois étapes. */
@@ -69,22 +79,41 @@ type Aide = {
 
 export const useAide = create<Aide>((set, get) => ({
   ouverte: false,
-  page: null,
+  pile: [ACCUEIL],
+  brouillon: "",
+  voir: (vue) => set((a) => ({ pile: aller(a.pile, vue) })),
+  retour: () => set((a) => (a.pile.length > 1 ? { pile: a.pile.slice(0, -1) } : a)),
+  demander: (question) => {
+    const c = useConversation.getState();
+    if (!question.trim() || c.courante.attente) return;
+    void c.dire(question);
+    get().voir({ v: "reponse" });
+  },
   visite: null,
   // Chaque ouverture est neuve ; la conversation d'avant se reprend d'un geste.
   ouvrir: () => {
     useConversation.getState().neuve();
-    set({ ouverte: true, page: null, visite: null });
+    set({ ouverte: true, pile: [ACCUEIL], visite: null });
   },
   fermer: () => {
     useConversation.getState().neuve();
-    set({ ouverte: false, page: null });
+    set({ ouverte: false, pile: [ACCUEIL], brouillon: "" });
   },
   montrer: (etapes) => {
+    const depart = { pile: get().pile, conversation: useConversation.getState().courante.id };
     get().fermer();
     const { tab, atelierEntree } = useStore.getState();
     const arrive = dejaOuvert(etapes.at(-1)!.id, tab === "atelier", atelierEntree);
-    set({ visite: { etapes, i: arrive ? etapes.length - 1 : 0, arrive } });
+    set({ visite: { etapes, i: arrive ? etapes.length - 1 : 0, arrive, depart } });
+  },
+  revenir: () => {
+    const depart = get().visite?.depart;
+    if (!depart) return;
+    get().ouvrir();
+    // La fermeture avait rangé la conversation : c'est elle qu'on rouvre.
+    const c = useConversation.getState();
+    if (c.precedente?.id === depart.conversation) c.reprendre();
+    set({ pile: depart.pile });
   },
   feuille: null,
   prerempli: null,

@@ -2,7 +2,8 @@
 // Fonctions pures : aucun état, aucun effet — tout se teste sans agent.
 import type { Choice, Command, EventType, PermissionOption, PlanEntry, SessionOption, ToolKind, ToolStatus } from "../../../packages/protocol/src/index.ts";
 
-export type Draft = { type: EventType; payload: unknown };
+/** `message` : le message de l'agent d'où vient ce texte, quand le service le dit. */
+export type Draft = { type: EventType; payload: unknown; message?: string };
 
 const KINDS: ToolKind[] = ["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other"];
 const STATUSES: ToolStatus[] = ["pending", "in_progress", "completed", "failed"];
@@ -106,7 +107,9 @@ export function fromUpdate(update: any): Draft[] {
     }
     case "agent_message_chunk": {
       const t = text(update.content);
-      return t ? [{ type: "assistant_text_delta", payload: { text: t } }] : [];
+      // Un message long arrive en plusieurs parties (« id:segment:2 ») : c'est le même.
+      const message = typeof update.messageId === "string" ? update.messageId.replace(/:segment:\d+$/, "") : "";
+      return t ? [{ type: "assistant_text_delta", payload: { text: t }, ...(message ? { message } : {}) }] : [];
     }
     case "agent_thought_chunk": {
       const t = text(update.content);
@@ -158,10 +161,20 @@ export function fromUpdate(update: any): Draft[] {
     case "compaction_update":
       // Compaction automatique ou manuelle annoncée par Claude Code ACP (`clientCapabilities.session.compaction`).
       if (update.status === "completed") {
-        const detail = typeof update.summary === "string" && update.summary.trim() ? `\n${update.summary.trim().slice(0, 600)}` : "";
+        // Le résumé : un texte, ou des blocs de texte (connecteur 0.120.1).
+        const blocs: unknown[] = Array.isArray(update.summary) ? update.summary : [{ text: update.summary }];
+        const resume = blocs.map((b) => (b as { text?: unknown } | null)?.text).filter((t): t is string => typeof t === "string").join("\n").trim();
+        const detail = resume ? `\n${resume.slice(0, 600)}` : "";
         return [{ type: "history", payload: { role: "notice", text: `<compaction>Contexte de la session compacté.${detail}</compaction>` } }];
       }
       return [];
+    case "notice": {
+      // Un avis de l'agent sur la session (serveur MCP en panne, connexion à distance…) : jamais une réponse (`clientCapabilities.session.notices`).
+      const titre = typeof update.title === "string" ? update.title.replace(/\s+/g, " ").trim() : "";
+      if (!titre) return [];
+      const detail = typeof update.description === "string" && update.description.trim() ? `\n${update.description.trim()}` : "";
+      return [{ type: "history", payload: { role: "notice", text: `<avis-agent>${titre}${detail}</avis-agent>` } }];
+    }
     default:
       return []; // rejeu du message de l'humain, états internes : rien à afficher
   }
@@ -385,5 +398,13 @@ export function humanError(provider: string, message: string): string {
 
 /** Reconnaît une erreur ou un refus de quota / limite de consommation (Claude ou Antigravity / Gemini). */
 export function isQuotaLimitMessage(message: string): boolean {
-  return /\b(rate[\s_-]*limit|usage[\s_-]*limit|quota|resource[\s_-]*exhausted|capacity[\s_-]*exhausted|too many requests|hit your limit|credit balance|overloaded|429)\b/i.test(message);
+  return /\b(rate[\s_-]*limit|usage[\s_-]*limit|quota|resource[\s_-]*exhausted|capacity[\s_-]*exhausted|too many requests|hit your (?:[\w-]+ ){0,3}limit|credit balance|overloaded|429)\b/i.test(message);
+}
+
+/**
+ * Le moteur a répondu par son refus à la place de l'agent, sans erreur : la réponse COMMENCE par la phrase du moteur.
+ * Un agent qui parle de quota ou d'une erreur 429 n'est pas arrêté : sa réponse remettait le message en file (30/12/2026).
+ */
+export function estRefusDeQuota(reponse: string): boolean {
+  return /^(?:(?:internal |api )?error:? *)?(?:you['’]ve (?:hit|reached) your (?:[\w-]+ ){0,3}limit|you['’]re out of (?:extra )?usage|(?:claude (?:ai )?)?usage limit reached|(?:\d{3} )?resource[_ ](?:has been )?exhausted|you exceeded your current quota|(?:your )?credit balance is too low|rate limit (?:reached|exceeded)|too many requests|overloaded|429\b|529\b)/i.test(reponse.trim());
 }

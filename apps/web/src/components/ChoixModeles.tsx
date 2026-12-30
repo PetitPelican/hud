@@ -82,6 +82,8 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
   const [cherche, setCherche] = useState("");
   const [at, setAt] = useState(() => placer(bouton));
   const [vise, setVise] = useState<string | null>(null);
+  /** Ouverts ici seulement : ces groupes repartent repliés à la prochaine ouverture du menu. */
+  const [passagers, setPassagers] = useState<Record<string, boolean>>({});
   const panneau = useRef<HTMLDivElement>(null);
   const champ = useRef<HTMLInputElement>(null);
   /** L'étoile cliquée change de groupe : la main la suit, sinon elle tombe hors du menu. */
@@ -91,7 +93,8 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
   const courant = checkedModel(session.model, byDefault);
   const liste = groupes({ models: session.models, provider: session.provider, agent: NOM[session.provider], prefs: etat, usage: etat?.usage ?? [], courant, parDefaut: byDefault, cherche });
   const enRecherche = liste[0]?.id === "resultats";
-  const estOuvert = (g: Groupe) => enRecherche || (etat?.plis[g.id] ?? g.ouvert);
+  const estOuvert = (g: Groupe) => enRecherche || ((g.passager ? passagers : etat?.plis)?.[g.id] ?? g.ouvert);
+  const plier = (g: Groupe, o: boolean) => (g.passager ? setPassagers((p) => ({ ...p, [g.id]: o })) : void useModeles.getState().changer({ pli: { groupe: g.id, ouvert: o } }));
   const rangs = liste.filter(estOuvert).flatMap((g) => g.lignes.map((l) => ({ k: cle(g, l), l })));
   // Sans ligne visée, ou visant une ligne partie : le modèle en cours, sinon la première.
   const visee = rangs.find((r) => r.k === vise) ?? rangs.find((r) => vise?.endsWith(`|${r.l.id}`)) ?? (enRecherche ? rangs[0] : (rangs.find((r) => r.l.id === courant) ?? rangs[0]));
@@ -209,7 +212,7 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
                   <button
                     type="button"
                     aria-expanded={deplie}
-                    onClick={() => void useModeles.getState().changer({ pli: { groupe: g.id, ouvert: !deplie } })}
+                    onClick={() => plier(g, !deplie)}
                     className="flex h-8 w-full items-center gap-[7px] rounded-lg px-2.5 text-left text-meta text-muted hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-live max-md:h-10"
                   >
                     <Trait d={D.droite} taille={11} className={`transition-transform motion-reduce:transition-none ${deplie ? "rotate-90" : ""}`} />

@@ -134,6 +134,10 @@ export const CommandeFond = z.object({
   endedAt: z.number().optional(),
   /** Le code rendu par la commande, quand il est dit. */
   code: z.number().optional(),
+  /** L'humain peut l'arrêter, elle seule, par « cancel_subagent ». Absent : aucun service n'offre ce geste. */
+  arretable: z.boolean().optional(),
+  /** Arrêtée à la demande de l'humain. */
+  parToi: z.boolean().optional(),
   /** Le fichier où sa sortie s'écrit ; l'écran la demande au service, il ne l'ouvre pas. */
   sortie: z.string().optional(),
 });
@@ -248,6 +252,8 @@ export const Payloads = {
     usage: z.record(z.string(), z.number()).optional(),
     /** Arrêté par HUD pour remettre la réponse de l'humain à une question : ce n'est pas une interruption. */
     reponse: z.boolean().optional(),
+    /** Le compte où tournait vraiment le processus de ce tour (son identifiant dans HUD) ; absent : inconnu. */
+    accountId: z.string().optional(),
   }),
   session_info: z.object({
     title: z.string().optional(),
@@ -266,12 +272,16 @@ export const Payloads = {
    * `path` tel que l'écran le rouvre (relatif au dossier de la session, ou absolu s'il l'a écrit ailleurs).
    */
   artifact: z.object({ path: z.string(), title: z.string().optional() }),
+  /** Les avis « Validé » notés que l'agent n'a pas encore : la liste entière ; `seq` : l'événement de la version jugée. */
+  avis: z.object({ notes: z.array(z.object({ seq: z.number(), path: z.string() })) }),
   subagent: SousAgent,
   subagent_step: GesteSousAgent,
   background_command: CommandeFond,
 } as const;
 
 export { noticeTag } from "./notices.ts";
+import { AlerteConso } from "./conso.ts";
+export * from "./conso.ts";
 
 export const EventType = z.enum([
   "user_message",
@@ -297,6 +307,8 @@ export const EventType = z.enum([
   "history",
   /** Un fichier que l'agent montre à l'humain, comme un artefact : `{ path, title? }`. */
   "artifact",
+  /** Les avis notés qui attendent le prochain tour : `{ notes }`, la liste entière. */
+  "avis",
   /** Un sous-agent naît, finit, attend ou rend son travail : son état entier. */
   "subagent",
   /** Un geste d'un sous-agent, jamais mêlé à ceux de l'agent. */
@@ -385,8 +397,14 @@ export const SessionSummary = z.object({
   sousAgents: z.number().int().default(0),
   /** L'agent tourne hors de HUD, dans un terminal : HUD le suit et lui écrit là-bas. */
   outside: z.boolean().optional(),
-  /** L'abonnement qui paie cet agent (« Perso »…). */
+  /** L'abonnement sur lequel cet agent tourne vraiment (« Perso »…) ; éteint, celui qu'il prendra. */
   account: z.string().optional(),
+  /** Le compte de HUD derrière `account` : ses jauges sont celles de cet agent, même quand un autre compte est actif. */
+  accountId: z.string().optional(),
+  /** Le compte qu'il prendra en redémarrant : tout de suite au repos, sinon à la fin de son tour et de ce qu'il a lancé. */
+  accountNext: z.object({ id: z.string(), nom: z.string() }).optional(),
+  /** Il ne suit pas le compte des nouveaux agents. « choisi » : l'humain l'a réglé pour lui seul, il le garde quand les autres en changent. */
+  accountFixe: z.enum(["choisi", "reste"]).optional(),
   /** Des messages attendent dans sa file, et la file est en pause : rien ne partira sans toi. */
   queuePaused: z.boolean().optional(),
   /** Son dernier tour s'est arrêté : une erreur, ou la limite du forfait. Effacé au message suivant. */
@@ -448,6 +466,8 @@ export const PageEntry = z.object({
 });
 export type PageEntry = z.infer<typeof PageEntry>;
 
+export * from "./limites.ts";
+
 /** Une limite du forfait : la session de cinq heures, ou une limite de la semaine. */
 export const UsageLimit = z.object({
   name: z.string(),
@@ -462,6 +482,8 @@ export type UsageLimit = z.infer<typeof UsageLimit>;
 /** La consommation d'un forfait, relevée par le service (Claude, Antigravity…). */
 export const Usage = z.object({
   provider: ProviderId.optional(),
+  /** Le compte dont c'est la consommation. */
+  accountId: z.string().optional(),
   available: z.boolean(),
   /** Pourquoi il n'y a rien à montrer ; avec des limites, pourquoi elles ne sont pas plus fraîches. */
   reason: z.string().nullable(),
@@ -469,6 +491,8 @@ export const Usage = z.object({
   plan: z.string().nullable(),
   limits: z.array(UsageLimit),
   checkedAt: z.number(),
+  /** La limite a refusé un agent de ce compte : bloqué jusqu'à cette heure (`null` : inconnue), quoi que dise la jauge. */
+  bloque: z.object({ jusqua: z.number().nullable() }).optional(),
 });
 export type Usage = z.infer<typeof Usage>;
 
@@ -1327,7 +1351,7 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("answer"), sessionId: z.string(), requestId: z.string(), answers: z.array(AnswerInput).max(12) }),
   z.object({ type: z.literal("dismiss"), sessionId: z.string(), requestId: z.string() }),
   z.object({ type: z.literal("cancel"), sessionId: z.string() }),
-  /** Arrête un sous-agent, et lui seul. */
+  /** Arrête un sous-agent ou une commande en arrière-plan, et lui seul. */
   z.object({ type: z.literal("cancel_subagent"), sessionId: z.string(), id: z.string().max(200) }),
   z.object({ type: z.literal("set_mode"), sessionId: z.string(), mode: z.string() }),
   z.object({ type: z.literal("set_model"), sessionId: z.string(), model: z.string() }),
@@ -1355,6 +1379,9 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pong") }),
   /** La consommation du compte actif d'un service vient d'être relevée. */
   z.object({ type: z.literal("usage"), provider: ProviderId, usage: Usage }),
+  /** Celle d'un autre compte : à part, un écran d'avant la prendrait pour celle du compte actif. */
+  z.object({ type: z.literal("usage_compte"), provider: ProviderId, usage: Usage }),
+  z.object({ type: z.literal("alerte_conso"), alerte: AlerteConso }),
   /** `reset` : la sortie gardée, à la place de ce que l'écran montrait. */
   z.object({ type: z.literal("term_data"), termId: z.string(), data: z.string(), reset: z.boolean().optional() }),
   z.object({ type: z.literal("terminals"), sessionId: z.string(), terminals: z.array(TermInfo) }),
@@ -1395,6 +1422,12 @@ export type PageShelf = z.infer<typeof PageShelf>;
  * Ce qui se change sur un poste distant enregistré : son accès (jeton, accès protégé) et son passage par le réseau privé.
  * Jamais son adresse : le jeton gardé partirait vers une autre machine. Un champ d'accès vide ne change rien.
  */
+/** Le compte Claude d'un seul agent ; `null` : il suit le compte choisi. */
+export const CompteAgent = z.strictObject({ compte: z.string().nullable() });
+/** Qui suit un compte qu'on choisit : tous les agents, ou seulement les nouveaux. */
+export const SuiteCompte = z.enum(["tous", "nouveaux"]);
+export type SuiteCompte = z.infer<typeof SuiteCompte>;
+
 export const ChangerPoste = z
-  .strictObject({ token: z.string().optional(), cfClientId: z.string().optional(), cfClientSecret: z.string().optional(), reseauPrive: z.boolean().optional() })
-  .refine((c) => c.reseauPrive !== undefined || Boolean(c.token?.trim() || c.cfClientId?.trim() || c.cfClientSecret?.trim()));
+  .strictObject({ name: z.string().trim().min(1).max(60).optional(), token: z.string().optional(), cfClientId: z.string().optional(), cfClientSecret: z.string().optional(), reseauPrive: z.boolean().optional() })
+  .refine((c) => c.name !== undefined || c.reseauPrive !== undefined || Boolean(c.token?.trim() || c.cfClientId?.trim() || c.cfClientSecret?.trim()));

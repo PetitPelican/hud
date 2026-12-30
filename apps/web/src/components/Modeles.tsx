@@ -152,7 +152,7 @@ const VUES: readonly [View, string][] = [
   ["classement", "Classement"],
 ];
 
-/** Le modèle et l'effort par défaut ; `undefined` : les réglages ne sont pas encore lus. */
+/** Le modèle et l'effort des nouveaux agents ; `undefined` : les réglages ne sont pas encore lus. */
 function useDefaut(): { defaut: Defaut | null; erreur?: string } | undefined {
   const prefere = useStore((s) => s.draftProvider);
   const poste = useStore((s) => s.activeHostId);
@@ -293,7 +293,7 @@ export function Modeles() {
                     <Phrase reference={pris} lignes={lignes} voir={voirEquivalents} />
                   </div>
                 )}
-                <Courbes entries={vus} axe={axe} reference={bande} equivalents={vaut} choisir={choisir} />
+                <Courbes entries={vus} toutes={entries} axe={axe} reference={bande} equivalents={vaut} choisir={choisir} />
               </>
             )}
             {view === "equivalents" &&

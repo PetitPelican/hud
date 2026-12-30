@@ -3,7 +3,7 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { ecouterReveil, priseReveil } from "./reveil.ts";
 import { join } from "node:path";
-import { discoverClaudeConfigDirs, AccountProfileStore, accountNames } from "./accountProfiles.ts";
+import { discoverClaudeConfigDirs, AccountProfileStore, accountsOf } from "./accountProfiles.ts";
 import { Awake } from "./awake.ts";
 import { preparateur } from "./compte-partage.ts";
 import { fichierPort, loadConfig } from "./config.ts";
@@ -42,7 +42,7 @@ if (silenceS !== undefined && !/^\d+$/.test(silenceS)) throw new Error(`COCKPIT_
 const otherProjectsDirs = () => discoverClaudeConfigDirs().flatMap((p) => (p.configDir ? [join(p.configDir, "projects")] : []));
 const comptes = new AccountProfileStore(config.dataDir);
 const manager = new SessionManager(store, {
-  accountName: accountNames(comptes),
+  account: accountsOf(comptes),
   compteActif: () => comptes.envFor("claude").CLAUDE_CONFIG_DIR,
   preparerCompte: preparateur(comptes, config.dataDir, log),
   otherProjectsDirs,
@@ -51,6 +51,7 @@ const manager = new SessionManager(store, {
   attachmentsDir: join(config.dataDir, "attachments"),
   worktreesDir: join(config.dataDir, "worktrees"),
   chatsDir: join(config.dataDir, "conversations"),
+  opencodeDir: join(config.dataDir, "opencode"),
   filesDir: join(config.dataDir, "files"),
   handoffDir: join(config.dataDir, "handoffs"),
   liveFile: join(config.dataDir, "live.json"),

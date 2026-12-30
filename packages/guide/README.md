@@ -24,5 +24,4 @@ Pour qui découvre. Chaque page se lit seule, en deux minutes.
 | [Sécurité et vie privée](16-securite.md) | où vont les données, mots de passe, documents de travail |
 | [Les mots](17-les-mots.md) | le vocabulaire |
 
-Écrit pour la version 1.4.2 du harnais. Le CTO déjà en place et « Vider la conversation »
-arrivent dans la prochaine version de l'application HUD.
+Écrit pour la version 1.4.3 du harnais et l'application HUD du 30/12/2026.

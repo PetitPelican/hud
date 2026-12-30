@@ -1,6 +1,8 @@
-// Loader néon ambre de HUD : morphing organique entre les 3 arches du logo (H → U → D).
+// Loader de HUD, à la couleur du moteur de l'agent : morphing organique entre les 3 arches du logo (H → U → D).
 // Léger (zéro dépendance), respecte `prefers-reduced-motion`, s'adapte au thème clair/sombre.
 import { useEffect, useRef } from "react";
+import type { ProviderId } from "../../../../packages/protocol/src/index.ts";
+import { TEINTE } from "./Marque.tsx";
 
 type Shape = {
   pts: readonly number[];
@@ -45,8 +47,8 @@ function toPathD(pts: readonly number[]): string {
 
 const INIT_D = toPathD(SHAPE_H.pts);
 
-/** `fixe` : la même arche, sans mouvement. `halo` : la lueur, qui brouille le dessin dans une liste. */
-export function HudLoader({ size = 20, className = "", fixe = false, halo = true }: { size?: number; className?: string; fixe?: boolean; halo?: boolean }) {
+/** `fixe` : la même arche, sans mouvement. */
+export function HudLoader({ moteur, size = 20, className = "", fixe = false }: { moteur: ProviderId; size?: number; className?: string; fixe?: boolean }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const outerRef = useRef<SVGPathElement>(null);
   const hollowRef = useRef<SVGPathElement>(null);
@@ -97,10 +99,10 @@ export function HudLoader({ size = 20, className = "", fixe = false, halo = true
         dotRef.current.setAttribute("r", dr.toFixed(1));
         dotRef.current.style.opacity = dop.toFixed(2);
       }
-      if (halo && svgRef.current) {
+      if (svgRef.current) {
         const g1 = (small ? 2.6 : 7.5) * (0.82 + 0.32 * breath);
         const g2 = (small ? 6.0 : 16.5) * (0.82 + 0.32 * breath);
-        svgRef.current.style.filter = `drop-shadow(0 0 ${g1.toFixed(1)}px rgba(255, 178, 56, 0.72)) drop-shadow(0 0 ${g2.toFixed(1)}px rgba(255, 178, 56, 0.3))`;
+        svgRef.current.style.filter = `drop-shadow(0 0 ${g1.toFixed(1)}px color-mix(in srgb, currentColor 72%, transparent)) drop-shadow(0 0 ${g2.toFixed(1)}px color-mix(in srgb, currentColor 30%, transparent))`;
       }
 
       raf = requestAnimationFrame(frame);
@@ -108,11 +110,11 @@ export function HudLoader({ size = 20, className = "", fixe = false, halo = true
 
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [size, fixe, halo]);
+  }, [size, fixe]);
 
   // L'animation reste en contour quel que soit le logo choisi : le logo fixe, lui, suit le réglage (demandé le 30/12).
   const small = size <= 28;
-  const encre = "var(--signe)";
+  const encre = "currentColor";
   const outerW = small ? 15 : 13.5;
   const hollowW = small ? 5.8 : 6.2;
 
@@ -123,7 +125,7 @@ export function HudLoader({ size = 20, className = "", fixe = false, halo = true
       width={size}
       height={size}
       aria-hidden
-      className={`shrink-0 overflow-visible ${className}`}
+      className={`shrink-0 overflow-visible ${TEINTE[moteur]} ${className}`}
     >
       <path ref={outerRef} d={INIT_D} fill="none" stroke={encre} strokeWidth={outerW} strokeLinecap="round" strokeLinejoin="round" />
       <path ref={hollowRef} d={INIT_D} fill="none" stroke="var(--bg)" strokeWidth={hollowW} strokeLinecap="round" strokeLinejoin="round" />

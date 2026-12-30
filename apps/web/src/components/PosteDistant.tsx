@@ -148,7 +148,7 @@ export function PosteDistant() {
         </form>
       ) : (
         <>
-          {(poste.cause === "injoignable" || poste.cause === "hors-ligne" || poste.cause === "non-publie") && hote && <p className="mt-2 text-[13px] text-muted [overflow-wrap:anywhere] max-md:text-sm">{hote.url}</p>}
+          {(poste.cause === "injoignable" || poste.cause === "hors-ligne" || poste.cause === "non-publie" || poste.cause === "muet") && hote && <p className="mt-2 text-[13px] text-muted [overflow-wrap:anywhere] max-md:text-sm">{hote.url}</p>}
           <Boutons>
             {poste.cause === "acces" ? (
               <button ref={plein} type="button" onClick={() => set({ sheet: "settings_remote", modifierPoste: activeHostId })} className={`${PLEIN} ${clavier ? "" : "sans-contour"}`}>

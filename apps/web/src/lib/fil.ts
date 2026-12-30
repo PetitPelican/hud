@@ -1,5 +1,6 @@
 // La forme du fil (Designer, `fil-pro`) : une seule sorte de carte pour ce que l'agent livre, tout le reste tient en
 // une même ligne discrète. Fonctions pures.
+import { cleFichier } from "../../../../packages/protocol/src/avis.ts";
 import { baseName, bundle, memeLigne, type Item, type Shown, type Tool } from "./timeline.ts";
 
 export type Livrable = {
@@ -20,16 +21,8 @@ export type Rangee =
   | { kind: "livrables"; key: string; liste: Livrable[] }
   | { kind: "fin"; key: string; texte: string; durationMs: number | null };
 
+export { cleFichier };
 const barres = (p: string) => p.replace(/\\/g, "/").replace(/^\/(?=[A-Za-z]:)/, "");
-
-/** Un même fichier, écrit en entier ou depuis le dossier de la session, a une seule clé. */
-export function cleFichier(path: string, cwd?: string): string {
-  let p = barres(path);
-  const artefact = /(?:^@artifact\/|\/\.gemini\/antigravity-cli\/brain\/[^/]+\/)(.+)$/.exec(p);
-  if (artefact) return "@artifact/" + artefact[1]!.toLowerCase();
-  if (cwd && !/^([A-Za-z]:|\/)/.test(p)) p = barres(cwd).replace(/\/$/, "") + "/" + p.replace(/^\.\//, "");
-  return p.toLowerCase();
-}
 
 function artefactAntigravity(path: string, input: unknown): boolean {
   const meta = input && typeof input === "object" ? (input as Record<string, unknown>).ArtifactMetadata : null;

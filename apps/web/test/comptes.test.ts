@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { AccountState, ProviderId, Usage } from "../../../packages/protocol/src/index.ts";
-import { aucunService, cibleConnexion, compteDe, epuise, estCePoste, etatService, libelleService, serviceDeRepli, jaugesCompte, nomNouveauCompte, plusieursComptes, profilsDe } from "../src/lib/comptes.ts";
+import { aucunService, cibleConnexion, ciblesBascule, compteDe, epuise, estCePoste, etatService, libelleService, serviceDeRepli, jaugesCompte, nomNouveauCompte, plusieursComptes, profilsDe, quiChange, resteAuTerminal, compteVu, nomCompte, teinteCompte } from "../src/lib/comptes.ts";
 import { lireEntree, SOMMAIRE } from "../src/lib/atelier.ts";
 
 const lire = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
@@ -111,4 +111,34 @@ test("le service choisi n'est pas connecté : on part sur un autre qui l'est, si
   assert.equal(serviceDeRepli("claude", s("pret", "pret")), null);
   assert.equal(serviceDeRepli("claude", s("inconnu", "pret")), null);
   assert.equal(serviceDeRepli("claude", s("a-connecter", "a-connecter")), null);
+});
+
+test("changer de moteur : tous ceux qui peuvent travailler se proposent, OpenCode compris", () => {
+  const services = [{ id: "claude", etat: "pret" }, { id: "antigravity", etat: "pret" }, { id: "opencode", etat: "pret" }] as const;
+  assert.deepEqual(ciblesBascule("claude", services), ["antigravity", "opencode"]);
+  assert.deepEqual(ciblesBascule("opencode", services), ["claude", "antigravity"]);
+  // Pas connecté ou pas installé : pas proposé ; pas encore relevé : on ne barre rien.
+  assert.deepEqual(ciblesBascule("claude", [{ id: "antigravity", etat: "a-connecter" }, { id: "opencode", etat: "inconnu" }]), ["opencode"]);
+  assert.deepEqual(ciblesBascule("claude", [{ id: "antigravity", etat: "absent" }]), []);
+});
+
+test("changer de compte : ne comptent que ceux qui changent ; un agent réglé à part ou dans un terminal garde le sien", () => {
+  const a = (accountId: string, plus: object = {}) => ({ provider: "claude" as const, archived: false, accountId, ...plus });
+  const l = [a("un"), a("un", { accountFixe: "reste" }), a("un", { accountFixe: "choisi" }), a("deux"), a("un", { accountNext: { id: "deux", nom: "Deux" } }), a("un", { outside: true }), a("un", { archived: true }), { ...a("un"), provider: "opencode" as const }];
+  assert.deepEqual(quiChange(l as Parameters<typeof quiChange>[0], "deux"), { changent: 2, aPart: 1 });
+  assert.match(resteAuTerminal(["CTO"]), /^CTO garde son compte : il est ouvert/);
+  assert.match(resteAuTerminal(["CTO", "QA"]), /^CTO, QA gardent leur compte : ils sont ouverts/);
+});
+
+test("le compte montré est celui où l'agent tourne ; celui du réglage s'annonce à part", () => {
+  const profils = [{ id: "a", provider: "claude" as const }, { id: "x", provider: "antigravity" as const }, { id: "b", provider: "claude" as const }];
+  const s = { provider: "claude" as const, account: "Un", accountId: "a" };
+  assert.deepEqual(compteVu(s, profils), { id: "a", nom: "Un", vers: null, phrase: "Un", plusieurs: true });
+  assert.equal(compteVu({ ...s, accountNext: { id: "b", nom: "Deux" } }, profils)!.phrase, "Un, passera sur Deux au redémarrage");
+  assert.equal(compteVu(s, profils.slice(0, 2))!.plusieurs, false);
+  assert.equal(compteVu({ ...s, provider: "opencode" }, profils), null);
+  // Une couleur par compte Claude ; un compte inconnu n'emprunte celle de personne.
+  assert.notEqual(teinteCompte(profils, "a"), teinteCompte(profils, "b"));
+  assert.equal(teinteCompte(profils, "inconnu"), "var(--muted)");
+  assert.deepEqual([nomCompte({ label: "Atelier · a@exemple.fr" }), nomCompte({ nom: "Bureau", label: "a@exemple.fr" })], ["Atelier", "Bureau"]);
 });

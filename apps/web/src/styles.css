@@ -27,6 +27,13 @@
   --sel: #e4e4ec;
   --hover: color-mix(in srgb, var(--ink) 5%, transparent);
   --live: #2563eb;
+  /* un compte Claude, une couleur (lib/comptes.ts) */
+  --compte-1: #0d9488;
+  --compte-2: #9333ea;
+  --compte-3: #db2777;
+  --compte-4: #4d7c0f;
+  --compte-5: #64748b;
+  --compte-6: #a16207;
   /* le contexte, du jaune au rouge (lib/contexte.ts) */
   --ctx-jaune: #e3a008;
   --ctx-orange: #ea6a00;
@@ -59,6 +66,12 @@
     --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
     --hover: color-mix(in srgb, #ffffff 6%, transparent);
     --live: #60a5fa;
+  --compte-1: #2dd4bf;
+  --compte-2: #c084fc;
+  --compte-3: #f472b6;
+  --compte-4: #a3e635;
+  --compte-5: #94a3b8;
+  --compte-6: #d6b36a;
     --ctx-jaune: #ffc94d;
     --ctx-orange: #ff8a1f;
     --ctx-rouge: #f04438;
@@ -90,6 +103,12 @@
   --sel: #17171a; /* une ligne choisie : son fond seul, sans liseré */
   --hover: color-mix(in srgb, #ffffff 6%, transparent);
   --live: #60a5fa;
+  --compte-1: #2dd4bf;
+  --compte-2: #c084fc;
+  --compte-3: #f472b6;
+  --compte-4: #a3e635;
+  --compte-5: #94a3b8;
+  --compte-6: #d6b36a;
   --ctx-jaune: #ffc94d;
   --ctx-orange: #ff8a1f;
   --ctx-rouge: #f04438;
@@ -365,6 +384,19 @@ button {
 .act-lecture path:nth-of-type(3) {
   animation-delay: -0.33s;
 }
+.act-points circle {
+  animation: act-point 1.4s ease-in-out infinite;
+}
+.act-points circle:nth-of-type(2) {
+  animation-delay: 0.2s;
+}
+.act-points circle:nth-of-type(3) {
+  animation-delay: 0.4s;
+}
+@keyframes act-point {
+  0%, 60%, 100% { opacity: 0.3; }
+  30% { opacity: 1; }
+}
 .act-loupe g {
   animation: act-sweep 1.6s linear infinite;
 }
@@ -394,6 +426,7 @@ button {
   .act-commande .cursor,
   .act-lecture path,
   .act-loupe g,
+  .act-points circle,
   .act-task .moon {
     animation: none !important;
   }
@@ -589,6 +622,10 @@ button {
 }
 .fil > .fin {
   margin-top: 8px;
+}
+/* « Avec tes 2 validations » se tient sous le message qu'il accompagne. */
+.fil > [data-avis-joints] {
+  margin-top: 6px;
 }
 @media (max-width: 767px) {
   .fil > .ep + .ep {

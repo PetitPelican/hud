@@ -24,7 +24,12 @@ type Trace = { vers: string | null; pose: Valeurs; origine: Valeurs; ecrit: Vale
 const cleTrace = (dossier: string) => `profil_reglages:${agentKey(dossier)}`;
 
 const pareil = (a: unknown, b: unknown) => JSON.stringify(a ?? "suit") === JSON.stringify(b ?? "suit");
-const caseDe = (r: ReglageAgent | undefined, c: CaseFiche) => r?.[c];
+/** La fiche ne parle que de Claude : son modèle est celui de ce moteur, écrit avec son service comme dans les traces déjà gardées. */
+const caseDe = (r: ReglageAgent | undefined, c: CaseFiche) => (c !== "modele" ? r?.[c] : r?.modeles?.claude ? ({ service: "claude", id: r.modeles.claude } satisfies ModeleChoisi) : undefined);
+function enPatch({ modele, ...cases }: Valeurs): PatchAgent {
+  const m = modele as ModeleChoisi | "suit" | undefined;
+  return { ...(cases as PatchAgent), ...(m ? { modeles: m === "suit" ? { claude: m } : { [m.service]: m.id } } : {}) };
+}
 
 /** Ce que la fiche veut dans chaque case, et ce qui ne peut pas s'écrire. */
 function voulues(manager: SessionManager, fiche: SortieProfil["fiche"]): { valeurs: Valeurs; manques: string[] } {
@@ -82,7 +87,7 @@ export const casesEcrasees = (manager: SessionManager, dossier: string, fiche: S
 function ecrire(manager: SessionManager, roots: string[], dossier: string, cases: Valeurs, conversations?: RetourConversation[]): RetourConversation[] {
   const projets: Project[] = listProjects(roots);
   if (!projets.some((p) => agentKey(p.path) === agentKey(dossier))) projets.push({ name: basename(dossier), path: dossier, git: false });
-  const patch: ReglagesPatch = { agents: { [dossier]: cases as PatchAgent }, ...(conversations ? { conversations } : {}) };
+  const patch: ReglagesPatch = { agents: { [dossier]: enPatch(cases) }, ...(conversations ? { conversations } : {}) };
   return changerReglages(manager.base(), projets, patch, (id) => manager.get(id)?.outside === true).annulation?.conversations ?? [];
 }
 

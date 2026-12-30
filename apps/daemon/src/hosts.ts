@@ -38,7 +38,7 @@ export function normalizeHostUrl(raw: string): string {
   try {
     u = new URL(s);
   } catch {
-    throw new Error("adresse invalide (exemple : http://192.168.1.20:4400 ou https://mac-mini.tailnet.ts.net)");
+    throw new Error("adresse invalide (exemple : http://192.168.1.20:4400 ou https://poste-essai.tailnet.ts.net)");
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") {
     throw new Error("l'adresse doit commencer par http:// ou https://");
@@ -133,8 +133,8 @@ export class HostStore {
     };
   }
 
-  /** Change le jeton, l'accès protégé ou le passage d'un poste, son adresse jamais : le jeton gardé partirait vers une autre machine. */
-  changer(id: string, { reseauPrive, ...acces }: AccesPoste & { reseauPrive?: boolean }): boolean {
+  /** Change le nom, le jeton, l'accès protégé ou le passage d'un poste, son adresse jamais : le jeton gardé partirait vers une autre machine. */
+  changer(id: string, { reseauPrive, ...acces }: AccesPoste & { name?: string; reseauPrive?: boolean }): boolean {
     const list = this.lire();
     const h = list.find((x) => x.id === id);
     if (!h) return false;

@@ -2,7 +2,7 @@
 // commandes « / », les réglages, le message proposé. Fonctions pures, sans agent.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandsOf, exitPlan, fromUpdate, permissionDescription, permissionOptions, permissionDetail, permissionDiffs, permissionParams, readConfig } from "../src/normalize.ts";
+import { commandsOf, exitPlan, fromUpdate, permissionDescription, permissionOptions, permissionDetail, permissionDiffs, permissionParams, readConfig, estRefusDeQuota, isQuotaLimitMessage } from "../src/normalize.ts";
 
 const types = (u: unknown) => fromUpdate(u).map((d) => d.type);
 
@@ -158,4 +158,13 @@ test("une mise à jour d'outil porte l'entrée complète, sans le texte des fich
   const [u] = fromUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t", rawInput: { command: "npm test", description: "Lancer les essais", content: "x", new_string: "y" } });
   assert.deepEqual((u!.payload as { input?: unknown }).input, { command: "npm test", description: "Lancer les essais" });
   assert.equal((fromUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t", rawInput: {}, status: "completed" })[0]!.payload as { input?: unknown }).input, undefined);
+});
+
+test("un refus du forfait se reconnaît à la phrase du moteur, jamais à un mot de la réponse de l'agent", () => {
+  // Les phrases reçues pour de vrai de Claude, puis celles des autres moteurs.
+  for (const m of ["You've hit your 5-hour limit · resets 3:40pm (Europe/Paris)", "Internal error: You've hit your 5-hour limit · resets 3:40am (Europe/Paris)", "You've hit your session limit · resets 1pm", "RESOURCE_EXHAUSTED: You've hit your quota limit", "Claude AI usage limit reached"]) {
+    assert.equal(estRefusDeQuota(m), true, m);
+    assert.equal(isQuotaLimitMessage(m), true, m);
+  }
+  for (const m of ["Le quota est corrigé, la jauge suit son compte.", "L'API répond 429 : j'ajoute une attente.", "Le rate limit est maintenant de 10 par minute.", "Bonjour, reçu : quota 80", "Réglé : « You've hit your 5-hour limit » s'affiche en français."]) assert.equal(estRefusDeQuota(m), false, m);
 });

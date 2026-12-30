@@ -32,6 +32,8 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       await envoyer(p, `répète : le pélican du ${ou}`);
       await p.voir(`reçu : répète : le pélican du ${ou}`);
       await p.aller(await p.lire<string>("location.href"));
+      // La liste ne montre plus le début des messages : c'est la conversation rouverte qui doit porter la réponse.
+      await p.cliquer(/^Equipe/, "[data-sid] button");
       await p.voir(`reçu : répète : le pélican du ${ou}`);
     }));
 

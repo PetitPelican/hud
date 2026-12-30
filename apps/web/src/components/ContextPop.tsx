@@ -2,6 +2,7 @@
 // barre par catégorie, répartition en tokens et %, listes dépliables
 // (Outils MCP, Fichiers mémoire, Skills…) et bouton « Compacter la session ».
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { clicDehors } from "../lib/clic-dehors.ts";
 import { departAuDessus } from "../lib/place-menu.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import { couleurContexte, vueContexte, type Jauge, type VueContexte } from "../lib/contexte.ts";
@@ -302,10 +303,7 @@ export function ContextPop({ session, liveUsage, running, compactEnFile }: { ses
 
   useEffect(() => {
     if (!at) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!panel.current?.contains(t) && !btn.current?.contains(t)) close();
-    };
+    const dehors = clicDehors(() => [panel.current, btn.current], close);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -313,11 +311,10 @@ export function ContextPop({ session, liveUsage, running, compactEnFile }: { ses
       }
     };
     const onResize = () => close();
-    window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onResize);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      dehors();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onResize);
     };

@@ -37,13 +37,13 @@ test("collectHudUrls distingue local seul vs exposé LAN/Tailscale sans jamais e
   assert.equal(local.exposed, false);
   assert.deepEqual(local.urls.map((u) => [u.kind, u.url]), [["local", "http://127.0.0.1:4400"]]);
 
-  const wide = collectHudUrls("0.0.0.0", 4400, ifaces, { ip: "100.64.0.9", dnsName: "mac-mini.tail.ts.net." });
+  const wide = collectHudUrls("0.0.0.0", 4400, ifaces, { ip: "100.64.0.9", dnsName: "poste-essai.tail.ts.net." });
   assert.equal(wide.exposed, true);
   assert.deepEqual(
     wide.urls.map((u) => [u.kind, u.url]),
     [
       ["local", "http://127.0.0.1:4400"],
-      ["tailscale", "http://mac-mini.tail.ts.net:4400"],
+      ["tailscale", "http://poste-essai.tail.ts.net:4400"],
       ["tailscale", "http://100.64.0.9:4400"],
       ["lan", "http://192.168.1.42:4400"],
     ],

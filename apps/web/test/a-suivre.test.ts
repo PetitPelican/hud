@@ -35,6 +35,8 @@ test("au travail, seulement après trois secondes ; un court message n'y fait pa
 test("au repos, mais un sous-agent travaille encore : au travail, pas « fini »", () => {
   const travail: Suivi = { etats: { t: "travail" }, attente: {} };
   assert.deepEqual(pas(travail, [s("t", "idle", { sousAgents: 2 })], { t: "new" }).suivi.etats, { t: "travail" });
+  // Le signe dit la même chose que la section : jamais « Au travail » sans signe, ni avec le point « fini ».
+  for (const neuf of [false, true]) assert.equal(signeAgent(s("t", "idle", { sousAgents: 2 }), neuf), "running");
   assert.deepEqual(pas(travail, [s("t", "idle", { sousAgents: 0 })], { t: "new" }).suivi.etats, { t: "fini" });
 });
 

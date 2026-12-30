@@ -16,32 +16,33 @@ Rien dans **Avancé** n'est nécessaire au quotidien.
 
 ## Régler tous tes agents
 
-**Atelier**, **Agents**. En haut, « Règles pour tous » règle le modèle, l'effort et les longues
-conversations, du plus général au plus précis :
+**Atelier**, **Agents**, onglet **Réglages par défaut** : ce que tes agents suivent tant que tu ne les
+règles pas à part.
 
-1. **Par défaut** : vaut pour tous.
-2. **Conseillers**, **Exécutants**, **Autres** : ce que ce rôle change. « Par défaut » dans une case
-   veut dire qu'elle suit la première ligne.
+1. **Moteurs** : une ligne par moteur, avec son modèle, son effort, ses sous-agents et ses
+   autorisations. « Nouveaux agents sur … » choisit le moteur des prochains.
+2. **Rôles** : « Tous les rôles », puis **Conseillers**, **Exécutants**, **Autres**, ce que chaque rôle
+   change. « Par défaut » veut dire que la case suit le moteur ou tous les rôles.
 3. **Un agent réglé à part** l'emporte sur son rôle.
 4. **Un choix fait sous la saisie** l'emporte dans cette conversation. Si des conversations gardent
    leur propre modèle ou effort, HUD le dit ; « Les faire suivre » les remet sur la règle.
 
-La ligne **Sous-agents** règle ceux que tes agents lancent. En bas du tableau : le style de réponse,
-« Sous-agents en parallèle », et trois boutons :
+En bas du tableau : le style de réponse, « Sous-agents en parallèle », et deux boutons :
 
 - **Règles communes** : ce que tous tes agents lisent avant de travailler ;
-- **Abonnements** : quel abonnement fait travailler chaque agent ;
 - **Autres réglages** : l'envoi au clavier, l'archivage automatique, les choix d'une nouvelle session.
 
-Un changement s'applique au prochain message, sans couper un agent au travail. Seule exception : un
-modèle d'un autre service attend la prochaine conversation. « Annuler » s'affiche juste après.
+Un changement s'applique au prochain message, sans couper un agent au travail. « Annuler » s'affiche
+juste après.
 
 ## Régler un agent, ou plusieurs
 
-- **Un seul** : **Atelier**, **Agents**, « Ouvrir » à côté de l'agent. Ou, depuis sa conversation, le
-  menu « … », « Réglages de l'agent… ». Tu y trouves ce qu'il sait, ses outils et « Comment il
-  travaille » : rôle, modèle, effort, longues conversations, autorisations.
-- **Plusieurs** : coche-les dans la liste, choisis le modèle et l'effort, puis « Appliquer ».
+- **Un seul** : **Atelier**, **Agents**, onglet **Tes agents**, clique son nom. Ou, depuis sa
+  conversation, le menu « … », « Réglages de l'agent… ». Tu y trouves ce qu'il sait, ses outils et
+  « Comment il travaille » : rôle, moteur, modèle, effort, longues conversations, autorisations.
+- **Plusieurs** : « Changer plusieurs agents », coche-les, choisis le moteur, le compte, le modèle ou
+  l'effort, puis le bouton qui dit ce qu'il va faire. Un agent au travail ne change pas de moteur avant
+  la fin de son tour.
 
 Changer ainsi le modèle ou l'effort d'un agent vaut aussi pour ses conversations déjà ouvertes, même si
 tu y avais choisi autre chose.

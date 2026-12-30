@@ -20,7 +20,7 @@ Tous les services ne proposent pas tous les modes.
 - **Au quotidien** : Auto, ou « Accepter les modifications ».
 - **Avant un gros changement** : Plan. Tu lis, tu corriges, tu approuves.
 - **Ignorer les autorisations** : à éviter. Il n'apparaît pas dans le menu tant que tu ne l'as
-  pas permis : **Atelier**, **Agents**, bouton **Autres réglages**, « Autoriser le mode de
+  pas permis : **Atelier**, **Agents**, **Réglages par défaut**, bouton **Autres réglages**, « Autoriser le mode de
   contournement des autorisations ».
 
 En mode Auto, un geste refusé n'est pas une panne. L'agent te le dit ; si tu veux qu'il le

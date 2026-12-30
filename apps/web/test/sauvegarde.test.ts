@@ -1,7 +1,7 @@
 // Onglet Sauvegarde : l'inventaire rendu en lignes lisibles, le choix par agent, l'aperçu, la pastille d'état.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { basculeChoix, bloques, entete, envoiPossible, lignesSauvegarde, maintenantLocal, partageChoix, quandDit, raisonCourte, resteDit, taille, totalDit } from "../src/lib/sauvegarde.ts";
+import { agentsDits, basculeChoix, bloques, entete, envoiPossible, groupesSauvegarde, lignesSauvegarde, maintenantLocal, partageChoix, quandDit, raisonCourte, resteCourt, resteDit, taille, totalDit } from "../src/lib/sauvegarde.ts";
 import { type SauvegardeEtat, type SauvegardeInventaire, type SauvegardePreparation, type SauvegardeResultat, type SauvegardeUnite, TETE_REQUISE } from "../../../packages/protocol/src/index.ts";
 
 const unite = (nom: string, sorte: SauvegardeUnite["sorte"], exclus: SauvegardeUnite["exclus"] = [], octets = 2048): SauvegardeUnite => ({
@@ -143,9 +143,11 @@ test("l'en-tête avant tout envoi : lecture, poste sans fenêtre, à relier, fen
   assert.equal(entete({ ...etat(null), fenetre: "impossible" }, 1).bouton, null);
   const non = entete(etat(null), 0);
   assert.deepEqual(non.bouton, { texte: "Se connecter à GitHub", geste: "ouvrir", plein: true });
-  assert.match(entete(etat(null), 1).detail, /Rien ne part tant que GitHub n'est pas relié/);
+  assert.equal(non.titre, "Pas encore de copie");
+  assert.match(entete(etat(null), 1).detail, /Rien ne part avant ton accord/);
   const ouverte = vu({ ...etat(ecrite()), fenetre: "ouverte" });
-  assert.equal(ouverte.detail, "Continue dans la fenêtre ouverte sur le poste.");
+  assert.equal(ouverte.titre, "Envoi en attente de ton accord");
+  assert.equal(ouverte.detail, "Continue dans la fenêtre ouverte sur ce poste.");
   assert.deepEqual(ouverte.bouton, { texte: "Montrer la fenêtre", geste: "ouvrir", plein: false }, "simple : le geste est ailleurs");
 });
 
@@ -157,8 +159,8 @@ test("l'en-tête : une app sans dépôt n'est pas reliée, il reste à le choisi
 });
 
 test("l'en-tête relié : le dépôt, le dernier envoi en gris ; un abandon n'est pas une alerte, un refus si", () => {
-  assert.deepEqual(vu(etat(null)), { ton: "neutre", titre: "moi/memoires", detail: "Jamais envoyé.", bouton: { texte: "Envoyer la sauvegarde", geste: "envoyer", plein: true } });
-  assert.equal(vu(etat(ecrite(), journal("ok"))).detail, "Dernier envoi hier à 11:00.");
+  assert.deepEqual(vu(etat(null)), { ton: "neutre", titre: "Jamais envoyé", detail: "Dans moi/memoires, ton dépôt privé.", bouton: { texte: "Envoyer la sauvegarde", geste: "envoyer", plein: true } });
+  assert.equal(vu(etat(ecrite(), journal("ok"))).titre, "Dernier envoi hier à 11:00");
   assert.equal(vu(etat(ecrite(), journal("rien"))).ton, "neutre");
   assert.equal(vu(etat(null), 0).bouton!.eteint, true, "rien de coché, rien à envoyer");
   assert.match(vu(etat(null), 0).detail, /Choisis au moins un agent/);
@@ -169,14 +171,14 @@ test("l'en-tête relié : le dépôt, le dernier envoi en gris ; un abandon n'es
   assert.deepEqual([refus.ton, refus.titre, refus.detail, refus.bouton!.texte], ["mauvais", "Rien n'est parti", "Dépôt public.", "Recommencer"]);
   // Préparé après le dernier envoi, puis laissé : on revient au dernier envoi.
   const neuve = res({ quand: "2026-12-28T12:00:00Z", preparation: prep({ go: true, commit: "c2", arbre: "a2" }) });
-  assert.equal(vu(etat(neuve, journal("ok"))).detail, "Dernier envoi hier à 11:00.");
+  assert.equal(vu(etat(neuve, journal("ok"))).titre, "Dernier envoi hier à 11:00");
   const ratee = vu(etat(res({ ok: false, quand: "2026-12-28T12:00:00Z", error: "le paquet a échoué" }), journal("ok")));
   assert.deepEqual([ratee.ton, ratee.titre, ratee.detail], ["mauvais", "La préparation a échoué", "Le paquet a échoué."]);
   const geste = (e: NonNullable<SauvegardeEtat["geste"]>["etat"], quand: string, raison: string | null = null, env = journal("ok")) => vu({ ...etat(ecrite(), env), geste: { quand, etat: e, raison, depot: null, jeton: true, revoque: true } });
   assert.equal(geste("refuse", "2026-12-28T12:00:00Z", "quelqu'un d'autre a écrit").detail, "Quelqu'un d'autre a écrit.");
-  assert.deepEqual([geste("abandonne", "2026-12-28T12:00:00Z").ton, geste("abandonne", "2026-12-28T12:00:00Z").detail], ["neutre", "Dernier envoi hier à 11:00."]);
+  assert.deepEqual([geste("abandonne", "2026-12-28T12:00:00Z").ton, geste("abandonne", "2026-12-28T12:00:00Z").titre], ["neutre", "Dernier envoi hier à 11:00"]);
   assert.equal(geste("refuse", "2026-12-28T09:00:00Z").ton, "neutre", "un compte rendu plus vieux ne compte plus");
-  assert.equal(geste("ok", "2026-12-28T11:00:00Z", null, journal("en_retard")).detail, "Dernier envoi hier à 11:00.", "relu sur GitHub : arrivé, malgré la réponse perdue");
+  assert.equal(geste("ok", "2026-12-28T11:00:00Z", null, journal("en_retard")).titre, "Dernier envoi hier à 11:00", "relu sur GitHub : arrivé, malgré la réponse perdue");
 });
 
 test("dernier envoi sans réponse : pas une panne, et l'envoi reste possible", () => {
@@ -194,12 +196,13 @@ test("un contrôle qui bloque : l'agent est nommé, avec ses fichiers ; décoch�
   const un = avec([{ chemin: "atelier/B/x.md", liste: "secret" }, { chemin: "atelier/B/n/y.md", liste: "secret" }]);
   assert.deepEqual(bloques(un.preparation!.preparation!), [{ cle: "B", nom: "Beta", secret: true, chemins: ["x.md", "n/y.md"] }]);
   const t = vu(un);
-  assert.equal(t.titre, "Rien ne peut partir : Beta contient un secret");
+  assert.equal(t.titre, "Rien n'est parti");
+  assert.equal(t.detail, "Beta contient un secret. Retire-le ou décoche cet agent, puis recommence.");
   assert.equal(t.ton, "mauvais");
   assert.deepEqual(t.aCorriger, [{ nom: "Beta", chemins: ["x.md", "n/y.md"] }]);
   assert.equal(entete({ ...un, relie: RELIE, choix: ["A"] }, 1, LE_29).ton, "neutre");
-  assert.match(vu(avec([{ chemin: "atelier/A/x.md", liste: "mentions du poste" }])).titre, /Alpha contient un texte qui ne doit pas sortir/);
-  assert.match(vu(avec([{ chemin: "(message du commit)", liste: "secret ou mention du poste" }])).titre, /\(message du commit\)/, "ce qui n'est à personne se montre");
+  assert.match(vu(avec([{ chemin: "atelier/A/x.md", liste: "mentions du poste" }])).detail, /Alpha contient un texte qui ne doit pas sortir/);
+  assert.match(vu(avec([{ chemin: "(message du commit)", liste: "secret ou mention du poste" }])).detail, /\(message du commit\)/, "ce qui n'est à personne se montre");
   assert.equal(vu(avec([{ chemin: "(message du commit)", liste: "secret" }])).aCorriger![0]!.nom, null);
 });
 
@@ -232,4 +235,33 @@ test("une unité exclue par le poste se montre, marquée", () => {
   const u = { ...unite("Archi", "agent"), cle: "Archi", fichiers: [], octets: 0, exclu_poste: true };
   assert.equal(lignesSauvegarde(inv([u]))[0]!.exclu, true);
   assert.equal(lignesSauvegarde(inv([unite("Beta", "agent")]))[0]!.exclu, false);
+});
+
+test("la liste se lit par agents seuls, équipes puis compte ; le compte des agents ignore l'exclu, la mémoire d'équipe et le compte", () => {
+  const u = (nom: string, sorte: SauvegardeUnite["sorte"], dossier: string, over: Partial<SauvegardeUnite> = {}) => ({ ...unite(nom, sorte), cle: nom, dossier, ...over });
+  const lignes = lignesSauvegarde(
+    inv([
+      u("Compte", "compte", "/maison"),
+      u("Produit", "equipe", "/atelier/Produit"),
+      u("Produit · PO", "agent", "/atelier/Produit/agents/PO"),
+      u("Produit · QA", "agent", "/atelier/Produit/agents/QA"),
+      u("Seul", "agent", "/atelier/Seul"),
+      u("Clos", "agent", "/atelier/Clos", { exclu_poste: true, fichiers: [] }),
+      u("Vide", "equipe", "/atelier/Vide"),
+    ]),
+  );
+  const g = groupesSauvegarde(lignes);
+  assert.deepEqual(g.seuls.map((l) => l.nom), ["Clos", "Seul", "Vide"], "une équipe sans membre reste une ligne");
+  assert.deepEqual(g.equipes.map((e) => [e.tete.nom, e.membres.map((m) => m.nom)]), [["Produit", ["PO", "QA"]]]);
+  assert.deepEqual(g.comptes.map((l) => l.nom), ["Compte"]);
+  assert.equal(agentsDits(lignes, ["Produit", "Produit · PO", "Seul", "Compte", "Clos"]), "2 agents sur 3");
+  assert.equal(agentsDits(lignes, []), "0 agent sur 3");
+});
+
+test("ce qui reste, en court : les secrets à part des autres fichiers", () => {
+  const reste = (...raisons: string[]) => resteCourt(lignesSauvegarde(inv([unite("A", "agent", raisons.map((raison, i) => ({ chemin: String(i), raison })))]))[0]!.restent);
+  assert.equal(reste(), "");
+  assert.equal(reste("fichier de secrets"), "1 secret");
+  assert.equal(reste("binaire : pas une mémoire", "binaire : pas une mémoire"), "2 fichiers");
+  assert.equal(reste("clé en clair : x", "réglages locaux", "réglages locaux", "trop gros"), "1 secret, 3 fichiers");
 });

@@ -2,6 +2,7 @@
 // nouvel agent. Il ne se montre que tant qu'aucun agent n'existe.
 import { useEffect, useState } from "react";
 import { useAide, useConversation } from "../../lib/aide.ts";
+import { aller, type VueGrande } from "../../lib/aide-pile.ts";
 import { PREMIER_MESSAGE } from "../../lib/creation.ts";
 import { compteDe } from "../../lib/comptes.ts";
 import { useReleveServices, useServices } from "../../lib/services.ts";
@@ -249,14 +250,22 @@ export function PremierLancement() {
   const { providers, logo, set, profileAccounts } = usePick("providers", "logo", "set", "profileAccounts");
   const { etat } = useServices();
   useReleveServices(true);
-  const [vue, setVue] = useState<"avant" | "auto" | "connexion" | "besoin">(() => (localStorage.getItem(AVANT) ? "auto" : "avant"));
-  // Le guide se lit par-dessus la vue en cours, et y ramène ; `null` : son sommaire.
-  const [guide, setGuide] = useState<{ page: string | null } | null>(null);
+  const [vue, setVue] = useState<"avant" | "auto" | "connexion">(() => (localStorage.getItem(AVANT) ? "auto" : "avant"));
+  // Le besoin et le guide se lisent en grand, par-dessus la vue en cours ; la flèche remonte la pile.
+  const [pile, setPile] = useState<VueGrande[]>([]);
+  const grand = pile.at(-1);
+  const voir = (v: VueGrande) => setPile((p) => aller(p, v));
+  const voirPage = (id: string) => voir({ v: "page", id });
+  const sommaire = () => voir({ v: "sommaire" });
+  const reculer = () => {
+    if (grand?.v === "besoin") useConversation.getState().neuve();
+    setPile((p) => p.slice(0, -1));
+  };
   const claudePret = etat("claude") === "pret";
   const pret = claudePret ? "claude" : (providers.map((p) => p.id).find((id) => etat(id) === "pret") ?? null);
   // Un compte est prêt : on arrive chez le CTO. Les deux portes restent pour le poste où HUD n'en crée pas.
   const [sansCto, setSansCto] = useState<{ raison: string | null } | null>(null);
-  const versCto = vue === "auto" && !guide && !sansCto ? pret : null;
+  const versCto = vue === "auto" && !grand && !sansCto ? pret : null;
   useEffect(() => {
     if (!versCto) return;
     let la = true;
@@ -289,7 +298,7 @@ export function PremierLancement() {
   };
   const connexion = vue === "connexion" || !pret;
   return (
-    <div className="ad ad-page" data-premier={vue === "avant" ? "avant" : guide ? "guide" : vue === "besoin" ? "besoin" : connexion ? "connexion" : versCto ? "cto" : "portes"}>
+    <div className="ad ad-page" data-premier={vue === "avant" ? "avant" : grand ? (grand.v === "besoin" ? "besoin" : "guide") : connexion ? "connexion" : versCto ? "cto" : "portes"}>
       <div className="ad-hb">
         <span className="lg">
           <HudWord logo={logo} height={26} />
@@ -300,17 +309,18 @@ export function PremierLancement() {
       </div>
       {vue === "avant" ? (
         <AvantDeCommencer continuer={continuer} />
-      ) : guide ? (
-        <GuideEnGrand page={guide.page} voir={(page) => setGuide({ page })} retour={() => setGuide(null)} />
-      ) : vue === "besoin" ? (
+      ) : grand?.v === "besoin" ? (
         <Besoin
-          retour={() => {
-            useConversation.getState().neuve();
-            setVue("auto");
+          retour={reculer}
+          versConnexion={() => {
+            setPile([]);
+            setVue("connexion");
           }}
-          versConnexion={() => setVue("connexion")}
-          voirGuide={(page) => setGuide({ page })}
+          voirGuide={voirPage}
+          sommaire={sommaire}
         />
+      ) : grand ? (
+        <GuideEnGrand vue={grand} voir={voirPage} retour={reculer} />
       ) : !pret && !relu && providers.some((p) => p.available) ? (
         <div className="ad-co">
           <p className="ad-in ad-gris" role="status">
@@ -335,7 +345,7 @@ export function PremierLancement() {
                 ))}
               </div>
               <div className="ad-pie">
-                <button type="button" className="ad-tx" data-lire onClick={() => setGuide({ page: null })}>
+                <button type="button" className="ad-tx" data-lire onClick={sommaire}>
                   Lire le guide d'abord
                 </button>
                 <button type="button" className="ad-tx" data-importer onClick={importer}>
@@ -349,7 +359,7 @@ export function PremierLancement() {
               </div>
             </div>
           ) : (
-            <Portes pret={pret} raison={sansCto?.raison ?? null} versBesoin={() => setVue("besoin")} versConnexion={() => setVue("connexion")} versGuide={() => setGuide({ page: null })} importer={importer} />
+            <Portes pret={pret} raison={sansCto?.raison ?? null} versBesoin={() => voir({ v: "besoin" })} versConnexion={() => setVue("connexion")} versGuide={sommaire} importer={importer} />
           )}
         </div>
       )}

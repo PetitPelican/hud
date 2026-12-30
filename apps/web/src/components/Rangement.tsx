@@ -1,6 +1,8 @@
 // Le menu de rangement de la liste, comme celui de l'app Claude : grouper par,
 // trier par, afficher ; chaque entrée ouvre son sous-menu à côté (ou à sa
 // place, sur un écran étroit). Le choix est gardé sur l'appareil.
+import { clicDehors } from "../lib/clic-dehors.ts";
+import { suivreBouton } from "../lib/suit-bouton.ts";
 import { Nom } from "./Menu.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isDefault, type Rangement } from "../lib/groups.ts";
@@ -85,8 +87,7 @@ export function RangementMenu({ className = "" }: { className?: string }) {
   useEffect(() => {
     if (!at) return;
     (panel.current?.querySelector<HTMLElement>("[data-item]") ?? null)?.focus();
-    const inside = (t: Node) => panel.current?.contains(t) || flyout.current?.contains(t) || btn.current?.contains(t);
-    const onDown = (e: MouseEvent) => !inside(e.target as Node) && close();
+    const dehors = clicDehors(() => [panel.current, flyout.current, btn.current], close);
     const onKey = (e: KeyboardEvent) => {
       const inSub = flyout.current?.contains(document.activeElement);
       const box = inSub ? flyout.current : panel.current;
@@ -120,17 +121,15 @@ export function RangementMenu({ className = "" }: { className?: string }) {
       else if (e.key === "Home") go(0);
       else if (e.key === "End") go(-1);
     };
-    const onScroll = (e: Event) => !inside(e.target as Node) && close();
     const onResize = () => close();
-    window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onScroll, true);
+    const lacher = suivreBouton(() => btn.current, () => close());
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      dehors();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll, true);
+      lacher();
     };
   }, [at, sub]);
   // Un sous-menu ouvert au clavier : la main va à sa ligne cochée, sinon à la première.

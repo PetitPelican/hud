@@ -21,7 +21,15 @@ export const MESSAGES: Record<CauseReseau, string> = {
   "reseau-eteint": "réseau privé non connecté : allume-le dans Réglages, Accès distant",
   "hors-ligne": "poste hors ligne sur le réseau privé : vérifie qu'il est allumé et connecté au même réseau",
   "non-publie": "le poste répond sur le réseau privé mais HUD n'y est pas publié : sur ce poste, lance HUD puis `tailscale serve --bg 4400`",
+  muet: "le poste est en ligne sur le réseau privé mais HUD n'y répond pas à temps : le poste peut être en veille, ou une règle du réseau ou un pare-feu bloque la connexion",
 };
+
+/** Rien n'est revenu dans le délai, à la différence d'un refus : le code de Node, le nom d'un signal, ou les mots de `ws`. */
+export function tropLong(e: unknown): boolean {
+  const { name, code, message, cause } = (e ?? {}) as { name?: string; code?: string; message?: string; cause?: unknown };
+  if (name === "TimeoutError" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") return true;
+  return message === "Opening handshake has timed out" || (cause !== undefined && cause !== e && tropLong(cause));
+}
 
 /**
  * Un tunnel CONNECT à travers le passage local, puis TLS si l'adresse le demande. Le délai court jusqu'à la poignée
@@ -37,10 +45,10 @@ function tunnel(portMandataire: number, hote: string, port: number, tls: boolean
       clearTimeout(delai);
       signal?.removeEventListener("abort", abandonner);
     };
-    const rater = (m: string) => (finir(), s.destroy(), reject(new Error(m)));
+    const rater = (m: string, code?: string) => (finir(), s.destroy(), reject(Object.assign(new Error(m), code ? { code } : {})));
     const reussir = (flux: Duplex) => (finir(), resolve(flux));
     const abandonner = () => (finir(), s.destroy(), reject(signal!.reason));
-    const delai = setTimeout(() => rater("pas de réponse à travers le réseau privé"), 8000);
+    const delai = setTimeout(() => rater("pas de réponse à travers le réseau privé", "ETIMEDOUT"), 8000);
     signal?.addEventListener("abort", abandonner, { once: true });
     s.once("error", (e) => rater(e.message));
     s.once("connect", () => s.write(`CONNECT ${cible} HTTP/1.1\r\nHost: ${cible}\r\n\r\n`));
@@ -123,8 +131,8 @@ export class AccesReseau {
       return e; // l'état du réseau ne se lit pas : l'erreur d'origine dit plus vrai qu'une cause devinée
     }
     // Un poste en ligne qui tarde sur une demande, HUD déjà ouvert : lent, pas « non publié ».
-    if (enLigne && !ouverture && (e.name === "TimeoutError" || e.name === "AbortError")) return e;
-    const cause: CauseReseau = enLigne ? "non-publie" : "hors-ligne";
+    if (enLigne && !ouverture && (tropLong(e) || e.name === "AbortError")) return e;
+    const cause: CauseReseau = !enLigne ? "hors-ligne" : tropLong(e) ? "muet" : "non-publie";
     return new ErreurReseau(cause, `${MESSAGES[cause]} (${e.message})`);
   }
 

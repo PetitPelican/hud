@@ -63,7 +63,7 @@ export function Tete({ titre, phrase, geste, retour }: { titre: string; phrase?:
       {retour && <div className="mb-1.5 max-md:hidden">{retour}</div>}
       <div className="flex items-center gap-x-5 gap-y-3 max-md:flex-col max-md:items-stretch">
         <div className="min-w-0 flex-1">
-          <h1 className="text-[22px] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere] max-md:text-[26px]">{titre}</h1>
+          <h1 className="text-[20px] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere] max-md:text-[24px]">{titre}</h1>
           {phrase && <p className="text-sm text-muted">{phrase}</p>}
         </div>
         {geste}
@@ -74,9 +74,9 @@ export function Tete({ titre, phrase, geste, retour }: { titre: string; phrase?:
 
 export function Bloc({ titre, n, children, className = "" }: { titre?: string; n?: number; children: ReactNode; className?: string }) {
   return (
-    <section className={`mt-[22px] ${className}`}>
+    <section className={`mt-5 ${className}`}>
       {titre && (
-        <h2 className="mx-1 mb-2 flex gap-[7px] text-[13px] font-medium text-muted">
+        <h2 className="mx-1 mb-[7px] flex gap-[7px] text-[13px] font-medium text-muted">
           {titre}
           {n !== undefined && <span className="text-ink tabular-nums">{n}</span>}
         </h2>
@@ -87,7 +87,7 @@ export function Bloc({ titre, n, children, className = "" }: { titre?: string; n
 }
 
 export function Liste({ children }: { children: ReactNode }) {
-  return <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-raised">{children}</div>;
+  return <div className="atv-liste">{children}</div>;
 }
 
 type LigneProps = {
@@ -102,14 +102,15 @@ type LigneProps = {
   onOuvrir?: () => void;
 };
 export function Ligne({ titre, phrase, avant, apres, dessous = false, technique, onOuvrir }: LigneProps) {
+  // Le nom et sa phrase sur la même ligne ; au téléphone, la phrase passe dessous.
   const texte = (
-    <>
-      <span className="block font-medium [overflow-wrap:anywhere] max-md:text-[15px]">{titre}</span>
-      {phrase && <span className="block text-[13px] text-muted [overflow-wrap:anywhere]">{phrase}</span>}
-    </>
+    <span className="atv-txt">
+      <b>{titre}</b>
+      {phrase && <span>{phrase}</span>}
+    </span>
   );
   return (
-    <div title={technique} className={`relative flex min-h-[58px] items-center gap-3 px-4 py-[11px] text-sm max-md:px-3.5 max-md:py-3 ${dessous ? "max-md:flex-wrap" : ""} ${onOuvrir ? "hover:bg-hover" : ""}`}>
+    <div title={technique} className={`atv-rang relative ${dessous ? "max-md:flex-wrap" : ""} ${onOuvrir ? "hover:bg-hover" : ""}`}>
       {avant}
       {onOuvrir ? (
         // Le bouton s'étire sur toute la ligne ; ce qui est à droite passe au-dessus.
@@ -138,7 +139,8 @@ export function Pastille({ n }: { n: number }) {
 }
 
 /** Le geste d'un point, fait d'ici : répondre, demander à l'agent, vérifier, mettre à jour, redémarrer, se connecter. */
-export function useGeste(p: Pick<Point, "geste">) {
+/** `court` : au téléphone, les deux longs boutons se disent en un mot. */
+export function useGeste(p: Pick<Point, "geste">, court = false) {
   const verification = useStore((s) => s.verification);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -170,11 +172,20 @@ export function useGeste(p: Pick<Point, "geste">) {
       setOccupe(false);
     }
   };
+  const mot = !court ? null : fait?.quoi === "github" ? "Relier" : fait?.quoi === "ecart" ? "Demander" : null;
+  const texte = mot ? (
+    <>
+      <span className="max-md:hidden">{p.geste!.texte}</span>
+      <span className="md:hidden">{mot}</span>
+    </>
+  ) : (
+    p.geste?.texte
+  );
   return {
     dit: erreur ?? erreurVerif,
     bouton: p.geste && (
       <button type="button" disabled={occupe || (fait?.quoi === "verifier" && Boolean(verification))} onClick={() => void agir(p.geste!.fait)} className={p.geste.plein ? PLEIN : DISCRET}>
-        {enCours ? "Vérification…" : occupe ? "…" : p.geste.texte}
+        {enCours ? "Vérification…" : occupe ? "…" : texte}
       </button>
     ),
   };

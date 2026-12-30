@@ -2,6 +2,7 @@
 // contexte, copier son chemin, l'ouvrir dans VS Code, le montrer dans l'Explorateur ou dans
 // l'arborescence. Le même menu sur un onglet de la visionneuse et dans l'arborescence.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useClicDehors } from "../lib/clic-dehors.ts";
 import { joindreFichier } from "../lib/brouillons.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import { cheminAbsolu } from "../lib/visionneuse.ts";
@@ -93,6 +94,7 @@ export function MenuFichier({
   const [sous, setSous] = useState<"copier" | "ouvrir" | null>(null);
   const cadre = useRef<HTMLDivElement>(null);
   useAuPoint(cadre, x, y);
+  useClicDehors(true, () => [cadre.current], fermer);
   const cwd = sessions[sessionId]?.cwd ?? "";
   const nom = path.split(/[\\/]/).pop() ?? path;
 

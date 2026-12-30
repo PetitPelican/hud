@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Store } from "../src/store.ts";
 import { computeTokenStats } from "../src/tokenStats.ts";
+import { buildServer } from "../src/server.ts";
+import { SessionManager } from "../src/sessions.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "hud-token-stats-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -102,6 +104,37 @@ test("computeTokenStats agrège Antigravity (SQLite) et Claude (JSONL dédoublon
     assert.equal(r1hAgy.agents.length, 1);
     assert.equal(r1hAgy.agents[0]!.name, agy.title);
   } finally {
+    store.close();
+  }
+});
+
+test("un tour d'OpenCode compte pour OpenCode, jamais pour Antigravity", () => {
+  const store = new Store(":memory:");
+  try {
+    const oc = store.createSession({ id: "s-oc", provider: "opencode", title: "QA", cwd: "/tmp/qa" });
+    store.appendEvent(oc.id, "opencode", "turn_complete", { stopReason: "end_turn", usage: { inputTokens: 300, outputTokens: 200, totalTokens: 500 } });
+
+    const tous = computeTokenStats(store, { period: "1h", provider: "all" });
+    assert.equal(tous.byProvider.opencode.totalTokens, 500);
+    assert.equal(tous.byProvider.antigravity.totalTokens, 0);
+    assert.deepEqual(tous.agents.map((a) => a.provider), ["opencode"]);
+    assert.equal(computeTokenStats(store, { period: "1h", provider: "opencode" }).totals.totalTokens, 500);
+    assert.equal(computeTokenStats(store, { period: "1h", provider: "antigravity" }).totals.totalTokens, 0);
+  } finally {
+    store.close();
+  }
+});
+
+test("/api/harnais/token-stats filtre aussi sur OpenCode, sans rendre tous les moteurs", async () => {
+  const store = new Store(":memory:");
+  const manager = new SessionManager(store, { roots: [dir], claudeProjectsDir: null });
+  const token = "jeton-consommation-0123456789abcdef";
+  const app = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token, roots: [dir], webDir: null }, manager, providers: () => [] });
+  try {
+    const res = await app.inject({ url: "/api/harnais/token-stats?provider=opencode", headers: { authorization: "Bearer " + token } });
+    assert.equal(res.json().provider, "opencode");
+  } finally {
+    await app.close();
     store.close();
   }
 });

@@ -396,3 +396,20 @@ test("l'éclair : le message passe devant la file et interrompt le tour, sans se
     store.close();
   }
 });
+
+test("un agent qui parle de quota n'est pas arrêté : son message ne revient pas en file", async () => {
+  const store = new Store(":memory:");
+  const mgr = new SessionManager(store, { roots: [dir], command: faux });
+  try {
+    const s = await mgr.create({ provider: "claude", cwd: dir });
+    const fini = waitFor(mgr, s.id, (e) => e.type === "turn_complete");
+    await mgr.prompt(s.id, "où en est le quota ?"); // le faux agent répète la demande dans sa réponse
+    await fini;
+    await new Promise((r) => setTimeout(r, 150));
+    assert.deepEqual(store.queueState(s.id).items, []);
+    assert.equal(mgr.get(s.id)!.halted, undefined);
+  } finally {
+    await mgr.shutdown();
+    store.close();
+  }
+});

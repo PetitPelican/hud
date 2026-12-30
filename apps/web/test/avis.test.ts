@@ -1,7 +1,10 @@
 // « Valider » et « Retoucher » : l'avis vaut pour la dernière version montrée, et se relit dans le fil.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aJuger, messageAvis, montres, type Montre } from "../src/lib/avis.ts";
+import { aJuger, messageAvis, montres, seqDe, type Montre } from "../src/lib/avis.ts";
+import { reduceAll } from "../src/lib/timeline.ts";
+import { blocAvis, comptesAvis, separerAvis } from "../../../packages/protocol/src/avis.ts";
+import type { NormalizedEvent } from "../../../packages/protocol/src/index.ts";
 import type { Item, Tool } from "../src/lib/timeline.ts";
 
 const cwd = "C:\\Atelier\\Site";
@@ -51,4 +54,31 @@ test("les avis se groupent par réponse", () => {
   const l = lire([user(), montre("a.html"), user("et la suite"), montre("b.html"), montre("c.html")]);
   assert.deepEqual(aJuger(l, l[1]!.reponse).map((m) => m.nom), ["b.html", "c.html"]);
   assert.deepEqual(aJuger(l, l[0]!.reponse).map((m) => m.nom), ["a.html"]);
+});
+
+test("validé sans tour : noté par le service, puis parti, et c'est le fil qui le dit", () => {
+  const items = [user(), montre("a.html", "Accueil"), montre("b.html", "Contact")];
+  const notes = [{ seq: seqDe({ montre: items[1]!.key.replace("p", "e") } as Montre), path: "a.html" }];
+  const fil = items.map((i) => (i.kind === "artifact" ? { ...i, key: i.key.replace("p", "e") } : i));
+  const vu = (plus: Item[] = [], attente: string[] = [], n = notes) => [...montres([...fil, ...plus], attente, cwd, n).values()].map((m) => [m.nom, m.avis, m.note]);
+  assert.deepEqual(vu(), [["Accueil", null, true], ["Contact", null, false]]);
+  assert.deepEqual(aJuger(montres(fil, [], cwd, notes).values(), "u" + Number(items[0]!.key.slice(1))).map((m) => m.nom), ["Accueil", "Contact"], "noté, pas parti : la ligne du bas reste");
+  assert.deepEqual(vu([], ["Validé : « Accueil »"])[0], ["Accueil", "ok", false], "en file : plus rien à annuler");
+  assert.deepEqual(vu([user("Validé : « Accueil »")])[0], ["Accueil", null, true], "un message que l'agent n'a pas pris ne retire pas l'avis noté");
+  const parti: Item = { kind: "avis", key: "e999", text: blocAvis(["Validé : « Accueil »"]) };
+  assert.deepEqual(vu([user("la suite"), parti], [], [])[0], ["Accueil", "ok", false]);
+  assert.deepEqual(vu([parti, ecrit("a.html")], [], [])[0], ["Accueil", null, false]);
+});
+
+test("le fil garde l'état noté et pose la trace sous le message, sans le texte joint dans la bulle", () => {
+  let seq = 0;
+  const e = (type: NormalizedEvent["type"], payload: unknown): NormalizedEvent => ({ seq: ++seq, sessionId: "s", provider: "claude", timestamp: seq, type, payload });
+  const bloc = blocAvis(["Validé : « Accueil »", "Validé : « Contact »"]);
+  const tl = reduceAll([e("artifact", { path: "a.html" }), e("avis", { notes: [{ seq: 1, path: "a.html" }] })]);
+  assert.deepEqual(tl.notes, [{ seq: 1, path: "a.html" }]);
+  const suite = reduceAll([e("user_message", { text: "la suite" }), e("avis", { notes: [] }), e("history", { role: "notice", text: bloc })], tl);
+  assert.deepEqual(suite.notes, []);
+  assert.deepEqual(suite.items.slice(-2).map((i) => [i.kind, "text" in i ? i.text : ""]), [["user", "la suite"], ["avis", bloc]]);
+  assert.equal(comptesAvis(bloc), 2);
+  assert.deepEqual(separerAvis(bloc + "la suite"), { avis: bloc, reste: "la suite" });
 });

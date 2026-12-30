@@ -1,6 +1,7 @@
 // La page Modèles (forme de Designer du 30/12) : les gammes, les filtres communs aux trois vues, les
 // équivalents et la référence de départ. Logique pure, testée telle quelle.
 import type { Choice } from "../../../../packages/protocol/src/index.ts";
+import { comparerVersions, lireVersion } from "../../../../packages/protocol/src/familles.ts";
 import { cleEffort, note, parEffort, parModele } from "./carte-modeles.ts";
 import type { BenchmarkEntry } from "./store.ts";
 
@@ -91,6 +92,9 @@ const nomCommun = (s: string): string =>
     .replace(/-\d{8}$/, "")
     .replace(/[^a-z0-9]/g, "");
 
+/** « Claude Opus 5.5 » et « opencode-go/kimi-k3 » sans la marque ni le chemin, casse gardée. */
+const sansMarque = (s: string): string => s.replace(/\[.*?\]|\(.*?\)/g, "").replace(/^.*\//, "").trim().replace(/^(claude|gemini)[\s-]+/i, "").replace(/-\d{8}$/, "");
+
 export type Defaut = { service: BenchmarkEntry["provider"]; modele: Choice; effort: string | null };
 export type Depart = { entree: BenchmarkEntry; dit: string };
 
@@ -106,6 +110,18 @@ export function depart(entries: BenchmarkEntry[], defaut: Defaut | null): Depart
   const m = defaut.modele;
   const noms = [m.id, m.name, m.description?.split("·")[0]].filter((x): x is string => Boolean(x) && x !== "default").map(nomCommun);
   const trouve = modeles.find(([, l]) => l.some((e) => e.goId === m.id)) ?? modeles.find(([nom, l]) => l[0]!.provider === defaut.service && noms.includes(nomCommun(nom)));
+  if (!trouve) {
+    // Une ancienne version : la page ne montre que la dernière de chaque famille.
+    for (const nom of [m.name, m.description?.split("·")[0], m.id]) {
+      if (!nom) continue;
+      const vieux = lireVersion(sansMarque(nom));
+      if (!vieux.version.length) continue;
+      const neuve = modeles.find(([n, l]) => l[0]!.provider === defaut.service && lireVersion(sansMarque(n)).famille === vieux.famille && comparerVersions(vieux.version, lireVersion(n).version) < 0);
+      if (!neuve) continue;
+      const pareil = defaut.effort === null ? undefined : neuve[1].find((e) => cleEffort(e.effort) === cleEffort(defaut.effort));
+      return { entree: pareil ?? neuve[1].at(-1)!, dit: `Le modèle par défaut (${sansMarque(nom)}) a une version plus récente : la référence est ${sansMarque(neuve[0])}.` };
+    }
+  }
   if (!trouve) return { entree: doue(), dit: `Le modèle par défaut (${m.name}) n'a pas de note : la référence est le plus doué.` };
   const efforts = trouve[1];
   const exact = defaut.effort === null ? undefined : efforts.find((e) => cleEffort(e.effort) === cleEffort(defaut.effort));

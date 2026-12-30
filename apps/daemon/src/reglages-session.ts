@@ -2,20 +2,20 @@
 // l'humain y a choisi à la main.
 import { matchChoice } from "./normalize.ts";
 import { agentKey, detectProfileClass } from "./profiles.ts";
-import { resoudre, type Resolu } from "./reglages.ts";
+import { effortPossible, resoudre, type Resolu } from "./reglages.ts";
 import { chargerReglages } from "./reglages-store.ts";
 import type { SessionRow, Store } from "./store.ts";
 
 /** Le dossier d'agent d'une session : celui d'où part sa copie isolée, sinon le sien. */
 export const dossierDe = (s: Pick<SessionRow, "cwd" | "worktree">): string => s.worktree?.origin ?? s.cwd;
 
-/** Ce qui s'applique à cette conversation ; une conversation sans dossier d'agent ne suit que « Par défaut ». */
+/** Ce qui s'applique à cette conversation, sur son moteur ; sans dossier d'agent, elle ne suit que le moteur. */
 export function reglageDe(store: Store, row: SessionRow): Resolu {
   const r = chargerReglages(store);
-  if (row.kind === "chat") return resoudre(r, null, null);
+  if (row.kind === "chat") return resoudre(r, null, null, row.provider);
   const dossier = dossierDe(row);
   const cle = agentKey(dossier);
-  return resoudre(r, cle, r.agents[cle]?.classe ?? detectProfileClass(row.title, dossier));
+  return resoudre(r, cle, r.agents[cle]?.classe ?? detectProfileClass(row.title, dossier), row.provider);
 }
 
 export type Gestes = {
@@ -30,7 +30,7 @@ export type Gestes = {
 
 /**
  * Donne à l'agent en marche le modèle et l'effort de ses réglages. Ce qu'il avait de lui-même est gardé de côté :
- * le réglage retiré (« Annuler »), il le retrouve. Un modèle d'un autre service attend la conversation suivante.
+ * le réglage retiré (« Annuler »), il le retrouve.
  */
 export async function accorder(id: string, g: Gestes): Promise<void> {
   const { store } = g;
@@ -56,14 +56,14 @@ export async function accorder(id: string, g: Gestes): Promise<void> {
   } else {
     const voulu = v.modele.valeur;
     try {
-      if (voulu && voulu.service === row.provider) {
+      if (voulu) {
         const m = matchChoice(voulu.id, row.models);
         if (m && m !== row.model) {
           const avant = choix.modelAvant ?? row.model;
           await g.modele(m);
           store.poserChoix(id, { modelAvant: avant });
         }
-      } else if (!voulu && choix.modelAvant) {
+      } else if (choix.modelAvant) {
         const m = matchChoice(choix.modelAvant, row.models);
         if (m && m !== row.model) await g.modele(m);
         store.poserChoix(id, { modelAvant: null });
@@ -87,7 +87,7 @@ export async function accorder(id: string, g: Gestes): Promise<void> {
       if (e && e !== o.value) await g.effort(o.id, e);
       if (choix.effortRendre) store.poserChoix(id, { effortRendre: null });
     } else if (voulu) {
-      const e = matchChoice(voulu, o.choices);
+      const e = effortPossible(voulu, o.choices);
       if (e && e !== o.value) {
         const avant = store.choix(id).effortAvant ?? o.value;
         await g.effort(o.id, e);

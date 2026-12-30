@@ -116,6 +116,7 @@ test("la conversation d'avant au fil : les avis de l'app repliés sur une ligne,
   const labels = tl.items.filter((i) => i.kind === "notice").map((i) => noticeLabel(i.tag, i.text));
   assert.deepEqual(labels, ["Avis de l'app sur les sessions liées", "Commande /compact", "Sortie d'une commande", "Avis de l'app · avis"]);
   assert.equal(noticeLabel("command-name", "<command-name>clear</command-name>"), "Commande /clear");
+  assert.equal(noticeLabel("avis-agent", "<avis-agent>Remote Control connected\nContinue ailleurs</avis-agent>"), "Remote Control connected");
   assert.equal(noticeLabel("command-args", "<command-args>x</command-args>"), "Commande");
   assert.equal(noticeLabel("inconnue", ""), "Avis de l'app · inconnue");
   assert.equal(noticeLabel("tour-hors-hud", "<tour-hors-hud>…</tour-hors-hud>"), "Tour hors HUD : session remise au repos");
@@ -184,4 +185,12 @@ test("un agent ne montre qu'un signe à la fois, l'état avant ce qui tourne en 
   assert.equal(signe("idle", [...page!, ...tache!]), "task");
   assert.equal(signe("idle", page), "serve");
   assert.equal(signe("idle", []), null);
+});
+
+test("une compaction écrite deux fois dans un ancien fil se montre une fois ; deux vraies compactions, deux", () => {
+  let seq = 0;
+  const ev = (timestamp: number): NormalizedEvent => ({ seq: ++seq, sessionId: "k", provider: "claude", timestamp, type: "history", payload: { role: "notice", text: "<compaction>Contexte de la session compacté.</compaction>" } });
+  const avis = (...quand: number[]) => reduceAll(quand.map(ev)).items.filter((i) => i.kind === "notice").map((i) => noticeLabel(i.tag, i.text));
+  assert.deepEqual(avis(10_000, 10_110), ["Contexte compacté"]);
+  assert.deepEqual(avis(10_000, 10_110, 200_000, 200_090), ["Contexte compacté", "Contexte compacté"]);
 });

@@ -1,10 +1,12 @@
 // Une animation par famille de gestes, les mêmes que sur iPhone, une seule à la fois : l'invite pour une commande, les
-// lignes pour une lecture, la loupe, le globe pour le web, le logo de HUD pour le reste, l'orbite violette quand seul un
-// programme tourne en fond. Le geste exact se lit en mots. Une page servie ne bouge pas (choix de l'humain, 30/12).
-import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
+// lignes pour une lecture, la loupe, le globe pour le web, l'orbite violette quand seul un programme tourne en fond. Pour
+// le reste : le logo de HUD dans la conversation, trois points dans la liste (choix de l'humain, 30/12). La couleur dit le moteur de l'agent
+// (choix de l'humain, 30/12) ; une tâche de fond et une page servie gardent la leur. Le geste exact se lit en mots. Une page servie ne bouge pas (choix de l'humain, 30/12).
+import type { ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { HudLoader } from "./HudLoader.tsx";
+import { TEINTE } from "./Marque.tsx";
 
-export type Activity = NonNullable<SessionSummary["doing"]> | "task" | "serve";
+export type Activity = NonNullable<SessionSummary["doing"]> | "sous" | "task" | "serve";
 
 export const VERB: Record<Activity, string> = {
   think: "Réfléchit",
@@ -14,6 +16,7 @@ export const VERB: Record<Activity, string> = {
   search: "Cherche",
   edit: "Modifie",
   fetch: "Consulte le web",
+  sous: "Attend ses sous-agents",
   task: "Tâche de fond",
   serve: "Page servie",
 };
@@ -26,16 +29,16 @@ const MERIDIENS = [-90, -60, -30, 0, 30, 60, 90].map((a) => {
 
 const DESSINS = { execute: "commande", read: "lecture", search: "loupe", fetch: "globe" } as const;
 
-function AuTravail({ kind, size, mots, fixe, halo }: { kind: Activity; size: number; mots: string; fixe: boolean; halo: boolean }) {
-  const signe = kind in DESSINS ? DESSINS[kind as keyof typeof DESSINS] : "logo";
+function AuTravail({ kind, moteur, size, mots, fixe, liste }: { kind: Activity; moteur: ProviderId; size: number; mots: string; fixe: boolean; liste: boolean }) {
+  const signe = kind in DESSINS ? DESSINS[kind as keyof typeof DESSINS] : liste ? "points" : "logo";
   // Le globe s'anime dans le dessin lui-même : la règle CSS « sans mouvement » ne l'arrête pas, on le fait ici.
   const tourne = !fixe && !(typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   return (
     <span role="img" aria-label={mots} title={mots} className="inline-flex shrink-0">
       {signe === "logo" ? (
-        <HudLoader size={size} fixe={fixe} halo={halo} />
+        <HudLoader moteur={moteur} size={size} fixe={fixe} />
       ) : (
-        <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden className={`${fixe ? "" : `act-${signe}`} ${signe === "globe" ? "text-live" : "text-signe"}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden className={`${fixe ? "" : `act-${signe}`} ${TEINTE[moteur]}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
           {signe === "commande" && (
             <>
               <path d="M3 5l4.5 4L3 13" />
@@ -43,6 +46,7 @@ function AuTravail({ kind, size, mots, fixe, halo }: { kind: Activity; size: num
             </>
           )}
           {signe === "lecture" && [5, 9, 13].map((y, i) => <path key={y} d={`M3 ${y}H${i === 2 ? 11 : 15}`} />)}
+          {signe === "points" && [3.5, 9, 14.5].map((x) => <circle key={x} cx={x} cy="9" r="1.9" fill="currentColor" stroke="none" />)}
           {signe === "loupe" && (
             <g>
               <circle cx="7.5" cy="7.5" r="4" />
@@ -68,9 +72,9 @@ function AuTravail({ kind, size, mots, fixe, halo }: { kind: Activity; size: num
   );
 }
 
-export function ActivityGlyph({ kind, size = 14, fixe = false, halo = true, suite = "" }: { kind: Activity; size?: number; fixe?: boolean; halo?: boolean; suite?: string }) {
+export function ActivityGlyph({ kind, moteur, size = 14, fixe = false, liste = false, suite = "" }: { kind: Activity; moteur: ProviderId; size?: number; fixe?: boolean; liste?: boolean; suite?: string }) {
   const mots = VERB[kind] + suite;
-  if (kind !== "task" && kind !== "serve") return <AuTravail kind={kind} size={size} mots={mots} fixe={fixe} halo={halo} />;
+  if (kind !== "task" && kind !== "serve") return <AuTravail kind={kind} moteur={moteur} size={size} mots={mots} fixe={fixe} liste={liste} />;
   return (
     <svg width={size} height={size} viewBox="0 0 18 18" role="img" aria-label={mots} className={`shrink-0 ${kind === "task" ? "text-task" : "text-ok"} ${kind === "task" && !fixe ? "act-task" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6">
       <title>{mots}</title>
