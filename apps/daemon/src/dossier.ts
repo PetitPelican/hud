@@ -18,4 +18,7 @@ export function cleDossier(p: string): string {
   return process.platform === "win32" ? abs.toLowerCase() : abs;
 }
 
+/** Clé pour comparer à un chemin écrit par un autre programme, dont la casse n'est pas sûre, sur aucun système. */
+export const cleSansCasse = (p: string): string => cleDossier(p).toLowerCase();
+
 export const memeDossier = (a: string, b: string): boolean => a === b || cleDossier(a) === cleDossier(b);

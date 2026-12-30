@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { cleDossier as cle } from "./dossier.ts";
+import { cleSansCasse as cle } from "./dossier.ts";
 
 const PAQUET = "harnais@atelier";
 

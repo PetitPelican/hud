@@ -1,6 +1,6 @@
 // Réglages › Comptes (forme de Designer, 28/12) : une carte par service, toujours à la même place, connecté ou non.
 // Le bouton nomme le service ; un compte tient sur une ligne : son adresse, son forfait, ses deux jauges, son geste.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import type { AccountState, ProviderId, Usage } from "../../../../packages/protocol/src/index.ts";
 import { cibleConnexion, epuise, estCePoste, jaugesCompte, nomNouveauCompte, plusieursComptes, profilsDe, type JaugeCompte } from "../lib/comptes.ts";
 import { alerteAcces, carteGithub, PAGE_AUTORISATIONS } from "../lib/github.ts";
@@ -159,6 +159,8 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait }: { p: 
 /** Une connexion en cours : la page à ouvrir, le code à comparer ou à coller, et de quoi renoncer. `large` : toute la place de la carte. */
 export function Connexion({ id, s, ajout, onAnnule, large = false }: { id: string; s: AccountState; ajout: boolean; onAnnule: () => void; large?: boolean }) {
   const { profileAccount, activeHostId, remoteHosts } = usePick("profileAccount", "activeHostId", "remoteHosts");
+  // Le premier lancement et l'accueil derrière lui montrent la même connexion : chacune son champ.
+  const champ = useId();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -210,12 +212,12 @@ export function Connexion({ id, s, ajout, onAnnule, large = false }: { id: strin
             if (code.trim()) void valider();
           }}
         >
-          <label className="text-[13px] text-muted" htmlFor={`code-${id}`}>
+          <label className="text-[13px] text-muted" htmlFor={champ}>
             Si elle te donne un code, colle-le ici :
           </label>
           <div className={`mt-1.5 flex gap-2 ${large ? "" : "max-w-[380px]"}`}>
             <input
-              id={`code-${id}`}
+              id={champ}
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="Code donné par la page"

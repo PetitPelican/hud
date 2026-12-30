@@ -1,7 +1,7 @@
 // Les grosses lectures du disque, hors du fil principal. Le service n'en a qu'un : pendant qu'il parcourait les dossiers
 // de l'atelier (1,2 s) ou lançait git (jusqu'à 0,4 s par lancement sous Windows), plus rien ne répondait, ni les
 // messages, ni les autres pages (mesuré le 28/12).
-import { Worker } from "node:worker_threads";
+import { SHARE_ENV, Worker } from "node:worker_threads";
 import type { LECTURES } from "./ailleurs-travail.ts";
 
 type Lectures = typeof LECTURES;
@@ -29,7 +29,9 @@ export class Ailleurs {
 
   private ouvrir(): Worker {
     if (this.fil) return this.fil;
-    const fil = new Worker(new URL("./ailleurs-travail.ts", import.meta.url));
+    // L'environnement est partagé, pas copié : dans une copie, Windows perd sa variable « Path » lue « PATH », et git
+    // devient introuvable (vu sur la machine du CI le 30/12).
+    const fil = new Worker(new URL("./ailleurs-travail.ts", import.meta.url), { env: SHARE_ENV });
     fil.unref(); // il ne retient jamais le service qui s'arrête
     fil.on("message", ({ n, ok, erreur }: { n: number; ok?: unknown; erreur?: string }) => {
       const a = this.attentes.get(n);

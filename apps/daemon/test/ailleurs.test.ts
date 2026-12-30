@@ -37,3 +37,16 @@ test("un fil arrêté en route rend une erreur, et la lecture suivante marche", 
   assert.equal((await a.lire("harnais", [mkdtempSync(join(tmpdir(), "vide-"))])).atelierRoot !== null, true);
   await a.fermer();
 });
+
+test("Windows nomme sa variable « Path » : git se trouve quand même dans le fil à part", { skip: process.platform !== "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ailleurs-"));
+  try {
+    execFileSync(gitDuPoste(), ["init", "-q", "-b", "principale"], { cwd: dir });
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^path$/i.test(k))), Path: process.env.PATH };
+    const code = `import { Ailleurs } from ${JSON.stringify(new URL("../src/ailleurs.ts", import.meta.url).href)};
+      const a = new Ailleurs(); console.log((await a.lire("git", process.argv[1])).branch); await a.fermer();`;
+    assert.equal(execFileSync(process.execPath, ["-e", code, dir], { env, encoding: "utf8" }).trim(), "principale");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

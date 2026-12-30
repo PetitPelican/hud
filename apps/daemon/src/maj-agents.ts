@@ -2,7 +2,7 @@
 // l'écran pour UN dossier ; la session ouverte garde, elle, celle avec laquelle elle a démarré. Ensuite
 // l'humain la redémarre d'un clic. HUD ne redémarre jamais un agent de lui-même.
 import { resolve } from "node:path";
-import { cleDossier as cle } from "./dossier.ts";
+import { cleSansCasse as cle } from "./dossier.ts";
 import { compareVersions, findHarnaisRoot, runHarnais, stripAnsi } from "./harnais.ts";
 import { versionPrise } from "./version-chargee.ts";
 import { SortieMaj, type HarnaisAgentStatus, type MajAgentResult } from "../../../packages/protocol/src/index.ts";

@@ -155,9 +155,10 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
 // Un poste où Claude n'est pas encore connecté. Le téléphone commence, l'ordinateur finit : la connexion est au service.
 test("connecter Claude au premier lancement : le champ du code est sous le service, large, et mène aux deux portes", async () => {
   const neuf = await demarrerHud({ env: { FAKE_AUTH_FILE: join(hud.projets, "..", "pas-connecte") } });
+    // L'écran affiché : la page de derrière, inerte, porte la même ligne quand Claude est le seul service du poste.
   const champ = async (p: Page) => {
-    await attendreElement(p, "le champ du code", "[data-service=claude] form input");
-    const [large, carte, ecart] = await p.lire<[number, number, number]>(`(() => { const s = document.querySelector('[data-service=claude]'), i = s.querySelector('form input').getBoundingClientRect(); return [i.width, s.getBoundingClientRect().width, i.top - s.querySelector('small').getBoundingClientRect().bottom]; })()`);
+    await attendreElement(p, "le champ du code", "[data-premier] [data-service=claude] form input");
+    const [large, carte, ecart] = await p.lire<[number, number, number]>(`(() => { const s = document.querySelector('[data-premier] [data-service=claude]'), i = s.querySelector('form input').getBoundingClientRect(); return [i.width, s.getBoundingClientRect().width, i.top - s.querySelector('small').getBoundingClientRect().bottom]; })()`);
     assert.ok(large >= carte * 0.55, `champ trop étroit : ${large} px dans ${carte}`);
     assert.ok(ecart > 0, "le champ est à côté du nom, pas dessous");
   };

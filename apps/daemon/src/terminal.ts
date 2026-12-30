@@ -3,9 +3,9 @@
 // qui s'en sert : c'est l'humain, depuis l'écran, ou le bouton « Lancer » d'une
 // commande proposée au fil.
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentEnv } from "./config.ts";
 import { sansNotreProtection } from "./programmes.ts";
@@ -54,14 +54,30 @@ const exists = (p: string): boolean => {
   }
 };
 
+/**
+ * Sur Mac, node-pty lance chaque terminal par un petit programme à lui, que npm installe sans le droit de s'exécuter
+ * (« posix_spawnp failed »). L'app construite l'a déjà ; HUD lancé depuis son code le reçoit ici.
+ */
+export function rendExecutable(programme: string): void {
+  if (!existsSync(programme)) return;
+  try {
+    accessSync(programme, constants.X_OK);
+  } catch {
+    chmodSync(programme, 0o755);
+  }
+}
+
 let loaded: PtySpawn | null | undefined;
 /** node-pty, chargé à la première demande : sans lui, le service tourne, seul le terminal manque. */
 function nodePty(): PtySpawn | null {
   if (loaded !== undefined) return loaded;
   try {
-    const m = createRequire(import.meta.url)("node-pty") as { spawn: PtySpawn };
+    const charge = createRequire(import.meta.url);
+    const m = charge("node-pty") as { spawn: PtySpawn };
+    if (process.platform === "darwin") rendExecutable(join(dirname(charge.resolve("node-pty/package.json")), "prebuilds", `darwin-${process.arch}`, "spawn-helper"));
     loaded = m.spawn;
-  } catch {
+  } catch (e) {
+    console.warn("terminal : node-pty ne se charge pas :", e);
     loaded = null;
   }
   return loaded;
