@@ -134,7 +134,7 @@ function SectionLine({ id, name, first, last, onMove }: { id: string; name: stri
           {confirm ? "Supprimer ?" : "×"}
         </button>
       </div>
-      {confirm && <p className="pt-1 text-sm text-muted">Ses sessions retournent dans Récents ; aucune n'est supprimée.</p>}
+      {confirm && <p className="pt-1 text-sm text-muted">Ses sessions en sortent ; aucune n'est supprimée.</p>}
       {error && <p className="pt-1 text-sm text-bad">{error}</p>}
     </div>
   );

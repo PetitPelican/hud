@@ -73,7 +73,7 @@ function Selection({ ids }: { ids: string[] }) {
               className="max-w-[11rem] flex-1"
               options={[
                 ...(section === "mixed" ? [{ value: MIXED, label: "Plusieurs" }] : []),
-                { value: "", label: "Récents" },
+                { value: "", label: "Sans section" },
                 ...sections.map((s) => ({ value: s.id, label: s.name })),
               ]}
             />
@@ -230,7 +230,7 @@ function Reglages({ session, git }: { session: SessionSummary; git: GitState | n
       {!chat && (
         <>
           <Reglage nom="Section">
-            <Select aria-label="Section de la session" value={session.sectionId ?? ""} onChange={(v) => void go({ sectionId: v || null })} size="sm" align="right" className="w-full" options={[{ value: "", label: "Récents" }, ...sections.map((s) => ({ value: s.id, label: s.name }))]} />
+            <Select aria-label="Section de la session" value={session.sectionId ?? ""} onChange={(v) => void go({ sectionId: v || null })} size="sm" align="right" className="w-full" options={[{ value: "", label: "Sans section" }, ...sections.map((s) => ({ value: s.id, label: s.name }))]} />
           </Reglage>
           <Reglage nom="Gérée par" title={session.parentId ? `Ses fins de tour remontent à ${sessions[session.parentId]?.title ?? "sa session mère"}.` : undefined}>
             <Select aria-label="Session qui gère celle-ci" value={session.parentId ?? ""} onChange={(v) => void go({ parentId: v || null })} size="sm" align="right" className="w-full" options={[{ value: "", label: "Personne" }, ...meres.map((s) => ({ value: s.id, label: s.title }))]} />

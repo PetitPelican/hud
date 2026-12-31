@@ -213,7 +213,7 @@ export function RangementMenu({ className = "" }: { className?: string }) {
                 </Box>
               ))}
               <Box on={!r.hidden.includes("recents")} onPick={() => toggleHidden("recents")}>
-                Récents
+                Sans section
               </Box>
             </>
           )}

@@ -477,7 +477,8 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
           );
         })}
         <div className={over === "recents" ? LIT : ""} {...(actif ? zone("recents", DRAG_SESSION, dropSession({ kind: "recents" })) : {})}>
-        {ranged.some((x) => x.rows.length > 0 && montree("s:" + x.sec.id)) && (groupesVus.length > 0 || dragging) && <h2 className={SECTION}>Récents{dragging && groupesVus.length === 0 ? " — lâcher ici pour sortir de la section" : ""}</h2>}
+        {/* Un dossier porte déjà son nom : pas de titre au-dessus. Il n'en faut un qu'à la liste sans groupes, pour ne pas la prendre pour la suite de la section. */}
+        {ranged.some((x) => x.rows.length > 0 && montree("s:" + x.sec.id)) && (groupesVus.length ? groupesVus.some((g) => !g.name) : Boolean(dragging)) && <h2 className={SECTION}>{groupesVus.length ? "Sans section" : "Lâcher ici pour sortir de la section"}</h2>}
         {groupesVus.map((g) => {
           // Sans groupes : une seule liste, sans en-tête.
           if (!g.name) return <section key="tout" className="mb-3">{folded("g:", g.rows)}</section>;
