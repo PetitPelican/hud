@@ -72,6 +72,8 @@ final class TodoModel {
 
     func undo(_ client: HudClient?) {
         guard let gesture = said?.undo else { return }
+        // Le bouton s'efface au toucher : on n'annule pas deux fois le même geste.
+        said?.undo = nil
         queue(client) { [self] in
             let now = try await $0.todoUndo(sessionId, gesture)
             withAnimation(.snappy) { (list, said) = (now, nil) }
@@ -246,7 +248,8 @@ struct TodoSaid: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if said.undo != nil {
                     Button("Annuler") { model.undo(store.client) }.font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentText)
-                        .buttonStyle(.plain).disabled(model.busy)
+                        .buttonStyle(.plain)
+                    // Jamais grisé : sur iPad, l'état grisé restait figé après l'arrivée du bandeau. La file garde l'ordre.
                 }
                 Button("Fermer ce message", systemImage: "xmark") { model.dismiss() }
                     .labelStyle(.iconOnly).font(.footnote).foregroundStyle(Color.muted).buttonStyle(.plain)

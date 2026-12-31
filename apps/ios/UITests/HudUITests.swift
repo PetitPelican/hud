@@ -6,6 +6,8 @@ import XCTest
 @MainActor
 final class HudUITests: XCTestCase {
     private let app = XCUIApplication()
+    /// L'agent du dossier « web » : essai.sh lui donne ce titre, c'est lui qui se lit à l'écran.
+    private let web = "Corrige le total du panier"
 
     override func setUp() async throws { continueAfterFailure = false }
 
@@ -140,7 +142,7 @@ final class HudUITests: XCTestCase {
         shot("03-rangement")
         away()
 
-        onScreen("web").swipeLeft(velocity: .slow)
+        onScreen(web).swipeLeft(velocity: .slow)
         wait(button("Archiver"), "les actions de la ligne balayée")
         shot("04-balayage")
         app.swipeDown() // défiler referme la ligne balayée
@@ -153,7 +155,7 @@ final class HudUITests: XCTestCase {
         tap("Fermer")
 
         // Le fil d'un agent qui travaille, ses menus et ses feuilles.
-        open("web")
+        open(web)
         wait(button("Arrêter"), "le bouton d'arrêt")
         shot("09-fil")
         tap("Plus d'actions")
@@ -239,14 +241,19 @@ final class HudUITests: XCTestCase {
         coller.tap()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN {'Allow Paste', 'Autoriser le collage'}")).firstMatch
         if allow.waitForExistence(timeout: 3) { allow.tap() }
-        let jointe = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Image jointe'")).firstMatch
+        let jointe = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Image jointe'")).firstMatch
         wait(jointe, "l'image collée, jointe")
         shot("03b-saisie")
         jointe.tap()
+        // La vignette s'ouvre en grand : on la referme avant d'écrire.
+        wait(button("Fermer"), "l'image en grand")
+        tap("Fermer")
         field.tap()
         field.typeText("essai depuis le telephone")
         tap("Envoyer")
-        wait(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Bonjour, reçu : essai depuis le telephone")).firstMatch, "la réponse")
+        // L'image part avec le message : l'agent d'essai répond qu'il l'a reçue, avec le texte.
+        wait(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "image(s) reçue(s)")).firstMatch, "la réponse à l'image")
+        wait(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "essai depuis le telephone")).firstMatch, "la réponse")
         field.typeText("/")
         shot("12-commandes")
         back()
@@ -254,7 +261,7 @@ final class HudUITests: XCTestCase {
         // Nouvelle session : on écrit en bas de la liste, elle s'ouvre sur son fil.
         XCTAssertFalse(button("Envoyer").exists, "envoi offert sur une saisie vide")
         bubble("Démarrer une session").tap()
-        wait(button("Manuel"), "les choix de la session, au-dessus de la saisie")
+        wait(button("Manual"), "les choix de la session, au-dessus de la saisie")
         app.typeText("bonjour toi")
         shot("07-nouvelle-session")
         tap("Envoyer")
@@ -559,15 +566,14 @@ final class HudUITests: XCTestCase {
         XCTAssertTrue(starting("tests").waitForNonExistence(timeout: 5), "la section ne se replie pas")
         button("Boutique").tap()
         act("tests", then: "Épingler")
-        wait(button("Épinglés"), "le groupe des épinglés")
+        wait(text("Épinglés"), "le groupe des épinglés")
         act("tests", then: "Désépingler")
-        XCTAssertTrue(button("Épinglés").waitForNonExistence(timeout: 10), "toujours épinglé")
+        XCTAssertTrue(text("Épinglés").waitForNonExistence(timeout: 10), "toujours épinglé")
 
         act("tests", then: "Archiver")
         XCTAssertTrue(starting("tests").waitForNonExistence(timeout: 10), "toujours dans la liste")
-        let archives = starting("Archives")
-        for _ in 0..<5 where !archives.isHittable { app.swipeUp() }
-        archives.tap()
+        // Au-dessus de la barre du bas : dessous, le doigt change d'onglet.
+        onScreen("Archives").tap()
         tap("Reprendre")
         back()
         for _ in 0..<5 where !starting("tests").isHittable { app.swipeDown() }
@@ -584,9 +590,9 @@ final class HudUITests: XCTestCase {
         wait(button("Portfolio"), "le rangement par dossier retrouvé")
 
         // « web » travaille encore : il est en tête. Arrêté et lu, il retourne sous son projet.
-        for _ in 0..<4 where !starting("web").isHittable { app.swipeDown() }
-        XCTAssertLessThan(starting("web").frame.minY, button("Boutique").frame.minY, "un agent au travail n'est pas en tête")
-        open("web")
+        for _ in 0..<4 where !starting(web).isHittable { app.swipeDown() }
+        XCTAssertLessThan(starting(web).frame.minY, button("Boutique").frame.minY, "un agent au travail n'est pas en tête")
+        open(web)
         tap("Arrêter")
         XCTAssertTrue(button("Arrêter").waitForNonExistence(timeout: 10), "il travaille toujours")
         back()
@@ -594,9 +600,9 @@ final class HudUITests: XCTestCase {
         // Une ligne se glisse via « Ranger la liste » (l'appui long hors ce mode ouvre le menu d'actions).
         tap("Rangement")
         tap("Ranger la liste")
-        let bas = starting("web"), haut = starting("tests")
+        let bas = starting("tests"), haut = starting(web)
         for _ in 0..<4 where !bas.isHittable { app.swipeUp() }
-        XCTAssertGreaterThan(bas.frame.minY, haut.frame.minY, "web n'est pas sous tests")
+        XCTAssertGreaterThan(bas.frame.minY, haut.frame.minY, "tests n'est pas sous web")
         shot("91-avant-glisser")
         let handleBas = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width - 28, dy: bas.frame.midY))
         let targetHaut = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width - 28, dy: haut.frame.minY))
@@ -711,6 +717,134 @@ final class HudUITests: XCTestCase {
     }
 
     /// La todo de l'agent, la réponse à sa question et ses deux décisions, depuis le Suivi.
+    /// Deux abonnements : le compte se lit sous le titre et dans la consommation, et se change de là.
+    func testComptes() {
+        launch(connect: true)
+        wait(bubble("Démarrer une session"), "la liste")
+        shot("c1-liste")
+        open("tests")
+        wait(button("Consommation"), "le fil")
+        shot("c2-fil")
+        tap("Consommation")
+        wait(button("Changer"), "de quoi changer de compte", 15)
+        shot("c3-consommation")
+        tap("Changer")
+        let pro = starting("Pro")
+        wait(pro, "l'autre compte au choix")
+        shot("c4-choix")
+        pro.tap()
+        wait(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Passera sur' OR label == 'Compte Claude Pro'")).firstMatch, "le changement dit", 20)
+        shot("c5-change")
+    }
+
+    /// Le travail en parallèle : la pastille, la liste, le détail, puis l'arrêt en deux temps.
+    func testParallele() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        launch(connect: true)
+        open("Le marché")
+        let pill = app.buttons["pastille-parallele"].firstMatch
+        wait(pill, "la pastille au-dessus de la saisie", 20)
+        shot("p1-pastille")
+        pill.tap()
+        let row = starting("Travaille, Étudie le marché")
+        let any = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Étudie le marché'")).firstMatch
+        wait(row.waitForExistence(timeout: 3) ? row : any, "la liste", 15)
+        shot("p2-liste")
+        (row.exists ? row : any).tap()
+        wait(button("Arrêter"), "le détail", 15)
+        shot("p3-detail")
+        tap("Arrêter")
+        wait(button("Confirmer l'arrêt"), "le second temps")
+        shot("p4-confirmer")
+        tap("Confirmer l'arrêt")
+        wait(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Arrêté par toi'")).firstMatch, "l'arrêt dit", 20)
+        shot("p5-arrete")
+    }
+
+    /// Un fichier coché, un commit, puis l'envoi au serveur.
+    func testCommit() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        launch(connect: true)
+        open(web)
+        tap("Plus d'actions")
+        tap("Fichiers modifiés")
+        let box = app.buttons["Prendre panier.js"].firstMatch
+        wait(box, "le fichier à cocher", 15)
+        shot("g1-modifications")
+        box.tap()
+        tap("Commit (1)")
+        wait(text("Faire un commit"), "la feuille", 10)
+        shot("g2-commit")
+        tap("Commit de 1 fichier")
+        let push = button("Pousser (1)")
+        wait(push, "de quoi pousser", 20)
+        shot("g3-a-envoyer")
+        push.tap()
+        wait(button("Pousser 1 commit"), "la feuille d'envoi", 10)
+        shot("g4-pousser")
+        tap("Pousser 1 commit")
+        XCTAssertTrue(push.waitForNonExistence(timeout: 20), "l'envoi n'est pas parti")
+        shot("g5-envoye")
+    }
+
+    /// Entretien : lire, lancer ; Sauvegarde : cocher un agent.
+    func testEntretien() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        launch(connect: true)
+        tap("Atelier")
+        func tile(_ name: String) {
+            let row = starting(name)
+            for _ in 0..<5 where !(row.waitForExistence(timeout: 3) && row.isHittable) { app.swipeUp(velocity: .slow) }
+            row.tap()
+        }
+        tile("Entretien")
+        wait(button("Tout vérifier"), "le cadran", 20)
+        shot("e1-entretien")
+        tap("Tout vérifier")
+        wait(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Dernier passage'")).firstMatch, "le passage", 30)
+        shot("e2-verifie")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tile("Sauvegarde")
+        let agent = starting("Boutique")
+        wait(agent, "les agents", 20)
+        shot("e3-sauvegarde")
+        agent.tap()
+        shot("e4-coche")
+    }
+
+    /// Les réglages par défaut : ouvrir un moteur, régler un rôle, voir un agent.
+    func testReglages() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        launch(connect: true)
+        tap("Atelier")
+        let row = starting("Agents et défauts")
+        for _ in 0..<5 where !(row.waitForExistence(timeout: 3) && row.isHittable) { app.swipeUp(velocity: .slow) }
+        row.tap()
+        wait(button("Réglages par défaut"), "les deux onglets", 20)
+        shot("r1-agents")
+        button("Réglages par défaut").tap()
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            let claude = starting("Claude")
+            wait(claude, "le moteur", 15)
+            claude.tap()
+        }
+        let modele = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Modèle :'")).firstMatch
+        wait(modele, "les cases du moteur", 15)
+        shot("r2-defauts")
+        modele.tap()
+        let grand = app.buttons.matching(NSPredicate(format: "label == 'Grand'")).firstMatch
+        wait(grand, "les modèles", 10)
+        grand.tap()
+        wait(app.buttons["Modèle : Grand"].firstMatch, "le modèle retenu", 15)
+        shot("r3-regle")
+        button("Tes agents").tap()
+        let agent = starting("vitrine")
+        wait(agent.waitForExistence(timeout: 3) ? agent : app.buttons.containing(NSPredicate(format: "label CONTAINS 'Boutique'")).firstMatch, "un agent", 10)
+        (agent.exists ? agent : app.buttons.containing(NSPredicate(format: "label CONTAINS 'Boutique'")).firstMatch).tap()
+        wait(text("Comment il travaille"), "sa fiche", 10)
+        shot("r4-agent")
+    }
+
     func testAFaire() {
         launch(connect: true)
         open("vitrine")
@@ -780,7 +914,8 @@ final class HudUITests: XCTestCase {
         app.typeText("Cinquième tâche\n")
         wait(starting("Cinquième tâche"), "la tâche ajoutée", 15)
         shot("af5b-ajout")
-        app.navigationBars.buttons.firstMatch.tap()
+        // Sur iPad, la première barre est celle de la liste : on vise celle de la page.
+        app.navigationBars["À faire"].buttons.firstMatch.tap()
         wait(starting("Tout voir"), "le Suivi revenu")
     }
 
@@ -998,7 +1133,7 @@ final class HudUITests: XCTestCase {
     func testFile() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["HUD_BUNDLE"] != nil, "service garni par essai.sh")
         launch(connect: true)
-        open("web") // il travaille sans fin : ce qu'on lui écrit attend
+        open(web) // il travaille sans fin : ce qu'on lui écrit attend
         wait(button("Arrêter"), "l'agent au travail")
         bubble("Répondre").tap()
         bubble("Répondre").typeText("et ensuite ?")
@@ -1024,7 +1159,7 @@ final class HudUITests: XCTestCase {
         back()
         marque("En pause", "98-en-pause")
         // Un tour qui plante : « Erreur », pas un travail simplement fini.
-        open("web")
+        open(web)
         tap("Tout vider")
         tap("Vider")
         bubble("Répondre").tap()
@@ -1039,7 +1174,7 @@ final class HudUITests: XCTestCase {
     func testFileImages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["HUD_BUNDLE"] != nil, "service garni par essai.sh")
         launch(connect: true)
-        open("web") // il travaille sans fin : ce qu'on lui écrit attend
+        open(web) // il travaille sans fin : ce qu'on lui écrit attend
         wait(button("Arrêter"), "l'agent au travail")
         bubble("Répondre").tap()
         bubble("Répondre").typeText("regarde cette capture")
@@ -1089,7 +1224,7 @@ final class HudUITests: XCTestCase {
         wait(text("1 / 2"), "les images en grand")
         app.terminate()
         launch(connect: true)
-        open("web")
+        open(web)
         wait(vignette.element(boundBy: 1), "les deux images, redites par le service")
         tap("Modifier ce message")
         button("Retirer l'image").tap()
@@ -1127,7 +1262,7 @@ final class HudUITests: XCTestCase {
 
     /// La ligne de « web » dit ce mot ; lue, elle peut être repartie dans son dossier, plus bas.
     private func marque(_ mot: String, _ photo: String) {
-        let ligne = starting("web")
+        let ligne = starting(web)
         wait(ligne, "la ligne web")
         let dit = expectation(for: NSPredicate(format: "value CONTAINS %@", mot), evaluatedWith: ligne)
         wait(for: [dit], timeout: 10)
@@ -1179,16 +1314,16 @@ final class HudUITests: XCTestCase {
         wait(button("Nouvelle session"), "la liste")
         look("80-liste")
         // « web » travaille encore : arrêté et lu, il retourne sous son projet.
-        open("web")
+        open(web)
         tap("Arrêter")
         XCTAssertTrue(button("Arrêter").waitForNonExistence(timeout: 10), "il travaille toujours")
-        let bas = starting("web"), haut = starting("tests")
+        let bas = starting("tests"), haut = starting(web)
         for _ in 0..<4 where !bas.isHittable { app.swipeUp() }
         bas.press(forDuration: 0.8, thenDragTo: haut, withVelocity: .slow, thenHoldForDuration: 0.4)
         sleep(2)
         look("80b-rangement")
         XCTAssertLessThan(bas.frame.minY, haut.frame.minY, "la ligne glissée n'a pas changé de place à l'iPad")
-        open("web")
+        open(web)
         wait(button("Plus d'actions"), "le fil")
         look("81-fil")
         tap("Consommation")
@@ -1365,7 +1500,8 @@ final class HudUITests: XCTestCase {
 
         settings()
         look("50-reglages")
-        let sujets = ["Comptes", "Agents et défauts", "Profils et contexte", "Services branchés et extensions", "Importer et ranger", "Dépôts Git", "Accès distant", "Apparence", "Système et notifications"]
+        // Les autres réglages vivent dans l'Atelier, parcouru juste après.
+        let sujets = ["Comptes", "Accès distant", "Apparence", "Système et notifications"]
         for (i, sujet) in sujets.enumerated() {
             if !button(sujet).isHittable { app.swipeUp() }
             tap(sujet)
@@ -1376,10 +1512,10 @@ final class HudUITests: XCTestCase {
 
         tap("Atelier")
         look("60-atelier")
-        for (i, page) in ["Agents et mémoire", "Comparatif des modèles", "Outils et savoir-faire", "Gardes et scripts", "Consignes", "Parc et régime", "Veilleur de répétitions", "Mises à jour"].enumerated() {
+        for (i, page) in ["Moteurs, modèles et effort", "Agents et mémoire", "Alléger le contexte", "Profils et contexte", "Consignes", "Gardes", "Savoir-faire et outils", "Agents et défauts", "Services branchés et extensions", "Comparatif des modèles", "Gestes répétés", "Consommation de tokens", "Dépôts Git", "Importer et ranger", "Mises à jour"].enumerated() {
             let tile = starting(page)
             wait(tile, page)
-            for _ in 0..<3 where tile.frame.maxY > app.frame.maxY - 110 { app.swipeUp() }
+            for _ in 0..<6 where tile.frame.maxY > app.frame.maxY - 110 { app.swipeUp() }
             tile.tap()
             look("\(61 + i)-atelier", scroll: true)
             back()
@@ -1389,7 +1525,7 @@ final class HudUITests: XCTestCase {
         tap("Annuler")
 
         tap("Agents")
-        open("web")
+        open(web)
         wait(button("Plus d'actions"), "le fil")
         for (i, entree) in ["Suivi", "Fichiers", "Fichiers modifiés", "Terminal"].enumerated() {
             tap("Plus d'actions")

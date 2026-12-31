@@ -237,6 +237,8 @@ public struct Timeline: Sendable {
     public var queued: [Queued] = []
     public var queuePaused = false
     public var suggestion: String?
+    public var agents: [SubAgent] = []
+    public var commands: [BackCommand] = []
     public var tasks: [AgentTask] = []
     /** La part de la fenêtre de contexte prise, de 0 à 1. */
     public var context: Double?
@@ -377,6 +379,9 @@ public struct Timeline: Sendable {
             } else { push(e, .user(text, attachments: images)) }
             suggestion = nil
             turnStart = e.timestamp
+            if p["from"] == nil { clearSeen() }
+        case "subagent", "subagent_step", "background_command":
+            applyParallel(e)
         case "assistant_text_delta":
             if case .assistant(let t) = items.last?.content { items[items.count - 1].content = .assistant(t + text) }
             else { push(e, .assistant(text)) }

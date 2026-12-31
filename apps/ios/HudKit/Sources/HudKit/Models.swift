@@ -47,6 +47,10 @@ public struct Session: Codable, Identifiable, Sendable, Hashable {
     /** L'agent vit dans un terminal, hors de HUD : on le suit et on lui écrit, ses questions se règlent dans l'app Claude. */
     /// L'abonnement qui paie cet agent.
     public var account: String?
+    public var accountId: String?
+    public var accountNext: AccountNext?
+    /** "choisi" : réglé à part ; "reste" : il garde l'ancien compte. */
+    public var accountFixe: String?
     public var outside: Bool?
     /** Des messages attendent dans sa file, en pause : rien ne partira sans toi. */
     public var queuePaused: Bool?
@@ -184,11 +188,12 @@ public enum ServerMessage: Decodable, Sendable {
     case sessions([Session])
     case session(Session)
     case sections([ListSection])
+    case usageAlert(UsageAlert)
     case ack(clientId: String)
     case failure(message: String, sessionId: String?, clientId: String?)
     case other
 
-    private enum K: String, CodingKey { case type, event, events, sessionId, lastSeq, sessions, session, sections, clientId, message }
+    private enum K: String, CodingKey { case type, event, events, sessionId, lastSeq, sessions, session, sections, clientId, message, alerte }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -199,6 +204,7 @@ public enum ServerMessage: Decodable, Sendable {
         case "sessions": self = .sessions(try c.decode([Session].self, forKey: .sessions))
         case "session": self = .session(try c.decode(Session.self, forKey: .session))
         case "sections": self = .sections(try c.decode([ListSection].self, forKey: .sections))
+        case "alerte_conso": self = .usageAlert(try c.decode(UsageAlert.self, forKey: .alerte))
         case "ack": self = .ack(clientId: try c.decode(String.self, forKey: .clientId))
         case "error": self = .failure(message: try c.decode(String.self, forKey: .message), sessionId: try c.decodeIfPresent(String.self, forKey: .sessionId), clientId: try c.decodeIfPresent(String.self, forKey: .clientId))
         default: self = .other

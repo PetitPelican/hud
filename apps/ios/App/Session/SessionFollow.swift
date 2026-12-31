@@ -49,7 +49,7 @@ struct SessionFollowView: View {
                 if !chat, let harness, harness.shown { harnessSection(harness, session) }
                 plan
                 if chat || todo.list == nil { tasks }
-                subagents
+                ParallelSection(sessionId: sessionId)
                 results
                 pageList
             }
@@ -334,24 +334,6 @@ struct SessionFollowView: View {
         }
     }
 
-    @ViewBuilder private var subagents: some View {
-        let live = log.subagents
-        if !live.isEmpty && session?.working == true {
-            Section(caption: "\(live.count) sous-agent\(live.count > 1 ? "s" : "") au travail") {
-                ForEach(live) { tool in
-                    HStack(spacing: 10) {
-                        Spinner()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(tool.title).lineLimit(2)
-                            if let kind = tool.subagent { Text(kind).font(.footnote).foregroundStyle(Color.muted) }
-                        }
-                    }
-                }
-            }
-            .listRowBackground(Color.clear)
-        }
-    }
-
     @ViewBuilder private var results: some View {
         let all = log.results
         if !all.isEmpty { Section(caption: "Résultats") {
@@ -390,7 +372,7 @@ struct SessionFollowView: View {
                 Text(gitProblem).font(.footnote).foregroundStyle(Color.muted)
                 Button("Réessayer") { Task { await load() } }
             }
-        } else if let git, git.repo, !git.files.isEmpty || git.worktree != nil {
+        } else if let git, git.repo {
             Section {
                 NavigationLink { SessionChangesView(sessionId: sessionId) } label: {
                     HStack(spacing: 8) {

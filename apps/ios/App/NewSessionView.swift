@@ -109,7 +109,7 @@ struct Starter: View {
                             Picker("Autorisation", selection: Binding(get: { picked ?? "default" }, set: { mode = $0 })) {
                                 ForEach(safe) { Text(Labels.mode($0).name).tag($0.id) }
                             }
-                        } label: { pill(safe.first { $0.id == picked ?? "default" }.map { Labels.mode($0).name } ?? "Manuel") }
+                        } label: { pill(safe.first { $0.id == picked ?? "default" }.map { Labels.mode($0).name } ?? "Manual") }
                         .layoutPriority(1)
                     }
                 }

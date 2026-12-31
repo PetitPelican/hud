@@ -44,6 +44,7 @@ struct RootView: View {
             ConnectView()
         } else {
             signedIn
+                .overlay(alignment: .top) { UsageAlerts().animation(.snappy, value: store.usageAlert) }
                 .alert("HUD", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: {

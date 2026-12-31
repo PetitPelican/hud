@@ -1,6 +1,6 @@
 // Valeurs neutres ; les vraies (compte développeur, identifiant) vont dans local.xcconfig, hors de git.
 // La version de HUD, la même partout (package.json) ; la signature pose le numéro de fabrication à la date.
-MARKETING_VERSION = 0.4.35
+MARKETING_VERSION = 0.4.40
 CURRENT_PROJECT_VERSION = 1
 HUD_BUNDLE_ID = org.example.hud
 APS_ENVIRONMENT = development

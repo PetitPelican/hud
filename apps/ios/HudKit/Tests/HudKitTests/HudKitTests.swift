@@ -198,7 +198,7 @@ private func shown(_ blocks: [Block]) -> [String] { blocks.map { "\($0.title): "
     let models = [Named(id: "default", name: "Default", description: "Opus 5.6"), Named(id: "o", name: "Opus 5.6"), Named(id: "h", name: "Haiku 5.5")]
     #expect(Labels.models(models, current: "default").checked == "o")
     #expect(Labels.model(models, current: "default") == "Opus 5.6")
-    #expect(Labels.mode(Named(id: "acceptEdits", name: "Accept Edits")).name == "Modifications acceptées")
+    #expect(Labels.mode(Named(id: "acceptEdits", name: "Accept Edits")).name == "Accept edits")
     #expect(Labels.dangerous("bypassPermissions") && !Labels.dangerous("auto"))
 }
 
@@ -806,4 +806,51 @@ private let todoJSON = #"""
     guard case .tools(let after) = t.items.first?.content else { return }
     #expect(after[1].artifact?.title == "Maquette")
     #expect(t.trimmed.isEmpty)
+}
+
+@Test func leCompteDUnAgentEtSesJauges() throws {
+    let session = try JSONDecoder().decode(Session.self, from: Data(#"{"id":"a","provider":"claude","title":"T","cwd":"/t","status":"idle","updatedAt":1,"lastSeq":0,"account":"Perso","accountId":"claude-default","accountNext":{"id":"claude-pro","nom":"Pro"}}"#.utf8))
+    let profiles = try JSONDecoder().decode([AccountProfile].self, from: Data(#"[{"id":"claude-default","provider":"claude","label":"Compte principal","nom":"Perso"},{"id":"claude-pro","provider":"claude","label":"Pro"}]"#.utf8))
+    #expect(Accounts.seen(session, among: profiles) == SeenAccount(id: "claude-default", name: "Perso", next: "Pro", several: true))
+    #expect(Accounts.seen(session, among: [profiles[0]])?.several == false)
+    let usage = try JSONDecoder().decode(PlanUsage.self, from: Data(#"{"available":true,"limits":[{"name":"Tous les modèles","window":"week","used":65.3,"resetsAt":null},{"name":"Session en cours","window":"session","used":6.6,"resetsAt":null},{"name":"Fable","window":"week","used":90,"resetsAt":null}],"bloque":{"jusqua":null}}"#.utf8))
+    #expect(Accounts.gauges(usage).map(\.name) == ["Session", "Semaine"])
+    #expect(Accounts.gauges(usage).map(\.used) == [7, 65])
+    #expect(Accounts.blocked(usage) == "Bloqué")
+    #expect(Accounts.blocked(nil) == nil)
+    let message = try JSONDecoder().decode(ServerMessage.self, from: Data(#"{"type":"alerte_conso","alerte":{"cle":"k","accountId":"claude-default","compte":"Perso","seuil":70,"utilise":72,"resetsAt":null,"agents":[{"sessionId":null,"titre":"OPS","neufs":1200}]}}"#.utf8))
+    guard case .usageAlert(let alert) = message else { Issue.record("avis non lu"); return }
+    #expect(alert.seuil == 70 && alert.agents.first?.titre == "OPS")
+}
+
+@Test func ceQuiTourneEnParallele() throws {
+    func event(_ seq: Int, _ type: String, _ payload: String) throws -> HudEvent {
+        try JSONDecoder().decode(HudEvent.self, from: Data(#"{"seq":\#(seq),"sessionId":"s","timestamp":1000,"type":"\#(type)","payload":\#(payload)}"#.utf8))
+    }
+    var t = Timeline()
+    t.apply([
+        try event(1, "subagent", #"{"id":"a","title":"Étude","kind":"Explore","state":"running","startedAt":1000}"#),
+        try event(2, "subagent_step", #"{"id":"a","n":0,"toolCallId":"f","title":"Lit offres.html","kind":"read","status":"completed"}"#),
+        try event(3, "background_command", #"{"id":"c","toolCallId":"b","title":"Serveur","command":"npm run dev","state":"running","suivie":false,"startedAt":2000}"#),
+    ])
+    #expect(t.parallel.map(\.says) == ["Lit offres.html", "Commande en arrière-plan"])
+    #expect(t.parallel.map(\.state) == [.working, .unknown])
+    #expect(t.parallel[0].stateLine(now: 181_000, kind: "Explore") == "Au travail depuis 3 min, recherche")
+    t.apply([
+        try event(4, "subagent", #"{"id":"a","title":"Étude","state":"done","startedAt":1000,"endedAt":46000,"result":"**Offre B**"}"#),
+    ])
+    #expect(t.parallel[0].says == "Offre B")
+    #expect(t.agents[0].steps.count == 1)
+    t.apply([try event(5, "user_message", #"{"text":"merci"}"#)])
+    #expect(t.parallel.map(\.name) == ["Serveur"])
+}
+
+@Test func leBandeauDeLaCopie() throws {
+    func banner(_ json: String) throws -> BackupState.Banner { try JSONDecoder().decode(BackupState.self, from: Data(json.utf8)).banner(chosen: 1) }
+    #expect(try banner(#"{"choix":[],"fenetre":"impossible"}"#).button == nil)
+    #expect(try banner(#"{"choix":[],"fenetre":"fermee"}"#).title == "Pas encore de copie")
+    let linked = #""choix":["A"],"fenetre":"fermee","relie":{"depot":{"full_name":"moi/copie"}}"#
+    #expect(try banner("{\(linked)}").title == "Jamais envoyé")
+    let blocked = try banner(#"{\#(linked),"preparation":{"ok":false,"quand":"2026-12-31T01:00:00","preparation":{"bloque":[{"chemin":"atelier/A/x.md","liste":"secret"}]},"error":null}}"#)
+    #expect(blocked.tone == .bad && blocked.detail.hasPrefix("Un secret est dans atelier/A/x.md"))
 }

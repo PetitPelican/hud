@@ -34,6 +34,7 @@ struct ThreadView: View {
     private final class ScrollFlags {
         var stuck = true
         var scrolling = false
+        var top: Int?
     }
     @State private var scroll = ScrollFlags()
     /** La première ligne gardée à l'écran quand on lit plus haut. */
@@ -125,14 +126,17 @@ struct ThreadView: View {
         // La file ou la saisie qui grandit mange le bas : on y reste.
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.bottom } action: { _, _ in if scroll.stuck && !scroll.scrolling { position.scrollTo(id: Int.max, anchor: .bottom) } }
         // La saisie et le clavier couvrent le bas de la zone : ce qu'ils cachent compte dans la distance.
-        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height + $0.contentInsets.bottom - $0.visibleRect.maxY > 240 } action: { _, far in away = far }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height + $0.contentInsets.bottom - $0.visibleRect.maxY > 240 } action: { _, far in retreat(far) }
         .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { visible in
+            scroll.top = visible.min()
             guard missed else { return }
             let found = previous(timeline.items, above: visible.min())
             if found != earlier { earlier = found }
             // Lue : la demande a reparu à l'écran, une fois la réponse arrivée en entier.
             if session?.working != true, timeline.lastSeq >= session?.lastSeq ?? 0,
-               let top = visible.min(), let ask = lastAsk(timeline.items), top <= ask { missed = false }
+               let top = visible.min(), let ask = lastAsk(timeline.items), top <= ask,
+               // À la réouverture, l'ancienne place reste affichée un instant : ça n'est pas avoir lu.
+               !scroll.stuck || visible.contains(entries.last?.id ?? ask) { missed = false }
         }
         // Partir pendant qu'il répond, c'est ne pas voir la réponse.
         .onChange(of: phase) { _, new in if new == .background, session?.working == true { missed = true } }
@@ -183,7 +187,7 @@ struct ThreadView: View {
         // iPhone : le titre suit le « retour » ; iPad : il est au centre.
         .toolbarRole(pad == nil ? .editor : .automatic)
         .toolbar(.hidden, for: .tabBar)
-        .navigationSubtitle(pad == nil ? "" : place(session))
+        .navigationSubtitle(subtitle(session))
         .toolbar {
             if let pad, !pad.docked {
                 ToolbarItem(placement: .topBarLeading) { Button("Liste", systemImage: "sidebar.left") { pad.toggleSidebar() }.fontWeight(.light).foregroundStyle(Color.ink) }
@@ -249,11 +253,30 @@ struct ThreadView: View {
         .onChange(of: plan?.requestId) { _, new in if new != nil { sheet = .plan } else if sheet == .plan { sheet = nil } }
     }
 
+    /// On s'éloigne du bas. Une longue réponse tient en un seul bloc : remonter dedans ne change pas ce qui
+    /// est visible, le message précédent se cherche donc ici.
+    private func retreat(_ far: Bool) {
+        away = far
+        if far, missed { earlier = previous(store.timelines[id]?.items ?? [], above: scroll.top) }
+    }
+
     /// La flèche : tout en bas, d'un toucher.
     private func toBottom() {
         scroll.stuck = true
         first = nil
         withAnimation(.snappy) { position.scrollTo(id: Int.max, anchor: .bottom) }
+    }
+
+    /// Le compte Claude de l'agent, toujours sous son nom quand il en existe plusieurs.
+    private func accountLine(_ session: Session?) -> String {
+        guard let session, let seen = Accounts.seen(session, among: accounts.book?.profiles ?? []), seen.several else { return "" }
+        return seen.next.map { "\(seen.name) → \($0)" } ?? seen.name
+    }
+
+    /// Sous le titre : le dossier à l'iPad, et le compte.
+    private func subtitle(_ session: Session?) -> String {
+        let parts: [String] = [pad == nil ? "" : place(session), accountLine(session)]
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func lastAsk(_ items: [Item]) -> Int? {
@@ -1296,6 +1319,7 @@ private struct ThreadFooter: View {
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
             }
+            if !typing { ParallelPill(sessionId: id).frame(maxWidth: 760).frame(maxWidth: .infinity) }
             // Une question prend la place de la saisie tant qu'on ne la replie pas.
             if let ask = store.openAsk(id), !store.askFolded.contains(ask.requestId) {
                 AskPanel(sessionId: id, ask: ask, typing: typing)

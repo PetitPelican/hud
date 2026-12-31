@@ -173,8 +173,11 @@ public struct PlanUsage: Decodable, Sendable {
     public var limits: [UsageLimit]
     public var checkedAt: Double?
     public var providers: [String: PlanUsage]?
+    public struct Blocked: Decodable, Sendable, Equatable { public var jusqua: Double? }
+    /** La limite a refusé un agent de ce compte. */
+    public var bloque: Blocked?
 
-    private enum K: String, CodingKey { case available, reason, plan, limits, checkedAt, providers }
+    private enum K: String, CodingKey { case available, reason, plan, limits, checkedAt, providers, bloque }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -184,6 +187,7 @@ public struct PlanUsage: Decodable, Sendable {
         limits = c.soft(.limits, [])
         checkedAt = try? c.decodeIfPresent(Double.self, forKey: .checkedAt)
         providers = try? c.decodeIfPresent([String: PlanUsage].self, forKey: .providers)
+        bloque = try? c.decodeIfPresent(Blocked.self, forKey: .bloque)
     }
 
     public func quotaWarning(now: Date = Date()) -> String? { limits.quotaWarning(now: now) }
@@ -322,6 +326,8 @@ public struct AccountProfile: Decodable, Sendable, Identifiable {
     public var provider: String
     public var label: String
     public var agyAccount: String?
+    /** Le nom court donné à ce compte. */
+    public var nom: String?
     public var discovered: Bool?
     public var email: String?
     /// Le compte principal ne se retire pas.

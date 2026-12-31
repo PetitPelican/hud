@@ -19,6 +19,7 @@ demo() {
 }
 # La bascule démarre Antigravity : un faux, pour ne toucher ni au vrai ni à son quota.
 [ "$HUD_UN" != testBascule ] || export COCKPIT_AGENT_ANTIGRAVITY="[\"$(command -v node)\",\"$ROOT/apps/daemon/test/fake-agent.mjs\"]"
+[ "$HUD_UN" != testEntretien ] || { python3 -I paquet.py "$W/demo/paquet"; export HUD_HARNAIS_ROOT="$W/demo/paquet"; }
 demo
 trap 'kill $PID 2>/dev/null || true' EXIT
 # La connexion de l'app échange le jeton contre la sienne ; le garnissage fait de même.
@@ -31,11 +32,23 @@ seed() {
   [ -z "$3" ] || curl -sf -H "$A" -H 'content-type: application/json' -d "{\"title\":\"$3\"}" -X PATCH $B/api/sessions/$id >/dev/null
   curl -sf -H "$A" -H 'content-type: application/json' -d "{\"text\":\"$2\",\"images\":[],\"clientId\":\"seed-$id\"}" $B/api/sessions/$id/prompt >/dev/null
 }
-seed Boutique/web "lent, corrige le total du panier" "Corrige le total du panier"
+# Un second abonnement, pour le seul essai des comptes : la marque ne se montre qu'à partir de deux.
+if [ "$HUD_UN" = testComptes ]; then
+  curl -sf -H "$A" -H 'content-type: application/json' -d '{"provider":"claude","label":"Pro"}' $B/api/account-profiles >/dev/null
+fi
+# « lent » ne finit jamais son tour : le commit, lui, demande un agent au repos.
+WEB="lent, corrige le total du panier"; [ "$HUD_UN" != testCommit ] || WEB="corrige le total du panier"
+seed Boutique/web "$WEB" "Corrige le total du panier"
 # Un vrai dépôt sous « web », avec une modification : les fichiers et les modifications Git ont de quoi lire.
 ( cd "$W/demo/projets/Boutique/web" && git init -q -b main && echo "export const total = (l) => l.reduce((s, x) => s + x.prix, 0);" > panier.js \
   && git add -A && git -c user.name=Essai -c user.email=essai@example.invalid -c commit.gpgsign=false commit -qm Depart \
   && echo "export const total = (l) => l.reduce((s, x) => s + x.prix * x.n, 0);" > panier.js )
+# Un serveur git à côté et une signature, pour le seul essai « Commit et Pousser ».
+if [ "$HUD_UN" = testCommit ]; then
+  git init -q --bare -b main "$W/demo/distant.git"
+  ( cd "$W/demo/projets/Boutique/web" && git config user.name Essai && git config user.email essai@example.invalid && git config commit.gpgsign false \
+    && git remote add origin "$W/demo/distant.git" && git push -q -u origin main )
+fi
 # Deux projets avec leur mémoire : l'Atelier a des agents à montrer.
 for d in Boutique Portfolio; do mkdir -p "$W/demo/projets/$d/brain/fact" "$W/demo/projets/$d/brain/mind"; printf '# Base\n\ncap: vendre sans rupture\n' > "$W/demo/projets/$d/brain/fact/base.md"; done
 printf '## Parcours — Stock\n\n- [x] 1. Besoin\n- [x] 2. Colonne\n- [ ] 3. Essais\n- [ ] 4. Remise\n' > "$W/demo/projets/Boutique/brain/mind/todo.md"
@@ -59,6 +72,13 @@ if [ "$HUD_UN" = testDossier ]; then
   seed Boutique/boulot "bonjour"
   SEC=$(curl -sf -H "$A" -H 'content-type: application/json' -d '{"name":"Boulot"}' $B/api/sections | sed 's/^{"id":"\([^"]*\)".*/\1/')
   curl -sf -H "$A" -H 'content-type: application/json' -d "{\"sectionId\":\"$SEC\"}" -X PATCH $B/api/sessions/$id >/dev/null
+fi
+# Un sous-agent qui dure et une commande de fond suivie, pour le seul essai « En parallèle ».
+if [ "$HUD_UN" = testParallele ]; then
+  seed Portfolio/etude "délègue longue" "Le marché"
+  sleep 2
+  curl -sf -H "$A" -H 'content-type: application/json' -d '{"text":"fond suivi"}' $B/api/sessions/$id/prompt >/dev/null
+  sleep 2
 fi
 # Un message à six photos, pour le seul essai de la mosaïque.
 if [ "$HUD_UN" = testImages ]; then

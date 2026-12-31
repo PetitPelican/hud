@@ -8,15 +8,15 @@ public enum Labels {
     }
 
     static let modes: [String: (name: String, hint: String)] = [
-        "default": ("Manuel", "Demande avant de modifier"),
-        "acceptEdits": ("Modifications acceptées", "Demande pour les commandes"),
-        "accept-edits": ("Modifications acceptées", "Demande pour les commandes"),
-        "plan": ("Plan", "Propose avant de modifier"),
-        "auto": ("Auto", "Une relecture décide"),
-        "dontAsk": ("Refuser le reste", "Refuse ce qui n'est pas permis d'avance"),
-        "dont-ask": ("Refuser le reste", "Refuse ce qui n'est pas permis d'avance"),
-        "bypassPermissions": ("Sans aucune demande", "Exécute tout, même le dangereux"),
-        "bypass-permissions": ("Sans aucune demande", "Exécute tout, même le dangereux"),
+        "default": ("Manual", "Asks before every edit and most commands"),
+        "acceptEdits": ("Accept edits", "Edits project files without asking"),
+        "accept-edits": ("Accept edits", "Edits project files without asking"),
+        "plan": ("Plan", "Explores and proposes a plan before changing anything"),
+        "auto": ("Auto", "Handles low-risk actions, blocks the rest, rarely asks"),
+        "dontAsk": ("Don't ask", "Denies anything not allowed in advance"),
+        "dont-ask": ("Don't ask", "Denies anything not allowed in advance"),
+        "bypassPermissions": ("Bypass permissions", "Runs everything without asking, even dangerous actions"),
+        "bypass-permissions": ("Bypass permissions", "Runs everything without asking, even dangerous actions"),
     ]
 
     public static func mode(_ m: Named) -> (name: String, hint: String?) {

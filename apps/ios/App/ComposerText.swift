@@ -109,6 +109,10 @@ struct ComposerText: UIViewRepresentable {
             hint.isAccessibilityElement = false
             hint.translatesAutoresizingMaskIntoConstraints = false
             addSubview(hint)
+            // Glisser vers le bas sur une saisie courte ferme le clavier ; une saisie longue, elle, défile.
+            let down = UIPanGestureRecognizer(target: self, action: #selector(dragged))
+            down.cancelsTouchesInView = false
+            addGestureRecognizer(down)
             NSLayoutConstraint.activate([
                 hint.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor),
                 hint.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor),
@@ -157,5 +161,10 @@ struct ComposerText: UIViewRepresentable {
         }
 
         @objc private func sendNow() { send() }
+
+        @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+            let move = pan.translation(in: self)
+            if !isScrollEnabled, move.y > 30, move.y > abs(move.x) { resignFirstResponder() }
+        }
     }
 }

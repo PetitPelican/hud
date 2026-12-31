@@ -190,10 +190,10 @@ struct AtelierHome: View {
                 AtelierCommandsView()
             }
 
-            row(symbol: "cpu", title: "Agents et défauts", subtitle: "Préférences et comportement par défaut") {
+            row(symbol: "cpu", title: "Agents et défauts", subtitle: "Réglages par défaut, rôles, agent à part") {
                 EmptyView()
             } destination: {
-                AgentsSettings()
+                AtelierDefaultsView()
             }
 
             row(symbol: "puzzlepiece.extension", title: "Services branchés et extensions", subtitle: "Ce que tes agents peuvent utiliser") {
@@ -212,6 +212,18 @@ struct AtelierHome: View {
         let late = model.overview?.outdated.count
 
         AtelierGroup {
+            row(symbol: "checkmark.seal", title: "Entretien", subtitle: "Santé et vérifications du harnais") {
+                EmptyView()
+            } destination: {
+                AtelierChecksView()
+            }
+
+            row(symbol: "icloud.and.arrow.up", title: "Sauvegarde", subtitle: "Une copie de tes agents sur GitHub") {
+                EmptyView()
+            } destination: {
+                AtelierBackupView()
+            }
+
             row(symbol: "chart.bar", title: "Comparatif des modèles", subtitle: "Qualité et coût des modèles") {
                 if let top {
                     Text(top.model).font(.caption).foregroundStyle(Color.muted).lineLimit(1)

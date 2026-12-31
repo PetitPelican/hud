@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Les rubriques de l'atelier, dans l'ordre de la barre.
 enum AtelierTopic: String, CaseIterable, Identifiable {
-    case commands, hooks, instructions, fleet, repetitions, updates, agents, benchmarks
+    case commands, hooks, instructions, fleet, repetitions, updates, upkeep, backup, agents, benchmarks
     var id: String { rawValue }
 
     var symbol: String {
@@ -16,6 +16,8 @@ enum AtelierTopic: String, CaseIterable, Identifiable {
         case .fleet: "square.grid.2x2"
         case .repetitions: "repeat"
         case .updates: "arrow.triangle.2.circlepath"
+        case .upkeep: "checkmark.seal"
+        case .backup: "icloud.and.arrow.up"
         case .agents: "person.2"
         case .benchmarks: "chart.bar"
         }
@@ -29,6 +31,8 @@ enum AtelierTopic: String, CaseIterable, Identifiable {
         case .fleet: "Parc et régime"
         case .repetitions: "Veilleur de répétitions"
         case .updates: "Mises à jour"
+        case .upkeep: "Entretien"
+        case .backup: "Sauvegarde"
         case .agents: "Agents et mémoire"
         case .benchmarks: "Comparatif des modèles"
         }
@@ -329,9 +333,9 @@ private struct PadSidebar: View {
     private var topics: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(AtelierTopic.allCases.dropFirst(6)) { topic($0) }
+                ForEach(AtelierTopic.allCases.dropFirst(8)) { topic($0) }
                 heading("Outils")
-                ForEach(AtelierTopic.allCases.prefix(6)) { topic($0) }
+                ForEach(AtelierTopic.allCases.prefix(8)) { topic($0) }
                 PadEntry(name: "Créer un agent", symbol: "plus", selected: false) { pad.creating = "agent" }.foregroundStyle(Color.accentText).padding(.top, 10)
             }
             .padding(.horizontal, 10).padding(.top, 6)
@@ -564,6 +568,8 @@ private struct PadCenter: View {
         case .fleet: AtelierFleetView()
         case .repetitions: AtelierRepetitionsView()
         case .updates: AtelierUpdatesView()
+        case .upkeep: AtelierChecksView()
+        case .backup: AtelierBackupView()
         case .agents: AtelierAgentsView()
         case .benchmarks: AtelierBenchmarksView()
         }

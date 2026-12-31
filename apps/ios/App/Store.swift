@@ -40,6 +40,22 @@ final class Store {
     /** Coupé depuis assez longtemps pour le dire. */
     var unreachable = false
     var notice: String?
+    /// Les avis de consommation encore ouverts, le plus haut d'abord.
+    private(set) var usageAlerts: [UsageAlert] = []
+    private var dismissedAlerts = Set(UserDefaults.standard.stringArray(forKey: "avisFermes") ?? [])
+    var usageAlert: UsageAlert? {
+        let now = Date.now.timeIntervalSince1970 * 1000
+        return usageAlerts.filter { !dismissedAlerts.contains($0.cle) && ($0.resetsAt ?? .infinity) > now }.max { $0.seuil < $1.seuil }
+    }
+    func dismissAlert(_ alert: UsageAlert) {
+        // Fermer le plus haut ferme aussi les seuils plus bas du même compte.
+        for a in usageAlerts where a.accountId == alert.accountId && a.seuil <= alert.seuil { dismissedAlerts.insert(a.cle) }
+        UserDefaults.standard.set(Array(dismissedAlerts.suffix(50)), forKey: "avisFermes")
+    }
+    private func add(_ alert: UsageAlert) {
+        usageAlerts.removeAll { $0.cle == alert.cle }
+        usageAlerts.append(alert)
+    }
     /** Où en sont les alertes, dit dans les réglages : jamais par une fenêtre. */
     var alertState = "Pas encore demandées"
     /** Les groupes repliés de la liste. */
@@ -226,6 +242,8 @@ final class Store {
             ws.resume()
             for id in Set([path.last, chatPath.last].compactMap { $0 }) { subscribe(id) }
             Task { await loadProjects() }
+            // Un écran ouvert après coup reçoit les avis encore en cours ; un service d'avant n'en a pas.
+            Task { for alert in (try? await client.usageAlerts()) ?? [] { add(alert) } }
             // Une liaison morte ne le dit pas toujours : on la sonde, et on la coupe si elle reste muette.
             let watch = Task {
                 while !Task.isCancelled {
@@ -283,6 +301,8 @@ final class Store {
         case .session(let s):
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
             changed()
+        case .usageAlert(let alert):
+            add(alert)
         case .sections(let all):
             sections = all
             keep()
@@ -401,6 +421,15 @@ final class Store {
     // Les gestes sur une conversation passent par la même file que les messages : sans réseau ils attendent, dits en
     // clair, et partent dans l'ordre au retour.
     func cancel(_ id: String) { act(id, .init("cancel", turn: timelines[id]?.turnStart), "Arrêter l'agent") }
+    /// Arrêter un seul travail en parallèle : jamais mis en attente, un arrêt tardif viserait autre chose.
+    func cancelSubagent(_ id: String, _ work: String) -> Bool {
+        guard online else {
+            notice = "Le service ne répond pas : l'arrêt n'est pas parti."
+            return false
+        }
+        say(["type": "cancel_subagent", "sessionId": id, "id": work])
+        return true
+    }
     func unqueue(_ id: String, _ queueId: String) { act(id, .init("unqueue", queueId: queueId), "Retirer de la file : \(queuedText(id, queueId))") }
     func queueEdit(_ id: String, _ queueId: String, _ text: String, images: [Picture] = [], drop: [String] = []) {
         act(id, .init("queue_edit", queueId: queueId, text: text, images: images.isEmpty ? nil : images, drop: drop.isEmpty ? nil : drop), "Corriger dans la file : \(text)")

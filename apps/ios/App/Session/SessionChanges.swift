@@ -1,53 +1,48 @@
-// Les modifications git : ce qui a changé, et pour une copie isolée, valider puis pousser.
+// Les modifications git : ce qui a changé, puis faire un commit et pousser.
 import HudKit
 import SwiftUI
 
 struct SessionChangesView: View {
     let sessionId: String
     @Environment(Store.self) private var store
-    @State private var git: SessionGit?
+    @Environment(\.closePanel) private var closePanel
+    @State private var repo: Repo?
     @State private var patches: [SessionGit.Patch] = []
-    @State private var copy: SessionCopy?
-    @State private var closed: Set<Int> = []
-    @State private var message = ""
-    @State private var published: SessionPublished?
-    @State private var pushing = false
+    @State private var choice: [String: Bool] = [:]
+    /// Chaque feuille reçoit ce qu'elle montre à l'ouverture et tient son propre état : sur iPad, une feuille lue
+    /// sur l'écran d'en dessous reste figée sur ses valeurs d'avant.
+    @State private var committing: CommitDraft?
+    @State private var pushing: PushDraft?
+    /// Le message d'un commit refusé se retrouve.
+    @State private var kept = ""
+    @State private var refused: (title: String, why: String)?
     @State private var busy = false
     @State private var problem: String?
     @State private var failure: String?
 
     private var session: Session? { store.session(sessionId) }
-    private var turning: Bool { session?.working == true || session?.waits == true }
+    private var files: [Repo.File] { repo?.fichiers ?? [] }
+    private var picked: [Repo.File] { files.filter { choice[$0.path] ?? $0.ticked } }
+    private var outgoing: Int { repo?.envoi?.total ?? 0 }
+    private var working: Bool { repo?.travail == true }
 
     var body: some View {
         List { Group {
             if let problem {
                 SessionRetry(message: "Impossible de lire l'état du dossier. " + problem) { Task { await load() } }.listRowSeparator(.hidden)
-            } else if let git {
-                if !git.repo {
+            } else if let repo {
+                if !repo.repo {
                     Text("Ce dossier n'est pas un dépôt git : rien à comparer.").foregroundStyle(Color.muted)
                 } else {
-                    Section {
-                        HStack(spacing: 8) {
-                            if let branch = git.branch { Text("Branche \(branch)").lineLimit(1).foregroundStyle(Color.muted) }
-                            Spacer()
-                            Text("+\(git.added)").foregroundStyle(Color.ok).fontWeight(.semibold)
-                            Text("−\(git.removed)").foregroundStyle(Color.bad).fontWeight(.semibold)
-                        }
-                        .font(.subheadline).monospacedDigit()
+                    waiting(repo)
+                    if working { Text("L'agent travaille : commit et envoi attendent la fin de son tour.").font(.footnote).foregroundStyle(Color.accentText) }
+                    if let why = repo.verification { Text("Dernière lecture du serveur impossible : \(why)").font(.footnote).foregroundStyle(Color.muted) }
+                    if let address = repo.copie?.fusion, let url = URL(string: address), url.scheme == "https" {
+                        Link("Ouvrir la demande de fusion", destination: url).foregroundStyle(Color.accentText)
                     }
-                    if let standing = git.worktree, let worktree = session?.worktree { copySection(standing, branch: worktree.branch) }
-                    if patches.isEmpty && git.files.isEmpty { Text("Aucune modification en attente.").foregroundStyle(Color.muted) }
-                    ForEach(patches) { patch in diff(patch, git.files.first { $0.path == patch.path }) }
-                    // Ce que le diff ne porte pas : fichiers neufs, binaires, ou coupés par leur taille.
-                    let others = git.files.filter { f in !patches.contains { $0.path == f.path } }
-                    if !others.isEmpty {
-                        Section(patches.isEmpty ? "Fichiers" : "Sans différences à montrer") {
-                            ForEach(others) { f in
-                                NavigationLink { SessionFileViewer(sessionId: sessionId, path: f.path) } label: { head(f.path, f) }
-                            }
-                        }
-                    }
+                    if files.isEmpty { Text("Aucune modification en attente.").foregroundStyle(Color.muted) }
+                    group("Écrits par cet agent", agent: true)
+                    group("Modifiés par ailleurs", agent: false)
                 }
             } else {
                 Text("Lecture…").foregroundStyle(Color.muted)
@@ -55,99 +50,268 @@ struct SessionChangesView: View {
             }.unruled()
         }
         .listStyle(.plain)
-        .environment(\.defaultMinListRowHeight, 12)
         .scrollContentBackground(.hidden)
         .ground()
-        .navigationTitle("Fichiers modifiés")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Actualiser", systemImage: "arrow.clockwise") { Task { await load() } }.fontWeight(.light).foregroundStyle(Color.ink) } }
-        .refreshable { await load() }
+        .navigationTitle("Modifications")
+        .toolbar {
+            if let branch = repo?.branche {
+                ToolbarItem(placement: .topBarTrailing) { Text(branch).font(.footnote.monospaced()).foregroundStyle(Color.muted).lineLimit(1).fixedSize() }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        .refreshable { await load(check: true) }
         .task(id: session?.status) { await load() }
         .sessionAlert($failure)
-        .confirmationDialog(pushTitle + " ?", isPresented: $pushing, titleVisibility: .visible) {
-            Button("Pousser") { Task { await publish() } }
-            Button("Annuler", role: .cancel) {}
-        } message: {
-            Text("La branche \(session?.worktree?.branch ?? "") part vers le dépôt distant.")
+        .sheet(item: $committing) { draft in
+            CommitSheet(draft: draft) { text in await commit(draft.files, text) }
+        }
+        .sheet(item: $pushing) { draft in
+            PushSheet(repo: draft.repo) { await push(draft.repo) }
         }
     }
 
-    private var pushTitle: String { git?.worktree?.unpushed == nil ? "Pousser la branche et proposer la fusion" : "Pousser la branche" }
-
-    private func copySection(_ standing: SessionGit.Standing, branch: String) -> some View {
-        Section(caption: "Copie isolée \(branch)") {
-            let text = standing.text(base: copy?.base)
-            if !text.isEmpty { Text(text).font(.subheadline).foregroundStyle(Color.muted) }
-            if turning {
-                Text("L'agent travaille encore : valider et pousser attendent la fin du tour.").font(.footnote).foregroundStyle(Color.accentText)
-            }
-            switch standing.step {
-            case .commit:
-                TextField("Ce que ce travail apporte", text: $message, axis: .vertical)
-                Button(busy ? "Validation…" : "Valider") { Task { await commit() } }
-                    .buttonStyle(PrimaryButton())
-                    .disabled(busy || turning || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            case .publish:
-                Button(busy ? "Envoi…" : pushTitle) { pushing = true }.buttonStyle(PrimaryButton()).disabled(busy || turning)
-            case .local:
-                Text("Ce dépôt n'a pas de dépôt distant : la branche reste ici, à fusionner à la main.").font(.footnote).foregroundStyle(Color.muted)
-            case .published, .nothing:
-                EmptyView()
-            }
-            if let published {
-                if let address = published.url, let url = URL(string: address), url.scheme == "https" {
-                    Link("Ouvrir la demande de fusion", destination: url).foregroundStyle(Color.accentText)
-                } else {
-                    Text("La branche est poussée vers \(published.remote). Cet hébergeur n'a pas de page connue : ouvre la demande de fusion chez lui.").font(.footnote)
-                }
+    @ViewBuilder private func waiting(_ repo: Repo) -> some View {
+        if let refused {
+            banner(refused.title, refused.why, tint: Color.bad) {
+                Button("Demander à l'agent") { ask("Sur la branche \(repo.branche ?? "(aucune)"), mon geste git a été refusé : « \(refused.why) ». Règle la cause sans envoi forcé et sans perdre de travail.") }
             }
         }
+        if let late = repo.retard, late > 0 {
+            banner(Labels.pluriel(late, "commit", "commits") + " à récupérer d'abord", "Quelqu'un a envoyé du travail sur \(repo.branche ?? "cette branche")", tint: Color.amber) {
+                Button("Récupérer") { Task { await run("Récupération impossible") { try await $0.repoFetch(sessionId) } } }.disabled(working || busy)
+            }
+        } else if outgoing > 0, let host = repo.distant?.hote {
+            banner(Labels.pluriel(outgoing, "commit", "commits") + " à envoyer", repo.envoi?.base == nil ? "La branche sera créée sur \(host)" : "Pas encore sur \(host)", tint: Color.amber) {
+                Button("Pousser") { openPush() }.disabled(working || busy)
+            }
+        } else if repo.distant == nil, repo.head != nil {
+            Text("Ce dépôt reste sur ce poste : aucun GitHub ou équivalent n'y est relié.").font(.footnote).foregroundStyle(Color.muted)
+        }
+    }
+
+    private func banner(_ title: String, _ detail: String, tint: Color, @ViewBuilder button: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.footnote).foregroundStyle(Color.muted)
+            }
+            Spacer(minLength: 4)
+            button().buttonStyle(.bordered).tint(tint)
+        }
+        .padding(14)
+        .background(tint.opacity(0.12), in: .rect(cornerRadius: 16))
         .listRowSeparator(.hidden)
     }
 
-    private func head(_ path: String, _ file: SessionGit.File?) -> some View {
-        HStack(spacing: 8) {
-            Text(path).font(.footnote.monospaced().weight(.semibold)).lineLimit(1).truncationMode(.head)
-            Spacer(minLength: 4)
-            if let file {
-                Text("+\(file.added)").foregroundStyle(Color.ok)
-                Text("−\(file.removed)").foregroundStyle(Color.bad)
+    @ViewBuilder private func group(_ title: String, agent: Bool) -> some View {
+        let list = files.filter { $0.agent == agent }
+        if !list.isEmpty {
+            Section(caption: title) {
+                ForEach(list) { row($0) }
             }
+            .listRowSeparator(.hidden)
         }
-        .font(.footnote).monospacedDigit()
     }
 
-    /// Une ligne de différence par rangée : la liste ne dessine que ce qu'on voit.
-    /// Les rangées d'un fichier se joignent en un seul bloc arrondi.
-    @ViewBuilder private func diff(_ patch: SessionGit.Patch, _ file: SessionGit.File?) -> some View {
-        let open = !closed.contains(patch.id)
-        // Le premier repère de position n'apprend rien ; les suivants séparent les passages.
-        let lines = Array(patch.lines.drop { $0.hasPrefix("@@") })
-        Section {
-            Button {
-                if open { closed.insert(patch.id) } else { closed.remove(patch.id) }
-            } label: {
-                head(patch.path, file)
-                    .padding(.horizontal, 14).frame(minHeight: 44)
-                    .contentShape(.rect)
+    private func row(_ file: Repo.File) -> some View {
+        let on = choice[file.path] ?? file.ticked
+        let name = SessionFile.baseName(file.path)
+        return HStack(spacing: 12) {
+            Button { choice[file.path] = !on } label: {
+                Image(systemName: on ? "checkmark.square.fill" : "square").font(.title3).foregroundStyle(on ? Color.amber : Color.muted)
+                    .frame(width: 32, height: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .contextMenu {
-                SessionFileActions(sessionId: sessionId, path: patch.path, failure: $failure)
-            }
-            .block(Color.raised, top: true, bottom: !open || lines.isEmpty)
-            if open {
-                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    HStack(alignment: .top, spacing: 10) {
-                        Text(line.hasPrefix("+") ? "+" : line.hasPrefix("-") ? "−" : " ").foregroundStyle(Color.muted)
-                        Text(line.hasPrefix("@@") ? line : String(line.dropFirst()))
-                            .foregroundStyle(line.hasPrefix("@@") ? Color.muted : Color.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(file.etat == "conflit")
+            .accessibilityLabel("Prendre \(name)")
+            .accessibilityAddTraits(on ? .isSelected : [])
+            NavigationLink {
+                if let patch = patches.first(where: { $0.path == file.path }) { PatchView(sessionId: sessionId, patch: patch) }
+                else { SessionFileViewer(sessionId: sessionId, path: file.path) }
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).strikethrough(file.etat == "supprimé").lineLimit(1)
+                        let folder = String(file.path.dropLast(name.count + (file.path.count > name.count ? 1 : 0)))
+                        if !folder.isEmpty { Text(folder).font(.caption).foregroundStyle(Color.muted).lineLimit(1).truncationMode(.head) }
                     }
-                    .font(.system(size: 11, design: .monospaced))
-                    .padding(.horizontal, 14).padding(.vertical, 2)
-                    .block(tint(line), top: false, bottom: index == lines.count - 1)
+                    Spacer(minLength: 4)
+                    if file.secret { Text("secret possible").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentText).padding(.horizontal, 7).padding(.vertical, 3).background(Color.amber.opacity(0.15), in: .capsule) }
+                    else if file.etat != "modifié" { Text(file.etat == "conflit" ? "en conflit" : file.etat).font(.caption).foregroundStyle(Color.muted) }
+                    if let plus = file.plus, plus > 0 { Text("+\(plus)").foregroundStyle(Color.ok) }
+                    if let minus = file.moins, minus > 0 { Text("−\(minus)").foregroundStyle(Color.bad) }
+                }
+                .font(.subheadline).monospacedDigit()
+            }
+        }
+    }
+
+    @ViewBuilder private var bar: some View {
+        if let repo, repo.repo, !files.isEmpty || outgoing > 0 {
+            HStack(spacing: 10) {
+                Button(picked.isEmpty ? "Commit" : "Commit (\(picked.count))") {
+                    committing = CommitDraft(files: picked.map(\.path), branch: repo.branche ?? "", message: kept.isEmpty ? SessionGit.commitHint(session?.title ?? "") : kept)
+                }
+                .buttonStyle(PrimaryButton())
+                .disabled(picked.isEmpty || working || busy || repo.blocked != nil)
+                if outgoing > 0, (repo.retard ?? 0) == 0, repo.distant != nil {
+                    Button("Pousser (\(outgoing))") { openPush() }.buttonStyle(SecondaryButton()).disabled(working || busy)
                 }
             }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.bar)
+        }
+    }
+
+    /// Ce qui va partir est figé à l'ouverture.
+    private func openPush() {
+        if let repo { pushing = PushDraft(repo: repo) }
+    }
+
+    private func ask(_ text: String) {
+        let draft = store.drafts[sessionId] ?? ""
+        store.drafts[sessionId] = draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + text
+        closePanel?()
+    }
+
+    private func load(check: Bool = false) async {
+        guard let client = store.client else { return }
+        if check { try? await client.repoCheck(sessionId) }
+        do {
+            repo = try await client.repo(sessionId)
+            problem = nil
+        } catch {
+            if !Task.isCancelled { problem = sessionSay(error) }
+        }
+        patches = SessionGit.split((try? await client.sessionGit(sessionId))?.diff ?? "")
+    }
+
+    /// Un geste : un seul à la fois, son refus gardé à l'écran, puis le dépôt relu.
+    @discardableResult private func run(_ title: String, _ gesture: (HudClient) async throws -> Void) async -> Bool {
+        guard let client = store.client, !busy else { return false }
+        busy = true
+        defer { busy = false }
+        refused = nil
+        var done = false
+        do {
+            try await gesture(client)
+            done = true
+        } catch { refused = (title, sessionSay(error)) }
+        await load()
+        return done
+    }
+
+    private func commit(_ paths: [String], _ text: String) async {
+        kept = text
+        if await run("Commit refusé", { try await $0.repoCommit(sessionId, message: text, files: paths) }) { (kept, choice) = ("", [:]) }
+        committing = nil
+    }
+
+    private func push(_ seen: Repo) async {
+        guard let shown = seen.shown else { return }
+        await run("L'envoi n'est pas parti") { try await $0.repoPush(sessionId, shown: shown) }
+        pushing = nil
+    }
+}
+
+private struct CommitDraft: Identifiable {
+    let id = UUID()
+    var files: [String]
+    var branch: String
+    var message: String
+}
+
+private struct PushDraft: Identifiable {
+    let id = UUID()
+    var repo: Repo
+}
+
+private struct CommitSheet: View {
+    let draft: CommitDraft
+    let send: (String) async -> Void
+    @State private var message: String
+    @State private var busy = false
+
+    init(draft: CommitDraft, send: @escaping (String) async -> Void) {
+        (self.draft, self.send) = (draft, send)
+        _message = State(initialValue: draft.message)
+    }
+
+    var body: some View {
+        let count = draft.files.count
+        CompactSheet(title: "Faire un commit", horizontalPadding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("Ce que ce travail apporte", text: $message, axis: .vertical).lineLimit(2...5)
+                    .padding(12).background(Color.raised, in: .rect(cornerRadius: 14))
+                Text("\(Labels.pluriel(count, "fichier coché", "fichiers cochés")) sur \(draft.branch) · rien ne quitte le Mac.").font(.footnote).foregroundStyle(Color.muted)
+                Button(busy ? "Commit…" : "Commit de \(Labels.pluriel(count, "fichier", "fichiers"))") {
+                    busy = true
+                    Task { await send(message.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                }
+                .buttonStyle(PrimaryButton())
+                .disabled(busy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+}
+
+private struct PushSheet: View {
+    let repo: Repo
+    let send: () async -> Void
+    @State private var busy = false
+
+    var body: some View {
+        let commits = repo.envoi?.commits ?? [], count = repo.envoi?.total ?? 0, listed = min(6, commits.count)
+        CompactSheet(title: "Pousser sur \(repo.distant?.hote ?? "le serveur")", horizontalPadding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Branche \(repo.branche ?? "")" + (repo.principale == true ? " : c'est la branche principale." : "")).font(.footnote).foregroundStyle(Color.muted)
+                ForEach(commits.prefix(6)) { Text($0.sujet).font(.subheadline).lineLimit(1) }
+                if count > listed { Text("et \(count - listed) autres").font(.footnote).foregroundStyle(Color.muted) }
+                Button(busy ? "Envoi…" : "Pousser \(Labels.pluriel(count, "commit", "commits"))") {
+                    busy = true
+                    Task { await send() }
+                }
+                .buttonStyle(PrimaryButton())
+                .disabled(busy || count == 0)
+            }
+        }
+    }
+}
+
+/// Les différences d'un seul fichier.
+private struct PatchView: View {
+    let sessionId: String
+    let patch: SessionGit.Patch
+    @State private var failure: String?
+
+    var body: some View {
+        List { diff.unruled() }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 12)
+            .scrollContentBackground(.hidden)
+            .ground()
+            .navigationTitle(SessionFile.baseName(patch.path))
+            .navigationBarTitleDisplayMode(.inline)
+            .sessionAlert($failure)
+    }
+
+    @ViewBuilder private var diff: some View {
+        // Le premier repère de position n'apprend rien ; les suivants séparent les passages.
+        let lines = Array(patch.lines.drop { $0.hasPrefix("@@") })
+        Text(patch.path).font(.footnote.monospaced().weight(.semibold))
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contextMenu { SessionFileActions(sessionId: sessionId, path: patch.path, failure: $failure) }
+            .block(Color.raised, top: true, bottom: lines.isEmpty)
+        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+            HStack(alignment: .top, spacing: 10) {
+                Text(line.hasPrefix("+") ? "+" : line.hasPrefix("-") ? "−" : " ").foregroundStyle(Color.muted)
+                Text(line.hasPrefix("@@") ? line : String(line.dropFirst()))
+                    .foregroundStyle(line.hasPrefix("@@") ? Color.muted : Color.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.system(size: 11, design: .monospaced))
+            .padding(.horizontal, 14).padding(.vertical, 2)
+            .block(tint(line), top: false, bottom: index == lines.count - 1)
         }
     }
 
@@ -155,42 +319,6 @@ struct SessionChangesView: View {
         if line.hasPrefix("+") { return Color.add }
         if line.hasPrefix("-") { return Color.del }
         return Color.raised.opacity(0.5)
-    }
-
-    private func load() async {
-        guard let client = store.client else { return }
-        do {
-            let state = try await client.sessionGit(sessionId)
-            patches = SessionGit.split(state.diff)
-            git = state
-            problem = nil
-            if message.isEmpty, state.worktree?.step == .commit { message = SessionGit.commitHint(session?.title ?? "") }
-        } catch {
-            if !Task.isCancelled { problem = sessionSay(error) }
-        }
-        if session?.worktree != nil { copy = (try? await client.sessionCopy(sessionId)) ?? copy }
-    }
-
-    private func commit() async {
-        guard let client = store.client else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            try await client.sessionCommit(sessionId, message: message.trimmingCharacters(in: .whitespacesAndNewlines))
-            message = ""
-            published = nil
-            await load()
-        } catch { failure = sessionSay(error) }
-    }
-
-    private func publish() async {
-        guard let client = store.client else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            published = try await client.sessionPublish(sessionId)
-            await load()
-        } catch { failure = sessionSay(error) }
     }
 }
 

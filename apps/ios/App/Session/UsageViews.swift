@@ -196,8 +196,11 @@ struct SessionUsageView: View {
     var body: some View {
         let session = store.session(sessionId)
         let shownUsage = usage ?? seed ?? accounts.cachedUsage(for: session)
-        let shownAccount = account ?? accounts.profile(for: session).map { accounts.name(of: $0) }
+        // Le bloc du compte le dit déjà, quand le service le donne : un seul nom à l'écran.
+        let named = session.flatMap { Accounts.seen($0, among: accounts.book?.profiles ?? []) } != nil
+        let shownAccount = named ? nil : account ?? accounts.profile(for: session).map { accounts.name(of: $0) }
         VStack(alignment: .leading, spacing: compact ? 12 : 18) {
+            SessionAccountBlock(sessionId: sessionId)
             if compact {
                 HStack(spacing: 6) {
                     AgentLogo(provider: provider, size: 13)
@@ -235,6 +238,11 @@ struct SessionUsageView: View {
         }
         .padding(compact ? 0 : 22)
         .task { await load() }
+        // Compte changé : les jauges de l'ancien ne restent pas sous le nom du nouveau.
+        .onChange(of: session?.accountId) { _, _ in
+            usage = nil
+            Task { await load(fresh: true) }
+        }
         .onChange(of: refreshTick) { _, _ in Task { await load(fresh: true) } }
         .onChange(of: reading) { _, new in externalReading?.wrappedValue = new }
         .task(id: session?.status) {

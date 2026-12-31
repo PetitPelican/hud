@@ -46,7 +46,7 @@ struct SessionSettingsView: View {
         .task { await load() }
         .sessionAlert($failure)
         .confirmationDialog("Laisser cet agent tout faire sans demander ?", isPresented: Binding(get: { dangerous != nil }, set: { if !$0 { dangerous = nil } }), titleVisibility: .visible, presenting: dangerous) { m in
-            Button("Sans aucune demande", role: .destructive) { store.setMode(sessionId, m.id) }
+            Button("Bypass permissions", role: .destructive) { store.setMode(sessionId, m.id) }
             Button("Annuler", role: .cancel) {}
         }
         .confirmationDialog("Basculer vers \(moving?.name ?? "") ?", isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }), titleVisibility: .visible, presenting: moving) { p in

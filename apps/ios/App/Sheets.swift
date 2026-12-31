@@ -95,6 +95,8 @@ struct CompactSheet<Leading: View, Trailing: View, Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .frame(maxWidth: sizeClass == .regular ? 376 : .infinity, alignment: .top)
+        // Sur iPad la feuille prend la hauteur idéale du contenu : sans elle, le bas d'une feuille à champ est rogné.
+        .frame(idealHeight: measuredHeight)
         .background(Color.ground)
         .presentationDetents(detents)
         .presentationDragIndicator(sizeClass == .regular ? .hidden : .visible)

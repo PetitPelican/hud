@@ -66,6 +66,8 @@ final class AccountsModel {
     func profile(for session: Session?) -> AccountProfile? {
         guard let session, let book else { return nil }
         let same = book.profiles.filter { $0.provider == session.provider }
+        // Le compte où il tourne vraiment, dit par le service.
+        if let found = same.first(where: { $0.id == session.accountId }) { return found }
         if let acc = session.account, !acc.isEmpty {
             if let found = same.first(where: { $0.id == acc || $0.label == acc || $0.shortLabel == acc || name(of: $0) == acc }) {
                 return found
@@ -105,6 +107,7 @@ final class AccountsModel {
 
     /// Le nom d'un compte : « Compte principal » ne dit pas lequel, son adresse si.
     func name(of profile: AccountProfile) -> String {
+        if let nom = profile.nom, !nom.isEmpty { return nom }
         guard profile.isMain, profile.label == "Compte principal", let email = email(of: profile) else { return profile.shortLabel }
         let house = email.split(separator: "@").last.map(String.init) ?? ""
         return ["gmail.com", "googlemail.com", "icloud.com", "me.com", "outlook.com", "hotmail.com", "hotmail.fr", "yahoo.com", "yahoo.fr", "proton.me", "free.fr", "orange.fr"].contains(house.lowercased()) ? "Perso" : email

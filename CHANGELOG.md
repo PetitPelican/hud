@@ -3,6 +3,32 @@
 Un seul numéro pour tout HUD : iPhone, iPad, écran web, app Mac et service. Chaque livraison en prend un nouveau.
 Le numéro se lit dans les réglages ; celui du service ne change qu'à sa relance.
 
+## 0.4.40 — 31/12/2026
+
+- iPhone et iPad : glisser vers le bas sur une saisie courte ferme le clavier.
+- iPhone et iPad : « Message précédent » revient après une longue réponse lue de ton absence.
+
+## 0.4.39 — 31/12/2026
+
+- iPhone et iPad : « Agents et défauts » dans l'Atelier, avec les réglages par moteur et par rôle, et un agent réglé à part.
+
+## 0.4.38 — 31/12/2026
+
+- iPhone et iPad : « Entretien » dans l'Atelier, avec les vérifications du harnais, les lancer et envoyer un écart à un agent.
+- iPhone et iPad : « Sauvegarde » dans l'Atelier, avec ce qui part, les agents à cocher et l'état du dernier envoi.
+
+## 0.4.37 — 31/12/2026
+
+- iPhone et iPad : « En parallèle » montre les sous-agents et les commandes en arrière-plan, leur détail, et arrête l'un d'eux en deux temps.
+- iPhone et iPad : depuis les fichiers modifiés, cocher, faire un commit, pousser ou récupérer.
+
+## 0.4.36 — 31/12/2026
+
+- iPhone et iPad : le compte Claude de chaque agent se lit sous son nom et dans la liste, et se change depuis la consommation.
+- iPhone et iPad : un avis à 70 % puis 90 % de la limite de 5 h d'un compte, avec les agents qui consomment le plus.
+- iPhone et iPad : les modes d'autorisation portent les mêmes noms qu'ailleurs, en anglais.
+- iPad : « Annuler » dans « À faire » ne reste plus grisé.
+
 ## 0.4.35 — 30/12/2026
 
 - iPhone et iPad : « À faire » dans le Suivi. La liste de l'agent se lit, se coche, se réordonne au doigt et se complète ; « Faire maintenant » lui confie une tâche, et chaque geste s'annule. Sa page montre aussi les finies, à archiver, et celles en sommeil, à reprendre.
