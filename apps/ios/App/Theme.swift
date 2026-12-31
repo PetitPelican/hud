@@ -99,12 +99,12 @@ enum LogoChoice: String, CaseIterable {
     var image: String { self == .contour ? "Logo" : "LogoInline" }
     var tile: String { self == .contour ? "TuileContour" : "TuileInline" }
     /// `nil` : l'icône d'origine.
-    var icon: String? { self == .contour ? nil : "AppIconInline" }
+    var icon: String? { self == .contour ? "AppIconContour" : nil }
 }
 
 struct LogoView: View {
     var width: CGFloat = 140
-    @AppStorage(LogoChoice.key) private var choice = LogoChoice.contour
+    @AppStorage(LogoChoice.key) private var choice = LogoChoice.inline
     var body: some View { Image(choice.image).resizable().scaledToFit().frame(width: width).accessibilityLabel("HUD") }
 }
 

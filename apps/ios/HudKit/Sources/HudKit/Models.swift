@@ -19,6 +19,17 @@ public enum JSONValue: Decodable, Sendable, Equatable {
     public var number: Double? { if case .number(let n) = self { return n }; return nil }
     public var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
     public var array: [JSONValue] { if case .array(let a) = self { return a }; return [] }
+    /// Pour renvoyer au service ce qu'il a donné (« Annuler »).
+    public var plain: Any {
+        switch self {
+        case .null: NSNull()
+        case .bool(let b): b
+        case .number(let n): n == n.rounded() && abs(n) < 1e15 ? Int(n) as Any : n
+        case .string(let s): s
+        case .array(let a): a.map(\.plain)
+        case .object(let o): o.mapValues(\.plain)
+        }
+    }
 }
 
 public struct Session: Codable, Identifiable, Sendable, Hashable {

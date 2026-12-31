@@ -26,7 +26,7 @@ enum Density: String {
 struct AppearanceSettings: View {
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage(Density.key) private var density = Density.normal
-    @AppStorage(LogoChoice.key) private var logo = LogoChoice.contour
+    @AppStorage(LogoChoice.key) private var logo = LogoChoice.inline
     @AppStorage(Greeting.key) private var name = ""
 
     var body: some View {

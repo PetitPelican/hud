@@ -383,8 +383,11 @@ struct SessionLine: View {
                 VStack(alignment: .leading, spacing: pad == nil ? 3 : 1) {
                     Text(row.label).fontWeight(pad == nil ? .medium : .regular).lineLimit(1)
                     // À l'iPhone, une ligne dit toujours où l'agent en est ; à l'iPad, le fil est à côté.
-                    if let detail = pad == nil ? store.detail(row) : row.detail { Text(detail).font(.footnote).foregroundStyle(Color.muted).lineLimit(1) }
-                    AccountMark(session: s)
+                    // Le compte devant, la phrase à sa suite, sur la même ligne.
+                    HStack(spacing: 6) {
+                        AccountMark(session: s).fixedSize()
+                        if let detail = pad == nil ? store.detail(row) : row.detail { Text(detail).font(.footnote).foregroundStyle(Color.muted).lineLimit(1) }
+                    }
                 }
                 Spacer()
                 // À l'iPad, l'anneau est en tête de ligne.

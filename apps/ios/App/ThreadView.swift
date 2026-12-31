@@ -4,7 +4,7 @@ import ImageIO
 import SwiftUI
 
 enum ThreadSheet: String, Identifiable {
-    case model, mode, usage, plan
+    case model, mode, usage, plan, agent
     var id: String { rawValue }
 }
 
@@ -211,6 +211,7 @@ struct ThreadView: View {
                         .foregroundStyle(pad.panel == nil ? Color.ink : .amber)
                     Menu("Plus d'actions", systemImage: "ellipsis") {
                         SessionPanelMenu(sessionId: id, panel: opened)
+                        if session?.kind != "chat" { Button("Réglages de l'agent", systemImage: "slider.horizontal.3") { sheet = .agent } }
                         Button("Renommer", systemImage: "pencil") { rename() }
                         Button("Archiver", systemImage: "archivebox") { archive() }
                         Menu("Plus", systemImage: "ellipsis.circle") {
@@ -231,6 +232,8 @@ struct ThreadView: View {
             switch which {
             case .model: ModelSheet(sessionId: id)
             case .mode: ModeSheet(sessionId: id)
+            case .agent:
+                if let s = store.session(id) { AgentSettingsSheet(path: s.worktree?.origin ?? s.cwd) }
             case .usage:
                 SessionUsageSheet(sessionId: id, context: timeline.context, seed: quota ?? accounts.cachedUsage(for: store.session(id)))
             case .plan:
@@ -359,6 +362,7 @@ struct ThreadView: View {
             ]
         }
         var sessionItems = [PopItem(title: "Réglages de la session") { panel = .settings }]
+        if session?.kind != "chat" { sessionItems.append(PopItem(title: "Réglages de l'agent") { sheet = .agent }) }
         if session?.provider == "claude" {
             sessionItems.append(PopItem(title: "Accès à distance (Claude)") { panel = .remote })
         }

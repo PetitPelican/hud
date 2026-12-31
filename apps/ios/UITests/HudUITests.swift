@@ -843,6 +843,30 @@ final class HudUITests: XCTestCase {
         (agent.exists ? agent : app.buttons.containing(NSPredicate(format: "label CONTAINS 'Boutique'")).firstMatch).tap()
         wait(text("Comment il travaille"), "sa fiche", 10)
         shot("r4-agent")
+        // Plusieurs d'un coup, puis « Annuler ».
+        app.navigationBars.buttons.firstMatch.tap()
+        wait(button("Changer plusieurs agents"), "le changement groupé", 10)
+        button("Changer plusieurs agents").tap()
+        button("Tous").tap()
+        app.buttons["Modèle pour les agents choisis"].firstMatch.tap()
+        let petit = app.buttons.matching(NSPredicate(format: "label == 'Petit'")).firstMatch
+        wait(petit, "les modèles du lot", 10)
+        petit.tap()
+        shot("r5-lot")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appliquer à'")).firstMatch.tap()
+        wait(button("Annuler"), "le lot appliqué, avec « Annuler »", 20)
+        shot("r6-lot-fait")
+        button("Annuler").tap()
+        XCTAssertTrue(button("Annuler").waitForNonExistence(timeout: 20), "« Annuler » reste après l'annulation")
+        // Les mêmes réglages, depuis la conversation.
+        app.terminate()
+        launch(connect: true)
+        open("tests")
+        tap("Plus d'actions")
+        tap("Session")
+        tap("Réglages de l'agent")
+        wait(text("Comment il travaille"), "les réglages depuis la conversation", 20)
+        shot("r7-depuis-le-fil")
     }
 
     func testAFaire() {

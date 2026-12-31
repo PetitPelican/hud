@@ -3,6 +3,21 @@
 Un seul numéro pour tout HUD : iPhone, iPad, écran web, app Mac et service. Chaque livraison en prend un nouveau.
 Le numéro se lit dans les réglages ; celui du service ne change qu'à sa relance.
 
+## 0.4.43 — 31/12/2026
+
+- iPhone et iPad : changer plusieurs agents d'un coup (modèle, effort, sous-agents), avec « Annuler ».
+- iPhone et iPad : « Réglages de l'agent » depuis le menu de sa conversation.
+- iPhone et iPad : renommer un compte.
+
+## 0.4.42 — 31/12/2026
+
+- iPhone et iPad : le compte est sur la même ligne que la phrase de l'agent, devant elle.
+- iPhone et iPad : la durée d'un travail en parallèle ne se coupe plus sur trois lignes.
+
+## 0.4.41 — 31/12/2026
+
+- iPhone et iPad : le logo Inline devient l'icône d'origine, sur fond clair ou sombre selon le réglage du téléphone. Contour reste au choix.
+
 ## 0.4.40 — 31/12/2026
 
 - iPhone et iPad : glisser vers le bas sur une saisie courte ferme le clavier.

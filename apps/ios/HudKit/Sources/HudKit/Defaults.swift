@@ -9,6 +9,11 @@ extension HudClient {
         try JSONDecoder().decode(JSONValue.self, from: await data(request("api/reglages/moteurs", method: "PUT", body: patch)))
     }
 
+    /// Le même changement sur plusieurs agents ; rend l'état, ce qui a été écarté et de quoi annuler.
+    public func changeSeveral(_ body: Data) async throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: await data(request("api/reglages/lot", method: "POST", body: body)))
+    }
+
     /// Les conversations qui gardent leur propre modèle ou effort reprennent les réglages.
     public func followDefaults() async throws { try await send("api/reglages/suivre", json: [String: String]()) }
 }

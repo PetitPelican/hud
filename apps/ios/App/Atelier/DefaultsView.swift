@@ -77,7 +77,11 @@ private struct Catalogue {
         return list.compactMap { c in c["id"]?.string.flatMap { seen.insert($0).inserted ? ($0, c["name"]?.string ?? $0) : nil } }
     }
     func authorizations(_ engine: String) -> [(String, String)] {
-        (state["catalogue"]?[engine]?["autorisations"]?.array ?? []).compactMap(\.string).map { ($0, permissions[$0] ?? $0) }
+        (state["catalogue"]?[engine]?["autorisations"]?.array ?? []).compactMap(\.string).map { mode in
+            // OpenCode n'en a que deux, sous ses propres mots.
+            if engine == "opencode", let name = ["default": "Ask", "bypassPermissions": "Allow all"][mode] { return (mode, name) }
+            return (mode, permissions[mode] ?? mode)
+        }
     }
     func open(_ engine: String, _ field: String) -> Bool { state["catalogue"]?[engine]?["sousAgents"]?[field]?.bool ?? true }
     func modelName(_ engine: String, _ id: String) -> String { models(engine).first { $0.0 == id }?.1 ?? id }
@@ -184,6 +188,9 @@ private struct Catalogue {
     var state: JSONValue?
     var failure: String?
     var busy = false
+    /// Ce qui vient de se faire, et de quoi le défaire.
+    var done: String?
+    var undo: JSONValue?
 
     func load(_ client: HudClient?) async {
         guard let client else { return }
@@ -195,8 +202,36 @@ private struct Catalogue {
         guard let client, !busy, let body = try? JSONSerialization.data(withJSONObject: patch) else { return }
         busy = true
         defer { busy = false }
-        do { state = try await client.changeDefaults(body) }
-        catch { failure = sessionSay(error) }
+        do {
+            let next = try await client.changeDefaults(body)
+            state = next
+            undo = next["annulation"]
+            done = undo == nil ? nil : "Réglage changé."
+        } catch { failure = sessionSay(error) }
+    }
+
+    func several(_ client: HudClient?, _ agents: [String], _ changes: [String: Any]) async -> Bool {
+        guard let client, !busy, let body = try? JSONSerialization.data(withJSONObject: ["agents": agents, "changements": changes]) else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await client.changeSeveral(body)
+            if let next = result["etat"] { state = next }
+            undo = result["annulation"]
+            let skipped = result["ignores"]?.array.compactMap { $0["raison"]?.string } ?? []
+            done = ([Labels.pluriel(agents.count, "agent changé", "agents changés") + "."] + Set(skipped).sorted()).joined(separator: " ")
+            return true
+        } catch {
+            failure = sessionSay(error)
+            return false
+        }
+    }
+
+    func cancel(_ client: HudClient?) async {
+        guard let undo, let patch = undo.plain as? [String: Any] else { return }
+        await change(client, patch)
+        self.undo = nil
+        done = nil
     }
 }
 
@@ -276,6 +311,10 @@ struct AtelierDefaultsView: View {
     @State private var open: Set<String> = []
     @State private var prefs: AgentPreferences?
     @State private var width: CGFloat = 0
+    /// « Changer plusieurs agents » : les cochés, et ce qu'on change ; une case vide ne change pas.
+    @State private var selecting = false
+    @State private var chosen: Set<String> = []
+    @State private var lot: [String: String] = [:]
 
     var body: some View {
         ScrollView {
@@ -297,6 +336,7 @@ struct AtelierDefaultsView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(Color.ground)
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
         .ground()
         .navigationTitle("Agents")
         .navigationBarTitleDisplayMode(.inline)
@@ -313,10 +353,23 @@ struct AtelierDefaultsView: View {
     @ViewBuilder private func agents(_ state: JSONValue) -> some View {
         let list = state["agents"]?.array ?? []
         if list.isEmpty { Text("Aucun agent pour l'instant.").foregroundStyle(Color.muted) }
+        if list.count > 1 {
+            HStack {
+                Button(selecting ? "Terminer" : "Changer plusieurs agents") {
+                    selecting.toggle()
+                    chosen = []
+                    lot = [:]
+                }
+                Spacer()
+                if selecting { Button(chosen.count == list.count ? "Aucun" : "Tous") { chosen = chosen.count == list.count ? [] : Set(list.compactMap { $0["cle"]?.string }) } }
+            }
+            .font(.subheadline.weight(.medium)).foregroundStyle(Color.accentText).buttonStyle(.plain).frame(minHeight: 30)
+        }
         ForEach(Array(list.enumerated()), id: \.offset) { _, a in
             let engine = a["service"]?.string ?? "claude"
-            NavigationLink { AgentDefaultsView(key: a["cle"]?.string ?? "", model: model) } label: {
-                HStack(spacing: 10) {
+            let key = a["cle"]?.string ?? ""
+            let row = HStack(spacing: 10) {
+                    if selecting { Image(systemName: chosen.contains(key) ? "checkmark.circle.fill" : "circle").foregroundStyle(chosen.contains(key) ? Color.amber : Color.muted) }
                     AgentLogo(provider: engine, size: 14)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a["nom"]?.string ?? "").foregroundStyle(Color.ink).lineLimit(1)
@@ -326,12 +379,82 @@ struct AtelierDefaultsView: View {
                     }
                     Spacer(minLength: 4)
                     if a["aPart"]?.bool == true { apart }
-                    AtelierChevron()
+                    if !selecting { AtelierChevron() }
                 }
                 .padding(14).background(Color.card, in: .rect(cornerRadius: 16)).contentShape(.rect)
+            if selecting {
+                Button { if chosen.remove(key) == nil { chosen.insert(key) } } label: { row }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(chosen.contains(key) ? .isSelected : [])
+            } else {
+                NavigationLink { AgentDefaultsView(key: key, model: model) } label: { row }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// La barre du changement groupé, ou ce qui vient de se faire avec « Annuler ».
+    @ViewBuilder private var bottom: some View {
+        if selecting, tab == 0, !chosen.isEmpty, let state = model.state {
+            batch(state)
+        } else if let done = model.done {
+            HStack(spacing: 12) {
+                Text(done).font(.footnote).foregroundStyle(Color.ink).frame(maxWidth: .infinity, alignment: .leading)
+                if model.undo != nil { Button("Annuler") { Task { await model.cancel(store.client) } }.font(.footnote.weight(.semibold)).foregroundStyle(Color.accentText).disabled(model.busy) }
+                Button { model.done = nil; model.undo = nil } label: { Image(systemName: "xmark").font(.caption).foregroundStyle(Color.muted).frame(width: 28, height: 28) }.accessibilityLabel("Fermer le message")
             }
             .buttonStyle(.plain)
+            .padding(12).background(Color.raised, in: .rect(cornerRadius: 14))
+            .padding(.horizontal, 16).padding(.bottom, 8)
         }
+    }
+
+    private func batch(_ state: JSONValue) -> some View {
+        let catalogue = Catalogue(state: state)
+        var engines: [String] = []
+        if case .object(let all)? = state["catalogue"] { engines = all.keys.sorted() }
+        let models = engines.flatMap { e in catalogue.models(e).map { ("\(e)|\($0.0)", engines.count > 1 ? "\($0.1) · \(providerName(e))" : $0.1) } }
+        var seen: Set<String> = []
+        let efforts = engines.flatMap { catalogue.efforts($0, model: nil) }.filter { seen.insert($0.0).inserted }
+        let rows: [(String, String, [(String, String)])] = [
+            ("modele", "Modèle", [("suit", "Suit le rôle")] + models),
+            ("effort", "Effort", [("suit", "Suit le rôle")] + efforts),
+            ("sousModele", "Sous-agents", [("suit", "Suit le moteur"), ("agent", "Comme l'agent")] + models),
+            ("sousEffort", "Leur effort", [("suit", "Suit le rôle"), ("agent", "Comme l'agent")] + efforts),
+        ]
+        return VStack(spacing: 6) {
+            ForEach(rows, id: \.0) { key, title, options in
+                HStack {
+                    Text(title).font(.subheadline)
+                    Spacer()
+                    Menu {
+                        Button("Ne pas changer") { lot[key] = nil }
+                        ForEach(options, id: \.0) { value, label in Button(label) { lot[key] = value } }
+                    } label: {
+                        Text(options.first { $0.0 == lot[key] }?.1 ?? "Ne pas changer").font(.subheadline).foregroundStyle(lot[key] == nil ? Color.muted : Color.ink)
+                    }
+                    .accessibilityLabel("\(title) pour les agents choisis")
+                }
+                .frame(minHeight: 30)
+            }
+            Button("Appliquer à \(Labels.pluriel(chosen.count, "agent", "agents"))") {
+                var changes: [String: Any] = [:]
+                for (key, value) in lot {
+                    let parts = value.split(separator: "|", maxSplits: 1).map(String.init)
+                    changes[key] = parts.count == 2 ? ["service": parts[0], "id": parts[1]] : value
+                }
+                Task {
+                    if await model.several(store.client, Array(chosen), changes) {
+                        selecting = false
+                        chosen = []
+                        lot = [:]
+                    }
+                }
+            }
+            .buttonStyle(SecondaryButton()).disabled(lot.isEmpty || model.busy).padding(.top, 4)
+        }
+        .padding(14).background(Color.raised, in: .rect(cornerRadius: 18))
+        .frame(maxWidth: 760)
+        .padding(.horizontal, 12).padding(.bottom, 8)
     }
 
     private var apart: some View {
@@ -447,6 +570,42 @@ struct AtelierDefaultsView: View {
             if open.contains(id) { content() }
         }
         .padding(14).background(Color.card, in: .rect(cornerRadius: 16))
+    }
+}
+
+/// « Réglages de l'agent… », depuis sa conversation.
+struct AgentSettingsSheet: View {
+    let path: String
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var model = DefaultsModel()
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let state = model.state {
+                    if let key = owner(state) {
+                        AgentDefaultsView(key: key, model: model)
+                    } else {
+                        Text("Ce dossier n'a pas d'agent à régler.").foregroundStyle(Color.muted).frame(maxWidth: .infinity, maxHeight: .infinity).ground()
+                    }
+                } else {
+                    Text(model.failure ?? "Lecture des réglages…").foregroundStyle(Color.muted).frame(maxWidth: .infinity, maxHeight: .infinity).ground()
+                }
+            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+        }
+        .presentationBackground(Color.ground)
+        .task { await model.load(store.client) }
+        .sessionAlert($model.failure)
+    }
+
+    /// L'agent du dossier, ou du plus proche dossier au-dessus : une conversation peut tourner dans un sous-dossier.
+    private func owner(_ state: JSONValue) -> String? {
+        func clean(_ p: String) -> String { (p.hasPrefix("/private/") ? String(p.dropFirst(8)) : p).lowercased() + "/" }
+        let here = clean(path)
+        let found = (state["agents"]?.array ?? []).filter { a in a["chemin"]?.string.map { here.hasPrefix(clean($0)) } ?? false }
+        return found.max { ($0["chemin"]?.string?.count ?? 0) < ($1["chemin"]?.string?.count ?? 0) }?["cle"]?.string
     }
 }
 

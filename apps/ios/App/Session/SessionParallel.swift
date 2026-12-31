@@ -217,11 +217,22 @@ struct ParallelPill: View {
                     TimelineView(.periodic(from: .now, by: 1)) { time in
                         HStack(spacing: 8) {
                             Spinner()
-                            Text(working.count == 1 ? working[0].name : "\(working.count) en parallèle").fontWeight(.medium).lineLimit(1).layoutPriority(1)
-                            Text(working.count == 1 ? working[0].says : working.map(\.name).joined(separator: ", "))
-                                .foregroundStyle(working.count == 1 && working[0].asks ? Color.accentText : Color.muted).lineLimit(1)
+                            // Ce qu'il dit ne s'affiche que s'il tient en entier à côté du nom ; une question, toujours.
+                            let name = Text(working.count == 1 ? working[0].name : "\(working.count) en parallèle").fontWeight(.medium).lineLimit(1)
+                            let asks = working.count == 1 && working[0].asks
+                            let says = Text(working.count == 1 ? working[0].says : working.map(\.name).joined(separator: ", "))
+                                .foregroundStyle(asks ? Color.accentText : Color.muted).lineLimit(1)
+                            if asks {
+                                name.layoutPriority(1)
+                                says
+                            } else {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 8) { name; says }
+                                    name
+                                }
+                            }
                             Spacer(minLength: 4)
-                            if working.count == 1 { Text(ParallelLine.duration(clock(time.date) - working[0].start)).monospacedDigit().foregroundStyle(Color.muted) }
+                            if working.count == 1 { Text(ParallelLine.duration(clock(time.date) - working[0].start)).monospacedDigit().foregroundStyle(Color.muted).lineLimit(1).fixedSize() }
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.muted)
                         }
                         .font(.footnote)

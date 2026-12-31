@@ -399,11 +399,27 @@ private struct ProfileSettings: View {
     @State private var failure: String?
     @State private var confirmation: SettingsConfirmation?
     @State private var reading = false
+    @State private var name = ""
+
+    private func rename() {
+        let wanted = name.trimmingCharacters(in: .whitespaces)
+        guard !wanted.isEmpty, let client = store.client else { return }
+        Task {
+            failure = await settingsAttempt { try await client.renameAccountProfile(profile.id, wanted) }
+            await model.loadProfiles(client)
+        }
+    }
 
     private var active: Bool { model.book?.isActive(profile) == true }
 
     var body: some View {
         SettingsList(title: model.name(of: profile)) {
+            Section(caption: "Nom") {
+                TextField(model.name(of: profile), text: $name)
+                    .submitLabel(.done)
+                    .onSubmit(rename)
+                    .accessibilityLabel("Nom du compte")
+            }
             Section(caption: "Connexion") {
                 if let account {
                     HStack {
