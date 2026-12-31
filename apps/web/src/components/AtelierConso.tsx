@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PeriodeConso, ProviderId } from "../../../../packages/protocol/src/index.ts";
 import { PAGES } from "../lib/atelier.ts";
-import { classer, dernier, nommer, partSousAgents, PERIODES, relever, type Rang, type Releve } from "../lib/conso-agents.ts";
+import { classer, dernier, detailler, NATURES, nommer, partSousAgents, PERIODES, relever, type Rang, type Releve } from "../lib/conso-agents.ts";
 import { nomCompte } from "../lib/comptes.ts";
 import { jetons } from "../lib/conso.ts";
 import { ICI } from "../lib/postes.ts";
@@ -41,7 +41,41 @@ function useReleves(cles: string[], periode: PeriodeConso) {
   return { releves, lire };
 }
 
+/** À quoi sont allés les jetons neufs de ces agents. */
+function Natures({ rangs }: { rangs: Rang[] }) {
+  const l = detailler(rangs);
+  const muets = rangs.filter((r) => !r.natures);
+  const tus = [...new Set(muets.filter((r) => r.provider !== "claude").map((r) => NOM[r.provider]))];
+  const ancien = muets.some((r) => r.provider === "claude");
+  return (
+    <>
+      {l && (
+        <ul className="cn-nat">
+          {l.map(({ nature, neufs, part }) => (
+            <li key={nature} data-nature={nature}>
+              <span>
+                {NATURES[nature].nom}
+                {NATURES[nature].note && <small>{NATURES[nature].note}</small>}
+              </span>
+              <i aria-hidden>
+                <u style={{ width: `${(part / l[0]!.part) * 100}%` }} />
+              </i>
+              <b>{part < 1 ? "< 1" : Math.round(part)} %</b>
+              <em>{jetons(neufs)}</em>
+            </li>
+          ))}
+        </ul>
+      )}
+      {tus.length > 0 && <p className="cn-mot">{nommer(tus)} ne {tus.length > 1 ? "disent" : "dit"} pas à quoi vont les jetons.</p>}
+      {ancien && <p className="cn-mot">{rangs.length > 1 ? "Un des postes a" : "Ce poste a"} un HUD trop ancien pour ce détail : mets-le à jour là-bas.</p>}
+    </>
+  );
+}
+
+const Fleche = ({ ouvert }: { ouvert: boolean }) => <Trait d={D.droite} taille={12} className={`cn-f shrink-0 text-muted transition-transform ${ouvert ? "rotate-90" : ""}`} />;
+
 function Ligne({ r, max, nomPoste, compte }: { r: Rang; max: number; nomPoste: string | null; compte: string | null }) {
+  const [ouvert, setOuvert] = useState(false);
   const part = partSousAgents(r);
   const qui = [nomPoste, NOM[r.provider], compte, r.vieux === null ? null : `relevé à ${hm(r.vieux)}`].filter(Boolean).join(" · ");
   const dedans = (
@@ -63,14 +97,46 @@ function Ligne({ r, max, nomPoste, compte }: { r: Rang; max: number; nomPoste: s
       </span>
       <span className="cn-v">{jetons(r.neufs)}</span>
       <span className="cn-r">{jetons(r.relus)}</span>
+      <Fleche ouvert={ouvert} />
     </>
   );
-  const classe = `cn-l${r.vieux === null ? "" : " vieux"}`;
-  if (!r.sessionId) return <div className={classe}>{dedans}</div>;
   return (
-    <button type="button" className={classe} onClick={() => void ouvrir(r.poste, r.sessionId!)}>
-      {dedans}
-    </button>
+    <div className="cn-a">
+      <button type="button" aria-expanded={ouvert} className={`cn-l${r.vieux === null ? "" : " vieux"}`} onClick={() => setOuvert(!ouvert)}>
+        {dedans}
+      </button>
+      {ouvert && (
+        <div className="cn-d">
+          <Natures rangs={[r]} />
+          {r.sessionId && (
+            <button type="button" className="cn-o" onClick={() => void ouvrir(r.poste, r.sessionId!)}>
+              Ouvrir la conversation
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Tous les agents affichés, réunis : à quoi va le forfait, sans ouvrir chacun. */
+function Ensemble({ rangs }: { rangs: Rang[] }) {
+  const [ouvert, setOuvert] = useState(() => pref<unknown>("conso-ensemble", true) !== false);
+  const l = detailler(rangs);
+  if (!l) return null;
+  return (
+    <div className="atv-liste mb-3" data-ensemble>
+      <button type="button" aria-expanded={ouvert} className="cn-e" onClick={() => (keep("conso-ensemble", !ouvert), setOuvert(!ouvert))}>
+        <b>À quoi vont les jetons neufs</b>
+        {!ouvert && <span>{l.slice(0, 2).map((x) => `${NATURES[x.nature].nom} ${Math.round(x.part)} %`).join(" · ")}</span>}
+        <Fleche ouvert={ouvert} />
+      </button>
+      {ouvert && (
+        <div className="cn-d">
+          <Natures rangs={rangs} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -85,6 +151,9 @@ export function PageConsommation() {
   const choisir = (p: PeriodeConso) => (keep("conso-periode", p), setPeriode(p));
   const cles = tous ? [ICI, ...hotes.map((h) => h.id)] : [actif ?? ICI];
   const { releves, lire } = useReleves(cles, periode);
+  const [poste, setPoste] = useState<string | null>(null);
+  // Un poste retiré entre-temps ne laisse pas la page vide.
+  const seul = poste !== null && cles.length > 1 && cles.includes(poste) ? poste : null;
 
   const nomDe = (cle: string) => (cle === ICI ? nomIci : (hotes.find((h) => h.id === cle)?.name ?? "Poste distant"));
   const compteDe = (r: Rang): string | null => {
@@ -92,7 +161,7 @@ export function PageConsommation() {
     const p = (r.poste === (actif ?? ICI) ? profils : comptes[r.poste])?.find((x) => x.id === r.comptes[0]);
     return p ? nomCompte(p) : null;
   };
-  const vus = cles.map((cle) => ({ cle, r: releves[cle] }));
+  const vus = cles.filter((c) => !seul || c === seul).map((cle) => ({ cle, r: releves[cle] }));
   const enLecture = vus.some(({ r }) => !r?.lu && !r?.echec);
   const echecs = vus.filter(({ r }) => r?.echec);
   const rangs = classer(Object.fromEntries(vus.flatMap(({ cle, r }) => (r ? [[cle, r]] : []))));
@@ -114,6 +183,16 @@ export function PageConsommation() {
             </button>
           ))}
         </div>
+        {/* Au téléphone, la ligne des postes au-dessus fait déjà ce choix. */}
+        {cles.length > 1 && (
+          <div className={`cn-per cn-postes ${seul ? "" : "max-md:hidden"}`} role="radiogroup" aria-label="Poste">
+            {[null, ...cles].map((c) => (
+              <button key={c ?? "tous"} type="button" role="radio" aria-checked={seul === c} onClick={() => setPoste(c)}>
+                {c === null ? "Tous" : nomDe(c)}
+              </button>
+            ))}
+          </div>
+        )}
         {rangs.length > 0 && (
           <p className="cn-tot">
             <span>
@@ -135,6 +214,7 @@ export function PageConsommation() {
           </button>
         </div>
       ))}
+      {rangs.length > 1 && <Ensemble rangs={rangs} />}
       {rangs.length > 0 && (
         <div className="atv-liste">
           <p className="cn-t">
@@ -149,7 +229,7 @@ export function PageConsommation() {
             <span className="text-right max-md:hidden">Relus</span>
           </p>
           {rangs.map((r) => (
-            <Ligne key={`${r.poste}|${r.sessionId}|${r.provider}`} r={r} max={max} nomPoste={tous ? nomDe(r.poste) : null} compte={compteDe(r)} />
+            <Ligne key={`${r.poste}|${r.sessionId}|${r.provider}`} r={r} max={max} nomPoste={tous && !seul ? nomDe(r.poste) : null} compte={compteDe(r)} />
           ))}
         </div>
       )}

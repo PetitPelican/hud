@@ -58,7 +58,7 @@ export const Icone = ({ nom, danger }: { nom?: keyof typeof M; danger?: boolean 
 
 /** Une ligne de menu : le pictogramme à 10 px du bord, le texte 10 px après. */
 export const LIGNE = "group/ligne flex w-full items-center gap-2.5 pl-2.5 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none";
-const LISTE = "max-h-[calc(100dvh-16px)] max-w-[min(20rem,calc(100vw-16px))] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1";
+const LISTE = "max-h-[calc(100dvh-16px)] max-w-[min(20rem,calc(100vw-16px))] overflow-x-hidden overflow-y-auto rounded-xl flottant border p-1";
 
 const boite = (el: Element) => el.getBoundingClientRect();
 const taille = (el: HTMLElement) => ({ w: el.offsetWidth, h: el.offsetHeight });
@@ -80,7 +80,7 @@ export function SousListe({ ligne, label, className = "", children }: { ligne: R
   return (
     // L'écart avec le menu est dans le sous-menu : la souris le traverse sans en sortir.
     <div ref={cadre} onClick={(e) => e.stopPropagation()} className="fixed z-50 px-1">
-      <div role="menu" aria-label={label} className={`${LISTE} shadow-xl ${className}`}>
+      <div role="menu" aria-label={label} className={`${LISTE} ${className}`}>
         {children}
       </div>
     </div>
@@ -275,7 +275,7 @@ export function MoreMenu({ items, label, className = "", bouton, aGauche = false
         )}
       </button>
       {at && (
-        <div ref={list} role="menu" aria-label={label} className={`fixed z-50 min-w-44 ${LISTE} shadow-lg`}>
+        <div ref={list} role="menu" aria-label={label} className={`fixed z-50 min-w-44 ${LISTE}`}>
           {items.map((it, i) => {
             const hasSub = Boolean(it.submenu || it.createAction);
             const ouvert = hasSub && subOpen === i;

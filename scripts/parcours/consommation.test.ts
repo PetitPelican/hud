@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { attendre, demarrerHud, JETON, jouer, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
 
 const entetes = { authorization: "Bearer " + JETON, "content-type": "application/json" };
-const appel = (id: string, neufs: number, relus: number) => JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), requestId: id, message: { id, usage: { input_tokens: neufs, cache_read_input_tokens: relus } } }) + "\n";
+const appel = (id: string, neufs: number, relus: number) => JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), requestId: id, message: { id, usage: { input_tokens: neufs, cache_read_input_tokens: relus }, content: [] } }) + "\n";
 
 /** Une conversation tenue hors de HUD, notée dans les journaux de ce poste. */
 function depense(hud: Hud, conversation: string, lui: number, sous: number): void {
@@ -35,7 +35,15 @@ test("la page Consommation : un poste, puis tous ; un poste qui s'éteint garde 
       await p.cliquer("Tous les postes", "[role=menuitemradio]");
       await attendre("les deux postes", async () => /Portable · Claude/.test(await page(p)) && /1,3 M\s*jetons neufs/.test(await page(p)));
       assert.match(await page(p), /sans sous-agent/);
+      await p.cliquer(/Hors de HUD Portable/);
+      await attendre("sa nature", async () => /Messages et réponses[^%]*100 %/.test(await p.lire<string>(`document.querySelector(".cn-a .cn-nat")?.innerText ?? ""`)));
       await p.capture("consommation tous");
+      await p.cliquer(/Hors de HUD Portable/);
+      await p.cliquer("Portable", "[aria-label=Poste] [role=radio]");
+      await attendre("le seul Portable", async () => /250 k\s*jetons neufs/.test(await page(p)) && !/dont 40 %/.test(await page(p)));
+      await p.capture("consommation filtre");
+      await p.cliquer("Tous", "[aria-label=Poste] [role=radio]");
+      await attendre("tous de nouveau", async () => /1,3 M\s*jetons neufs/.test(await page(p)));
       await labas.fermer();
       arrete = true;
       await p.cliquer("7 jours", "[role=radio]");

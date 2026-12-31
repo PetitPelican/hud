@@ -1,5 +1,5 @@
 // La page Consommation de l'Atelier : le classement de tous les agents, d'un poste ou de tous. Sans React.
-import type { ConsoAgents, LigneConso, PeriodeConso } from "../../../../packages/protocol/src/index.ts";
+import type { ConsoAgents, LigneConso, NatureConso, PeriodeConso } from "../../../../packages/protocol/src/index.ts";
 import { ICI, urlPoste } from "./postes.ts";
 
 export const PERIODES: readonly { id: PeriodeConso; mot: string }[] = [
@@ -38,6 +38,30 @@ export function classer(releves: Readonly<Record<string, Releve>>): Rang[] {
   return Object.entries(releves)
     .flatMap(([poste, r]) => (r.lu?.lignes ?? []).map((l): Rang => ({ ...l, poste, neufs: l.agent.neufs + l.sousAgents.neufs, relus: l.agent.relus + l.sousAgents.relus, vieux: r.echec ? r.lu!.calcule : null })))
     .sort((a, b) => b.neufs - a.neufs || a.titre.localeCompare(b.titre, "fr"));
+}
+
+/** À quoi vont les jetons neufs, en mots de tous les jours ; `note` : ce que le nom ne dit pas. */
+export const NATURES: Record<NatureConso, { nom: string; note?: string }> = {
+  recharge: { nom: "Conversation rechargée", note: "Renvoyée en entier après une pause, un résumé ou un changement de modèle" },
+  messages: { nom: "Messages et réponses", note: "Tes messages, les consignes et ce qu'il te répond" },
+  lire: { nom: "Lire et chercher" },
+  ecrire: { nom: "Écrire des fichiers" },
+  essais: { nom: "Essais et constructions" },
+  git: { nom: "Git" },
+  web: { nom: "Web" },
+  branches: { nom: "Outils branchés" },
+  sousAgents: { nom: "Confier à des sous-agents" },
+  autres: { nom: "Autres commandes et outils" },
+};
+
+/** Les natures de ces lignes réunies, la plus grosse d'abord ; `null` : aucune ne les dit. `part` : en pour cent. */
+export function detailler(lignes: readonly Rang[]): { nature: NatureConso; neufs: number; part: number }[] | null {
+  const total = new Map<NatureConso, number>();
+  // Une nature qu'un service plus récent connaîtrait et pas cet écran va avec les autres.
+  for (const l of lignes) for (const [k, v] of Object.entries(l.natures ?? {}) as [NatureConso, number][]) total.set(k in NATURES ? k : "autres", (total.get(k in NATURES ? k : "autres") ?? 0) + v);
+  const somme = [...total.values()].reduce((a, b) => a + b, 0);
+  if (!somme) return null;
+  return [...total].map(([nature, neufs]) => ({ nature, neufs, part: (neufs / somme) * 100 })).filter((x) => x.neufs > 0).sort((a, b) => b.neufs - a.neufs);
 }
 
 /** La part des sous-agents, en pour cent ; `null` : il n'en a pas lancé. */

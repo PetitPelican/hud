@@ -257,7 +257,7 @@ export function Select(props: Props) {
               maxHeight: pos.maxH,
             }}
             onMouseDown={(e) => e.stopPropagation()}
-            className="z-[90] flex flex-col rounded-xl border border-line bg-raised p-1 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md"
+            className="z-[90] flex flex-col rounded-xl flottant border p-1 backdrop-blur-md"
           >
             {recherche && (
               <input

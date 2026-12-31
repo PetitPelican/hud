@@ -498,7 +498,10 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       await p.voir("page.txt");
       await menu("Gestes sur « 1 fichier »", "Reprendre");
       await attendre("le travail revenu", () => readFileSync(join(depot, "src", "page.txt"), "utf8") === "trois\n");
+      // git rend les fichiers avant de vider sa liste : lue entre les deux, elle échoue (« bad revision 'refs/stash' »).
+      await attendre("la mise de côté retirée", () => git("for-each-ref", "refs/stash") === "");
       assert.equal(git("stash", "list"), "");
+      await p.disparu("Mis de côté");
       assert.deepEqual(await p.debords(), []);
     }));
 

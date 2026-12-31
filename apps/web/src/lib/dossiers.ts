@@ -7,7 +7,7 @@ import { useReglages } from "./reglages-service.ts";
 import { api, useStore } from "./store.ts";
 
 export type Avis = { texte: string; detail: string; annuler?: GesteDossierRequest[] };
-export type FenetreDossier = { sorte: "rattacher" | "ajouter" | "supprimer"; cwd: string } | null;
+export type FenetreDossier = { sorte: "rattacher" | "ajouter" | "supprimer"; cwd: string } | { sorte: "rattacher-lot" | "supprimer-lot"; cwds: string[] } | null;
 
 type Etat = {
   fenetre: FenetreDossier;
@@ -25,13 +25,16 @@ async function envoyer(demandes: GesteDossierRequest[], avis: Avis | null): Prom
   useDossiers.setState({ occupe: true, erreur: null });
   // Un seul avis à la fois : celui d'un réglage changé avant s'efface.
   useReglages.getState().oublier();
+  let faits = 0;
   try {
-    for (const d of demandes) await api("/api/harnais/dossiers", { method: "POST", body: JSON.stringify(d) });
+    for (const d of demandes) await api("/api/harnais/dossiers", { method: "POST", body: JSON.stringify(d) }).then(() => faits++);
     await useStore.getState().loadHarnais();
     useDossiers.setState({ occupe: false, fenetre: null, avis });
     return true;
   } catch (e) {
-    useDossiers.setState({ occupe: false, erreur: (e as Error).message });
+    // Arrêté en chemin : ce qui est passé se montre, et l'erreur dit combien.
+    if (faits) await useStore.getState().loadHarnais();
+    useDossiers.setState({ occupe: false, erreur: `${faits ? `${faits} sur ${demandes.length} fait${faits > 1 ? "s" : ""}, puis arrêté : ` : ""}${(e as Error).message}` });
     return false;
   }
 }
@@ -39,18 +42,22 @@ async function envoyer(demandes: GesteDossierRequest[], avis: Avis | null): Prom
 export const ecarter = (a: HarnaisAgentStatus) =>
   envoyer([{ geste: "ecarter", cwd: a.cwd }], { texte: `« ${nomCourt(a)} » n'est plus dans tes agents.`, detail: "Rien n'est effacé.", annuler: [{ geste: "remettre", cwd: a.cwd }] });
 
+export const ecarterTous = (l: HarnaisAgentStatus[]) =>
+  l.length === 1
+    ? ecarter(l[0]!)
+    : envoyer(l.map((a) => ({ geste: "ecarter", cwd: a.cwd })), { texte: `${l.length} dossiers ne sont plus dans tes agents.`, detail: "Rien n'est effacé.", annuler: l.map((a) => ({ geste: "remettre", cwd: a.cwd })) });
+
 export const remettre = (cwd: string) => envoyer([{ geste: "remettre", cwd }], null);
 export const detacher = (cwd: string) => envoyer([{ geste: "detacher", cwd }], null);
 
-/** `dossier` rejoint `agent`. « Annuler » le détache, et lui rend les dossiers qui l'avaient suivi. */
-export function rattacher(dossier: HarnaisAgentStatus, agent: HarnaisAgentStatus): Promise<boolean> {
-  const suivis = dossier.dossiers ?? [];
-  return envoyer([{ geste: "rattacher", cwd: dossier.cwd, agent: agent.cwd }], {
-    texte: `« ${dossier.name} » est rattaché à « ${agent.name} ».`,
+/** Ces dossiers rejoignent `agent`. « Annuler » les détache, et rend à chacun les dossiers qui l'avaient suivi. */
+export const rattacherTous = (l: HarnaisAgentStatus[], agent: HarnaisAgentStatus): Promise<boolean> =>
+  envoyer(l.map((d) => ({ geste: "rattacher", cwd: d.cwd, agent: agent.cwd })), {
+    texte: l.length === 1 ? `« ${l[0]!.name} » est rattaché à « ${agent.name} ».` : `${l.length} dossiers sont rattachés à « ${agent.name} ».`,
     detail: "Rien n'est déplacé.",
-    annuler: [{ geste: "detacher", cwd: dossier.cwd }, ...suivis.map((cwd): GesteDossierRequest => ({ geste: "rattacher", cwd, agent: dossier.cwd }))],
+    annuler: l.flatMap((d): GesteDossierRequest[] => [{ geste: "detacher", cwd: d.cwd }, ...(d.dossiers ?? []).map((cwd): GesteDossierRequest => ({ geste: "rattacher", cwd, agent: d.cwd }))]),
   });
-}
+export const rattacher = (dossier: HarnaisAgentStatus, agent: HarnaisAgentStatus) => rattacherTous([dossier], agent);
 
 export const annuler = () => envoyer(useDossiers.getState().avis?.annuler ?? [], null);
 
@@ -67,6 +74,19 @@ export async function supprimer(cwd: string, nom: string, affiche: string): Prom
     useDossiers.setState({ occupe: false, erreur: (e as Error).message });
     return false;
   }
+}
+
+/** L'un après l'autre ; un refus n'arrête pas les autres. Rend ceux qui sont restés, avec la raison. */
+export async function supprimerTous(l: { cwd: string; nom: string; affiche: string }[]): Promise<{ cwd: string; raison: string }[]> {
+  useDossiers.setState({ occupe: true, erreur: null });
+  const restes: { cwd: string; raison: string }[] = [];
+  for (const { cwd, nom } of l)
+    await api("/api/corbeille/dossier", { method: "POST", body: JSON.stringify({ cwd, nom }) }).catch((e: Error) => restes.push({ cwd, raison: e.message }));
+  await useStore.getState().loadHarnais();
+  const n = l.length - restes.length;
+  const avis = n ? { texte: n > 1 ? `${n} dossiers sont à la Corbeille.` : `« ${l.find((x) => !restes.some((r) => r.cwd === x.cwd))!.affiche} » est à la Corbeille.`, detail: "Leurs conversations sont dans les archives." } : null;
+  useDossiers.setState({ occupe: false, avis, ...(restes.length ? {} : { fenetre: null }) });
+  return restes;
 }
 
 /** Un chemin tel qu'on le lit : le dossier personnel en « ~ ». */
@@ -97,8 +117,8 @@ export function cePart(l: LectureSuppression): { texte: string; alerte?: true }[
 }
 
 /** Les agents à qui rattacher ce dossier. */
-export const agentsPossibles = (agents: HarnaisAgentStatus[], cwd: string): HarnaisAgentStatus[] =>
-  agents.filter((a) => a.estAgent && normPath(a.cwd) !== normPath(cwd)).sort((x, y) => x.name.localeCompare(y.name, "fr"));
+export const agentsPossibles = (agents: HarnaisAgentStatus[], ...cwds: string[]): HarnaisAgentStatus[] =>
+  agents.filter((a) => a.estAgent && !cwds.some((c) => normPath(a.cwd) === normPath(c))).sort((x, y) => x.name.localeCompare(y.name, "fr"));
 
 /** Les dossiers connus du poste qu'on peut ajouter à cet agent. */
 export function dossiersAjoutables(agents: HarnaisAgentStatus[], agent: HarnaisAgentStatus): HarnaisAgentStatus[] {

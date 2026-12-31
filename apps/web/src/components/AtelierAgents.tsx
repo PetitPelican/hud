@@ -341,7 +341,7 @@ export function PageAgents() {
       )}
       {tes && <DossiersDeCote />}
       <FenetresDossiers />
-      {tes && etat && ouvert ? <BarreChangement etat={etat} coches={coches} visibles={cles(vues)} /> : fait ? <Bandeau nomDe={(cle) => etat?.agents.find((a) => a.cle === cle)?.nom ?? cle} /> : <AvisDossier />}
+      {tes && etat && ouvert ? <BarreChangement etat={etat} coches={coches} agents={lignes.flatMap((l) => (l.regle && choisis.has(l.regle.cle) ? [l.agent] : []))} visibles={cles(vues)} /> : fait ? <Bandeau nomDe={(cle) => etat?.agents.find((a) => a.cle === cle)?.nom ?? cle} /> : <AvisDossier />}
     </div>
   );
 }

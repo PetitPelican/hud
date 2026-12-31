@@ -1,7 +1,7 @@
 // La barre « Changer plusieurs agents » (forme de Designer du 30/12, validée par l'humain) : moteur, compte, modèle et
 // effort, sous-agents. La phrase dit ce que le geste fera, à la place d'une fenêtre de confirmation.
 import { useEffect, useState } from "react";
-import type { ProviderId } from "../../../../packages/protocol/src/index.ts";
+import type { HarnaisAgentStatus, ProviderId } from "../../../../packages/protocol/src/index.ts";
 import type { ReglagesEtat } from "../../../../packages/protocol/src/reglages.ts";
 import { useChangement } from "../lib/changement.ts";
 import { ditAuTravail, ditAvance, planChangement, suivi, type Coche } from "../lib/moteurs.ts";
@@ -12,6 +12,7 @@ import {
 import { useReglages } from "../lib/reglages-service.ts";
 import { useServices } from "../lib/services.ts";
 import { PLEIN } from "./AtelierBase.tsx";
+import { GestesEnMasse } from "./AtelierDossiers.tsx";
 import { Case } from "./AtelierMoteurs.tsx";
 import { Picto } from "./AtelierVisuel.tsx";
 import { effet } from "./Bascule.tsx";
@@ -22,7 +23,7 @@ const RIEN: Option = { value: "", label: "Ne pas changer" };
 /** La valeur que tous partagent, sinon `null`. */
 const commune = <T,>(l: T[]): T | null => (l.length && l.every((x) => x === l[0]) ? l[0]! : null);
 
-export function BarreChangement({ etat, coches, visibles }: { etat: ReglagesEtat; coches: Coche[]; /** Les clés des agents affichés. */ visibles: string[] }) {
+export function BarreChangement({ etat, coches, agents, visibles }: { etat: ReglagesEtat; coches: Coche[]; /** Les mêmes, avec leur dossier. */ agents: HarnaisAgentStatus[]; /** Les clés des agents affichés. */ visibles: string[] }) {
   const { cours, echecs, cocher, fermer, appliquer } = useChangement();
   const fait = useReglages((s) => s.fait);
   const occupe = useReglages((s) => s.occupe);
@@ -143,6 +144,7 @@ export function BarreChangement({ etat, coches, visibles }: { etat: ReglagesEtat
               )}
             </div>
           </fieldset>
+          <GestesEnMasse agents={agents} />
         </div>
       )}
       {echecs.length > 0 && !cours && (

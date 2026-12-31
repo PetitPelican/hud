@@ -38,7 +38,9 @@ lien pour l'obtenir. Ces notes sont une moyenne ; ton propre travail reste le me
 facture rien : tu consommes l'abonnement du service.
 
 **Atelier**, **Consommation** montre qui dépense : tes agents classés du plus gros au plus petit,
-leurs sous-agents à part, sur 5 h, aujourd'hui ou 7 jours. « Tous les postes » les réunit.
+leurs sous-agents à part, sur 5 h, aujourd'hui ou 7 jours. « Tous les postes » les réunit,
+et un choix en haut de la page n'en garde qu'un. Un clic sur un agent Claude montre à quoi vont ses
+jetons : lire, écrire, essais, web, ou la conversation renvoyée en entier après une pause.
 
 Quand la limite est atteinte, l'agent s'arrête jusqu'à la remise à zéro. Tu peux attendre, ou
 confier la suite à un autre service connecté. Une fois le tour fini, clique sur le nom du

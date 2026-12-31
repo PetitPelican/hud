@@ -9,6 +9,10 @@
   --logo-glow: none;
   --surface: #f2f2f4;
   --raised: #ffffff;
+  /* ce qui flotte au-dessus de la page (menus, listes, barres) : un ton de plus et un bord net, l'ombre ne se voit pas sur du noir */
+  --flottant: #ffffff;
+  --flottant-bord: #cfcfd6;
+  --flottant-ombre: 0 12px 36px rgba(9, 9, 11, 0.18);
   --line: #e4e4e8;
   --ink: #09090b;
   --muted: #63636e;
@@ -47,6 +51,9 @@
     --logo-glow: none; /* la lueur serrée du dessin suffit : le logo cuivré du site */
     --surface: #0a0a0b;
     --raised: #111113;
+    --flottant: #232328;
+    --flottant-bord: rgba(255, 255, 255, 0.18);
+    --flottant-ombre: 0 16px 48px rgba(0, 0, 0, 0.75);
     --line: rgba(255, 255, 255, 0.08);
     --ink: #ededef;
     --muted: #8b8b93;
@@ -83,6 +90,9 @@
   --logo-glow: none; /* la lueur serrée du dessin suffit : le logo cuivré du site */
   --surface: #0a0a0b;
   --raised: #111113;
+  --flottant: #232328;
+  --flottant-bord: rgba(255, 255, 255, 0.18);
+  --flottant-ombre: 0 16px 48px rgba(0, 0, 0, 0.75);
   --line: rgba(255, 255, 255, 0.08);
   --ink: #ededef;
   --muted: #8b8b93;
@@ -690,4 +700,10 @@ button {
 html[data-ecrit],
 html[data-ecrit] * {
   cursor: none !important;
+}
+
+.flottant {
+  border-color: var(--flottant-bord);
+  background-color: var(--flottant);
+  box-shadow: var(--flottant-ombre);
 }

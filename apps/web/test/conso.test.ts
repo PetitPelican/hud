@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { detailler, type Rang } from "../src/lib/conso-agents.ts";
 import type { Usage } from "../../../packages/protocol/src/index.ts";
 import { encoreVraies } from "../src/lib/alertes.ts";
 import { avisModeleCher, LONGUE_CONVERSATION } from "../src/lib/avis-modele.ts";
@@ -56,4 +57,13 @@ test("session et semaine au même chiffre et à la même remise à zéro : l'ale
   u.limits.push({ name: "Tous les modèles", window: "week", used: 99, resetsAt: T + 2 * H });
   const j = jaugesColonne(u, T);
   assert.deepEqual(j.map((x) => [x.nom, Boolean(x.alerte)]), [["Session", false], ["Semaine", true]]);
+});
+
+test("à quoi vont les jetons : les agents réunis, le plus gros d'abord ; une nature inconnue va avec les autres", () => {
+  const rang = (natures?: object) => ({ natures }) as unknown as Rang;
+  assert.deepEqual(detailler([rang({ lire: 60, autres: 5 }), rang({ lire: 20, neuve: 15 }), rang()]), [
+    { nature: "lire", neufs: 80, part: 80 },
+    { nature: "autres", neufs: 20, part: 20 },
+  ]);
+  assert.equal(detailler([rang()]), null);
 });

@@ -881,7 +881,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
         {/* Barre fermée : ce qui travaille à côté du fil, même après la fin du tour. */}
         {session && !suiviOuvert && <LigneSaisie agents={agents} commandes={commandes} cwd={session.cwd} />}
         {citing && (
-          <ul role="listbox" aria-label="Fichiers du dossier" className="max-h-64 overflow-x-hidden overflow-y-auto rounded-2xl border border-line bg-raised p-1.5 shadow-lg">
+          <ul role="listbox" aria-label="Fichiers du dossier" className="max-h-64 overflow-x-hidden overflow-y-auto rounded-2xl flottant border p-1.5">
             {shown.map((p, i) => {
               const { name, dir } = splitPath(p);
               return (
@@ -903,7 +903,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
           </ul>
         )}
         {menu && !citing && (
-          <ul role="listbox" aria-label="Commandes de l'agent" className="max-h-64 overflow-x-hidden overflow-y-auto rounded-2xl border border-line bg-raised p-1.5 shadow-lg">
+          <ul role="listbox" aria-label="Commandes de l'agent" className="max-h-64 overflow-x-hidden overflow-y-auto rounded-2xl flottant border p-1.5">
             {found.map((c, i) => (
               <li key={c.name} role="option" aria-selected={i === pick}>
                 <button

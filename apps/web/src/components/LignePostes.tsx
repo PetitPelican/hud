@@ -114,7 +114,7 @@ export function LignePostes({ tous: offreTous, className = "" }: { tous: boolean
         </button>
       )}
       {ouvert && (
-        <div ref={menu} role="menu" aria-label="Changer de poste" className="fixed z-50 max-h-[calc(100dvh-16px)] w-[248px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-lg max-md:w-[280px]">
+        <div ref={menu} role="menu" aria-label="Changer de poste" className="fixed z-50 max-h-[calc(100dvh-16px)] w-[248px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl flottant border p-1 max-md:w-[280px]">
           {offreTous && remoteHosts.length > 0 && ligne("tous", <IconePostes taille={15} />, "Tous les postes", () => usePostes.getState().choisirTous(true), { coche: vueTous })}
           {ligne("local", <IconePoste distant={false} taille={15} />, nomIci, () => choisirPoste(null), { coche: !vueTous && !affiche })}
           {remoteHosts.map((h) => ligne(h.id, <IconePoste distant taille={15} />, h.name, () => choisirPoste(h.id), { coche: !vueTous && h.id === activeHostId, lien: liens[h.id] ?? "inconnu" }))}

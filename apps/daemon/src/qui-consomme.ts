@@ -5,6 +5,7 @@
 // inconnu » : rien n'est deviné.
 import type { AgentConso, CompteConso, Conso, ConsoAgents, LigneConso, PeriodeConso, ProviderId, QuiConsomme } from "../../../packages/protocol/src/index.ts";
 import { lireAppels, type AppelsConversation } from "./journaux-conso.ts";
+import { cumuler, type Natures } from "./nature-conso.ts";
 import type { Store } from "./store.ts";
 import { anciennes } from "./vider.ts";
 
@@ -93,6 +94,7 @@ export type Mesure = {
   lire?: (racines: string[], depuis: number, maintenant: number) => Promise<AppelsConversation[]>;
 };
 
+type AgentMesure = AgentConso & { natures: Natures };
 type Fenetre = { borne: boolean; depuis: number };
 function fenetresDe(comptes: Mesure["comptes"], now: number): Map<string, Fenetre> {
   return new Map(comptes.map((c) => {
@@ -102,13 +104,13 @@ function fenetresDe(comptes: Mesure["comptes"], now: number): Map<string, Fenetr
 }
 
 /** Compte par compte, puis agent par agent. `fenetres` : le début propre à chaque compte, sinon `depuis` pour tous. */
-async function mesurer(o: Mesure, now: number, depuis: number, fenetres: Map<string, Fenetre> | null): Promise<Map<string | null, Map<string | null, AgentConso>>> {
+async function mesurer(o: Mesure, now: number, depuis: number, fenetres: Map<string, Fenetre> | null): Promise<Map<string | null, Map<string | null, AgentMesure>>> {
   const conversations = new Map<string, { id: string; titre: string }>();
   for (const s of o.store.listSessions()) {
     const fiche = { id: s.id, titre: s.title };
     for (const c of [s.providerSessions?.claude, s.provider === "claude" ? s.providerSessionId : null, ...anciennes(o.store, s.id, "claude")]) if (c) conversations.set(c, fiche);
   }
-  const parCompte = new Map<string | null, Map<string | null, AgentConso>>(o.comptes.map((c) => [c.id, new Map()]));
+  const parCompte = new Map<string | null, Map<string | null, AgentMesure>>(o.comptes.map((c) => [c.id, new Map()]));
   const compteA = o.periodes.lecteur(depuis);
   const vus = new Set<string>();
   for (const j of await (o.lire ?? lireAppels)(o.racines, depuis, now)) {
@@ -119,12 +121,13 @@ async function mesurer(o: Mesure, now: number, depuis: number, fenetres: Map<str
       let compte = session ? compteA(session.id, a.t) : null;
       if (compte !== null && !parCompte.has(compte)) compte = null; // compte retiré depuis
       if (compte !== null && fenetres && a.t < fenetres.get(compte)!.depuis) continue; // la période d'avant de ce compte
-      const agents = parCompte.get(compte) ?? new Map<string | null, AgentConso>();
+      const agents = parCompte.get(compte) ?? new Map<string | null, AgentMesure>();
       parCompte.set(compte, agents);
       const cle = session?.id ?? null;
-      const ligne = agents.get(cle) ?? { sessionId: cle, titre: session?.titre ?? "Hors de HUD", agent: zero(), sousAgents: zero() };
+      const ligne = agents.get(cle) ?? { sessionId: cle, titre: session?.titre ?? "Hors de HUD", agent: zero(), sousAgents: zero(), natures: {} };
       agents.set(cle, ligne);
       ajouter(j.cote || a.cote ? ligne.sousAgents : ligne.agent, a);
+      cumuler(ligne.natures, a.natures);
     }
   }
   return parCompte;
@@ -137,7 +140,7 @@ export async function quiConsomme(o: Mesure): Promise<QuiConsomme> {
   const recent = now - CINQ_H;
   const fenetres = fenetresDe(o.comptes, now);
   const comptes = [...(await mesurer(o, now, recent, fenetres))].map(([accountId, agents]): CompteConso => {
-    const l = [...agents.values()].sort(parPoids);
+    const l = [...agents.values()].sort(parPoids).map(({ natures: _, ...a }): AgentConso => a);
     const total = zero();
     for (const a of l) (ajouter(total, a.agent), ajouter(total, a.sousAgents));
     const f = accountId === null ? undefined : fenetres.get(accountId);
@@ -166,6 +169,7 @@ export async function consoAgents(o: Mesure, periode: PeriodeConso): Promise<Con
       const l = ligne(a.sessionId, a.titre, "claude");
       ajouter(l.agent, a.agent);
       ajouter(l.sousAgents, a.sousAgents);
+      cumuler((l.natures ??= {}), a.natures);
       if (compte !== null) l.parCompte.set(compte, (l.parCompte.get(compte) ?? 0) + poids(a));
     }
   }

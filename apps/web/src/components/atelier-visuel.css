@@ -457,8 +457,8 @@
   margin-top: 20px;
   padding: 14px 16px;
   border-radius: 16px;
-  background: var(--raised);
-  box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(0, 0, 0, 0.28);
+  background: var(--flottant);
+  box-shadow: 0 0 0 1px var(--flottant-bord), var(--flottant-ombre);
 }
 .atv-lot .n {
   align-self: center;

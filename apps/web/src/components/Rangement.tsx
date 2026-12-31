@@ -27,7 +27,7 @@ const DIR: [Rangement["dir"], string][] = [
 ];
 
 const ROW = "flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-left text-sm hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:text-muted disabled:hover:bg-transparent pointer-coarse:min-h-11";
-const PANEL = "z-50 rounded-xl border border-line bg-raised p-1.5 shadow-xl";
+const PANEL = "z-50 rounded-xl flottant border p-1.5";
 const Line = () => <div className="my-1 h-px bg-line" role="separator" />;
 
 const Check = () => (

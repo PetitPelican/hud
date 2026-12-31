@@ -67,6 +67,10 @@ Au bout de chaque ligne, **⋯** :
   d'abord ce qui part (fichiers, changements jamais envoyés, sauvegarde), et demande d'écrire son nom.
   Ses conversations vont dans les archives.
 
+Pour plusieurs agents à la fois, coche-les : la barre du bas propose les mêmes gestes, sous **Leurs
+dossiers**. Pour supprimer, HUD montre ce qui part pour chacun et demande une seule confirmation. Un
+agent qu'il refuse de supprimer reste en place, avec la raison.
+
 HUD refuse de supprimer un agent qui travaille ou attend, un dossier qui en contient d'autres, ton
 dossier personnel, le sien, un lien, ou un dossier que la Corbeille ne peut pas prendre (disque du
 réseau ou amovible, dossier trop gros). La suppression se fait sur le poste lui-même : elle n'est pas

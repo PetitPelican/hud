@@ -115,7 +115,7 @@ export function Pop({ label, title, value, disabled, className = "", width = "w-
           role="menu"
           aria-label={title}
           style={{ position: "fixed", top: at.top, bottom: at.bottom, maxHeight: at.maxHeight }}
-          className={`z-50 ${width} max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl`}
+          className={`z-50 ${width} max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl flottant border p-1.5`}
         >
           {children(() => close(true))}
         </div>
@@ -265,7 +265,7 @@ function ModelMenu({ session, close }: { session: SessionSummary; close: () => v
                 }
               }}
               style={{ position: "fixed", bottom: side.bottom, left: side.left, maxHeight: side.maxHeight }}
-              className="z-50 w-44 overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-1.5 shadow-xl"
+              className="z-50 w-44 overflow-x-hidden overflow-y-auto rounded-xl flottant border p-1.5"
             >
               {more.map((m) => line(m))}
             </div>

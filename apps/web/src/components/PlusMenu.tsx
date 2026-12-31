@@ -213,7 +213,7 @@ export function PlusMenu({
             onMouseEnter={cancelHoverClose}
             onMouseLeave={scheduleSubClose}
             style={{ position: "fixed", bottom: at.bottom, left: at.left, maxHeight: at.maxHeight }}
-            className="z-50 w-[19rem] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-2xl border border-line bg-raised p-1.5 shadow-2xl"
+            className="z-50 w-[19rem] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-2xl flottant border p-1.5"
           >
             <button
               type="button"
@@ -349,7 +349,7 @@ export function PlusMenu({
               onMouseEnter={cancelHoverClose}
               onMouseLeave={scheduleSubClose}
               style={flyoutStyle()}
-              className="z-50 flex w-[19rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-line bg-raised p-1.5 shadow-2xl"
+              className="z-50 flex w-[19rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl flottant border p-1.5"
             >
               {sub === "folder" && (
                 <div className="flex min-h-0 flex-col">

@@ -353,7 +353,7 @@ export function ContextPop({ session, liveUsage, running, compactEnFile }: { ses
           role="dialog"
           aria-label="Analyse du contexte"
           style={{ position: "fixed", bottom: at.bottom, maxHeight: at.maxHeight }}
-          className="z-50 w-[23rem] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-3.5 shadow-2xl"
+          className="z-50 w-[23rem] max-w-[calc(100vw-16px)] overflow-x-hidden overflow-y-auto rounded-xl flottant border p-3.5"
         >
           <ContextDetails session={session} liveUsage={liveUsage} running={running} compactEnFile={compactEnFile} onCompactDone={() => close(false)} />
         </div>

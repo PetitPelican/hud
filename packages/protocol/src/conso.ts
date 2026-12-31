@@ -14,9 +14,15 @@ export type AgentConso = { sessionId: string | null; titre: string; agent: Conso
 export type CompteConso = { accountId: string | null; depuis: number; borne: boolean; total: Conso; agents: AgentConso[] };
 export type QuiConsomme = { calcule: number; comptes: CompteConso[] };
 
+/**
+ * À quoi vont les jetons neufs. `recharge` : la conversation renvoyée parce qu'elle a quitté le cache ; `messages` : les
+ * consignes, les messages et les réponses ; `essais` : essais et constructions ; `branches` : les outils branchés.
+ */
+export type NatureConso = "recharge" | "messages" | "lire" | "ecrire" | "essais" | "git" | "web" | "branches" | "sousAgents" | "autres";
+
 export type PeriodeConso = "5h" | "jour" | "semaine";
 /** Un agent et tout ce qu'il a dépensé sur la période. `comptes` : ceux qui ont payé, le plus gros d'abord ; vide s'ils sont inconnus. */
-export type LigneConso = AgentConso & { provider: ProviderId; comptes: string[] };
+export type LigneConso = AgentConso & { provider: ProviderId; comptes: string[]; /** Ses jetons neufs par nature, sous-agents compris ; absent si son moteur ne le dit pas. */ natures?: Partial<Record<NatureConso, number>> };
 /** `sansJetons` : ils ont travaillé, mais leur moteur n'a rien dit de ce qu'il a dépensé. */
 export type ConsoAgents = { calcule: number; periode: PeriodeConso; depuis: number; lignes: LigneConso[]; sansJetons: { sessionId: string; titre: string; provider: ProviderId }[] };
 

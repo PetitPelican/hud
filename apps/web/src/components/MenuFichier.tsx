@@ -118,7 +118,7 @@ export function MenuFichier({
       role="menu"
       aria-label={`Actions sur ${nom}`}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-50 min-w-[14rem] rounded-xl border border-line bg-raised p-1 text-xs shadow-xl"
+      className="fixed z-50 min-w-[14rem] rounded-xl flottant border p-1 text-xs"
     >
       <button
         type="button"

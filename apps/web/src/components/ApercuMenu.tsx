@@ -148,7 +148,7 @@ export function ApercuMenu({ label, ancre, entrees, fermer }: { label: string; a
     });
 
   return (
-    <div ref={cadre} role="menu" aria-label={label} className="fixed z-50 max-h-[calc(100dvh-16px)] w-max min-w-[236px] max-w-[min(20rem,calc(100vw-16px))] overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-raised p-[5px] text-[13px] text-ink shadow-[0_12px_32px_rgb(0_0_0/0.28)]">
+    <div ref={cadre} role="menu" aria-label={label} className="fixed z-50 max-h-[calc(100dvh-16px)] w-max min-w-[236px] max-w-[min(20rem,calc(100vw-16px))] overflow-x-hidden overflow-y-auto rounded-xl flottant border p-[5px] text-[13px] text-ink">
       {rendre(entrees)}
     </div>
   );

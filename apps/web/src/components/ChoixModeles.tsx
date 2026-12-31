@@ -231,7 +231,7 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
         tabIndex={-1}
         onKeyDown={clavier}
         style={etroit ? undefined : at}
-        className={`fixed z-50 flex flex-col overflow-hidden border border-line bg-raised text-ink shadow-xl outline-none ${etroit ? "inset-x-0 bottom-0 max-h-[82dvh] rounded-t-[20px] pb-[max(14px,env(safe-area-inset-bottom))]" : "rounded-[14px]"}`}
+        className={`fixed z-50 flex flex-col overflow-hidden flottant border text-ink outline-none ${etroit ? "inset-x-0 bottom-0 max-h-[82dvh] rounded-t-[20px] pb-[max(14px,env(safe-area-inset-bottom))]" : "rounded-[14px]"}`}
       >
         {etroit && <span aria-hidden className="mx-auto mt-2 mb-1 h-1 w-9 shrink-0 rounded-full bg-line" />}
         <label className="flex h-[46px] shrink-0 items-center gap-2.5 border-b border-line px-3.5 text-muted focus-within:border-live">
