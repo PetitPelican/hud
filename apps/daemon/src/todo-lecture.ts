@@ -41,18 +41,49 @@ const nu = (s: string) => s.replace(/\*\*|`/g, "").trim();
 const MARQUEURS = /^((!|@|\?)[^\s]+\s+)+/;
 const NUMERO = /^\d+[a-z]?( bis)?\.\s+/;
 
+// D'où vient une tâche (« QA, 30/12, V1 : … ») : une date, une heure, un code de lot, un sigle, et des noms entre virgules.
+const REPERE = String.raw`(?:\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\s?h(?:\s?\d{2})?|\d{1,2}:\d{2}|\p{Lu}{1,3}\d+[a-z]?|(?:[Ll]ot|[Vv]ague)\s[\p{Lu}\d]+)`;
+const SITUE = new RegExp(`^${REPERE}$`, "u");
+const MORCEAU = new RegExp(`^(?:${REPERE}|\\p{Lu}{2,})(?:\\s(?:${REPERE}|\\p{Lu}{2,}))*$`, "u");
+const NOM = /^\p{Lu}[\p{L}-]*(?:\s\p{Lu}[\p{L}-]*)?$/u;
+
+/**
+ * Vrai si le texte ne dit que la provenance ou le lot : au moins un repère, et rien d'autre que des repères et des noms.
+ * Un code seul (« P1 : … ») est le nom de la tâche, il reste au titre.
+ */
+function provenance(s: string): boolean {
+  const morceaux = s.trim().split(/\s*[,·]\s*/);
+  if (morceaux.length < 2 && !/\d[/h-]/.test(s)) return false;
+  return morceaux.some((m) => SITUE.test(m) || (MORCEAU.test(m) && /\d/.test(m))) && morceaux.every((m) => MORCEAU.test(m) || NOM.test(m));
+}
+
+/** Sans la provenance qui ouvre la ligne : elle reste dans le détail, le titre dit la tâche. */
+function sansProvenance(s: string): string {
+  for (const m of s.matchAll(/\s?:\s+|\s[—–]\s+/g)) {
+    if (m.index > 60) break;
+    const reste = s.slice(m.index + m[0].length).trim();
+    if (reste && provenance(nu(s.slice(0, m.index)))) return reste;
+  }
+  return s;
+}
+
+/** Avant « : », un début plus court que cela n'est pas encore un titre : la suite reste avec lui. */
+const TITRE_PLEIN = 25;
+
 export function titreCourt(brut: string): string {
-  let s = brut.replace(MARQUEURS, "").replace(NUMERO, "");
+  let s = sansProvenance(brut.replace(MARQUEURS, "").replace(NUMERO, ""));
   const g = s.match(/^\*\*(.+?)\*\*/);
-  if (g) s = g[1]!;
+  if (g) s = sansProvenance(g[1]!);
   s = nu(s.split(/\s+—\s+(?:sortie|contrôle|savoir-faire)(?![\p{L}])/u)[0]!)
     .replace(/\s*\([^()]*\)/g, "")
     .replace(NUMERO, "");
   s = s.replace(/\s*\?\s+(oui|1)\b.*$/i, " ?");
+  let garde = 0;
   for (const r of [/\s—\s/, /\s?:\s/, /\.\s/, /\s?;\s/, /,\s/]) {
     if (s.length <= 60) break;
-    const p = s.split(r)[0]!;
-    if (p.length >= 12) s = p;
+    const p = s.slice(0, garde) + s.slice(garde).split(r)[0]!;
+    if (r.source.includes(":") && p.length < TITRE_PLEIN && p.length < s.length) garde = p.length + r.exec(s)![0].length;
+    else if (p.length >= garde + 12) s = p;
   }
   if (s.length > 60)
     s = s.slice(0, 60).replace(/\s+\S*$/, "").replace(/(\s+(et|ou|de|du|des|la|le|les|à|au|un|une|en|dans|pour|que|qui|sur))+$/i, "") + "…";
@@ -78,6 +109,30 @@ function traduit(ligne: string): { t: string; d: string; fin: string; moi: boole
         ? d.slice(t.length).replace(/^[\s.:,;—]+/, "").replace(/^./, (x) => x.toUpperCase())
         : d;
   return { t, d: [detail, venu ? `Venu de « ${venu} ».` : ""].filter(Boolean).join(" "), fin: fin ? nu(fin) : "", moi: /(^|\s)@user\b/.test(brut) };
+}
+
+/**
+ * Les tâches traduites. Deux tâches différentes n'ont jamais le même titre : si le raccourci les confond, chacune prend
+ * ce qui suit leur début commun.
+ */
+function traduire(taches: Tache[]): Map<Tache, ReturnType<typeof traduit>> {
+  const vues = new Map(taches.map((t) => [t, traduit(t.brut)]));
+  const parTitre = new Map<string, Tache[]>();
+  for (const t of taches) {
+    const titre = vues.get(t)!.t;
+    parTitre.set(titre, [...(parTitre.get(titre) ?? []), t]);
+  }
+  for (const [titre, memes] of parTitre) {
+    if (new Set(memes.map((t) => t.brut)).size < 2) continue;
+    for (const t of memes) {
+      const entier = nu(t.brut.replace(TRACE, "").replace(MARQUEURS, "").replace(NUMERO, ""));
+      const debut = entier.toLowerCase().indexOf(titre.replace(/…$/, "").toLowerCase());
+      const suite = debut < 0 ? "" : entier.slice(debut + titre.replace(/…$/, "").length).replace(/^[\s.:,;—–]+/, "");
+      const propre = suite.split(/(?:^|\s+—\s+)(?:sortie|contrôle|savoir-faire)(?![\p{L}])/u)[0]!.trim();
+      if (propre) vues.set(t, { ...vues.get(t)!, t: titreCourt(propre), d: entier });
+    }
+  }
+  return vues;
 }
 
 /** Une tâche : sa ligne, ses lignes de suite (`propre`), puis ses sous-tâches plus en retrait (`j`). */
@@ -122,8 +177,9 @@ export function lireTodo(texte: string): Todo {
   fermer(lignes.length);
 
   const rangs: Rang[] = [];
+  const vues = traduire(taches);
   const libre = (t: Tache): Rang => {
-    const x = traduit(t.brut);
+    const x = vues.get(t)!;
     const s: TodoEtat = t.marque === "x" ? "fini" : x.moi ? "attend" : t.marque === " " ? "suite" : "comm";
     return { tache: t, vue: { cle: t.cle, s, c: t.marque, t: x.t, d: x.d, fin: x.fin } };
   };
@@ -135,7 +191,7 @@ export function lireTodo(texte: string): Todo {
       continue;
     }
     const c = u.c!;
-    const E = c.etapes.map((t) => ({ t, x: traduit(t.brut) }));
+    const E = c.etapes.map((t) => ({ t, x: vues.get(t)! }));
     for (const e of E.filter((e) => e.x.moi)) rangs.push(libre(e.t));
     const T = E.filter((e) => !e.x.moi);
     if (!T.length) continue;
@@ -182,9 +238,10 @@ export function lireSommeil(texte: string): { todo: Todo; dormants: Dormant[] } 
     const m = SOMMEIL.exec(titreDe(l.t)?.texte ?? "");
     if (m) jours.push({ k, le: m[1]! });
   });
+  const vues = traduire(todo.taches);
   const unites = [
     ...todo.chantiers.map((c) => ({ i: c.i, j: c.j, niveau: c.niveau as number | null, t: titreCourt(c.nom), etapes: c.etapes.length as number | undefined })),
-    ...todo.taches.map((t) => ({ i: t.i, j: t.j, niveau: null, t: traduit(t.brut).t, etapes: undefined })),
+    ...todo.taches.map((t) => ({ i: t.i, j: t.j, niveau: null, t: vues.get(t)!.t, etapes: undefined })),
   ].sort((a, b) => a.i - b.i);
   const dormants: Dormant[] = [];
   let fin = 0;

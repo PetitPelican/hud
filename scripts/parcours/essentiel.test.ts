@@ -46,11 +46,37 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       assert.ok(!(await p.texte()).includes("commande refusée"));
     }));
 
+  test(`${ou} : un agent arrêté par son quota se voit sur sa ligne, et se relance de là`, () =>
+    jouer(hud, `quota ${ou}`, taille, async (p) => {
+      await envoyer(p, `à sec une fois, ${ou}`);
+      await p.voir("You've hit your usage limit");
+      if (taille.tactile) await p.aller(hud.base + "/");
+      await p.voir("Quota atteint");
+      assert.deepEqual(await p.debords(), []);
+      assert.equal(await p.lire<boolean>(`document.body.innerText.includes("arrêté par quota")`), false);
+      await p.cliquer("Relancer");
+      await p.disparu("Quota atteint");
+    }));
+
   test(`${ou} : interrompre un tour qui dure`, () =>
     jouer(hud, `interrompre ${ou}`, taille, async (p) => {
       await envoyer(p, "sois lent");
       await p.voir("j'attends…");
       await p.cliquer("Interrompre");
       await attendre("la fin du tour", () => p.lire<boolean>(`![...document.querySelectorAll('[aria-label="Interrompre"]')].some((e) => e.offsetParent)`));
+    }));
+
+  test(`${ou} : un agent qui n'obéit pas à l'interruption, l'écran le dit puis propose de forcer`, () =>
+    jouer(hud, `forcer ${ou}`, taille, async (p) => {
+      await envoyer(p, "n'obéit pas");
+      await p.voir("j'attends…");
+      await p.cliquer("Interrompre");
+      await p.voir("Interruption…", 1000);
+      await p.voir("Forcer l'arrêt", 15_000);
+      assert.deepEqual(await p.debords(), []);
+      await p.cliquer("Forcer l'arrêt");
+      await p.voir("HUD l'a fermé");
+      await envoyer(p, "répète le retour");
+      await p.voir("reçu : répète le retour");
     }));
 }

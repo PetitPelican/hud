@@ -55,6 +55,11 @@ export class Paralleles {
     return this.toursSeuls.size > 0;
   }
 
+  /** Les tours qu'il a ouverts seul, par leur identifiant : chacun s'arrête comme une commande de fond. */
+  toursOuverts(): string[] {
+    return [...this.toursSeuls];
+  }
+
   /** Sa fin n'est jamais venue : il ne compte plus. */
   oublierToursSeuls(): void {
     this.toursSeuls.clear();

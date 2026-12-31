@@ -35,11 +35,16 @@ export function AlerteConso() {
     <div className="pointer-events-none fixed inset-x-2 top-14 z-[60] flex flex-col gap-2 md:top-auto md:right-4 md:bottom-4 md:left-auto md:w-80">
       {alertes.map((a) => (
         <div key={a.cle} role="alert" data-alerte-conso={a.seuil} className="pointer-events-auto rounded-xl border border-line bg-raised p-3 text-[13px] shadow-2xl">
-          <p className="flex items-center gap-2 text-sm font-medium">
+          <div className="flex items-center gap-2 text-sm font-medium">
             <RondCompte id={a.accountId} />
             <span className="min-w-0 truncate">{a.compte}</span>
             <span className={`ml-auto shrink-0 tabular-nums ${a.seuil >= 90 ? "text-bad" : "text-accent-text"}`}>{a.utilise} %</span>
-          </p>
+            <button type="button" onClick={() => fermer(a.cle)} aria-label="Fermer" title="Fermer" className="-my-1 -mr-1.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink pointer-coarse:-my-2.5 pointer-coarse:h-11 pointer-coarse:w-11">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+                <path d="m2 2 8 8M10 2l-8 8" />
+              </svg>
+            </button>
+          </div>
           <p className="pt-1 text-muted">
             La limite de 5 h de ce compte a passé {a.seuil} %.{a.resetsAt ? ` ${resetText(a.resetsAt)}.` : ""}
           </p>
@@ -53,10 +58,7 @@ export function AlerteConso() {
               ))}
             </ul>
           )}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => fermer(a.cle)} className="rounded-full px-3 py-1 text-muted hover:text-ink max-md:min-h-11">
-              Fermer
-            </button>
+          <div className="flex justify-end pt-2">
             <button type="button" onClick={() => (fermer(a.cle), set({ sheet: "usage" }))} className="rounded-full border border-line bg-surface px-3 py-1 hover:bg-hover max-md:min-h-11">
               Voir la consommation
             </button>

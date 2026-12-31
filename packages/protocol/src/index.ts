@@ -1404,7 +1404,8 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("permission"), sessionId: z.string(), requestId: z.string(), optionId: z.string() }),
   z.object({ type: z.literal("answer"), sessionId: z.string(), requestId: z.string(), answers: z.array(AnswerInput).max(12) }),
   z.object({ type: z.literal("dismiss"), sessionId: z.string(), requestId: z.string() }),
-  z.object({ type: z.literal("cancel"), sessionId: z.string() }),
+  /** Interrompt le tour. `force` : l'agent n'a pas obéi à une première demande, il se ferme et reprend au message suivant. */
+  z.object({ type: z.literal("cancel"), sessionId: z.string(), force: z.literal(true).optional() }),
   /** Arrête un sous-agent ou une commande en arrière-plan, et lui seul. */
   z.object({ type: z.literal("cancel_subagent"), sessionId: z.string(), id: z.string().max(200) }),
   z.object({ type: z.literal("set_mode"), sessionId: z.string(), mode: z.string() }),

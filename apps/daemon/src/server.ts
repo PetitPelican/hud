@@ -35,7 +35,7 @@ import { RemoteController, tunnelHostname } from "./remote.ts";
 import { avecRedemarrages, mettreAJourAgent } from "./maj-agents.ts";
 import { cibleEcart, EnvoisVerif, envoyerEcart, lancerVerification, lireMonitoring, resultatCourant } from "./verifications.ts";
 import { declaredHosts, hostAllowed } from "./host-guard.ts";
-import { cibleOuvrable, describe, hidden, locate, MAX_RAW, mimeOf, ecranPolicy, fenetreApercu, previewPolicy, Previews } from "./files.ts";
+import { cibleOuvrable, describe, locate, MAX_RAW, mimeOf, ecranPolicy, fenetreApercu, previewPolicy, Previews } from "./files.ts";
 import { ARTIFACT_PREFIX, artifactSubpath } from "./pages.ts";
 import { montrerSurDisque, trouverVsCode } from "./ouvrir.ts";
 import { listProjects } from "./git.ts";
@@ -1349,7 +1349,9 @@ export async function buildServer({ config, manager, providers: listProviders = 
         const view = describe(artDir, sub, previews.grant(s.id, s.cwd) + ARTIFACT_PREFIX);
         return { ...view, path: ARTIFACT_PREFIX + view.path };
       }
-      return describe(s.cwd, path, previews.grant(s.id, s.cwd), manager.writtenFiles(s.id));
+      const view = describe(s.cwd, path, previews.grant(s.id, s.cwd), manager.writtenFiles(s.id));
+      previews.ouvre(s.id, view.path);
+      return view;
     } catch (e) {
       return reply.code(400).send({ error: (e as Error).message });
     }
@@ -1424,9 +1426,9 @@ export async function buildServer({ config, manager, providers: listProviders = 
         if (!sub || !artDir) return absent();
         found = locate(artDir, sub);
       } else {
-        if (hidden(rel.split(/[\\/]+/).join("/"))) return absent();
         // Hors du dossier, seuls les fichiers que la session a écrits : une page posée ailleurs garde ses feuilles et scripts.
         found = locate(grant.cwd, rel, manager.writtenFiles(grant.sessionId));
+        if (!previews.sert(grant.sessionId, found.rel)) return absent();
       }
     } catch {
       return absent();
@@ -1868,7 +1870,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
           case "dismiss":
             return manager.resolveQuestion(msg.sessionId, msg.requestId, null);
           case "cancel":
-            return manager.cancel(msg.sessionId);
+            return msg.force ? manager.forcerArret(msg.sessionId) : manager.cancel(msg.sessionId);
           case "cancel_subagent":
             return void manager.cancelSubagent(msg.sessionId, msg.id)?.catch((e) => fail(e, msg.sessionId));
           case "set_mode":

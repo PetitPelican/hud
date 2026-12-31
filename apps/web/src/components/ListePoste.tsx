@@ -1,6 +1,6 @@
 // La liste d'un poste dans la barre de gauche : celle de la vue à un poste, et chaque bloc de la vue « Tous ».
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AttachDialog, Glissement, QuotaResumeBanner, SECTION, SessionRow, useASuivre } from "./Chrome.tsx";
+import { AttachDialog, Glissement, RelancerQuota, SECTION, SessionRow, useASuivre } from "./Chrome.tsx";
 import { Point } from "./LignePostes.tsx";
 import { IconePoste } from "./MarquePoste.tsx";
 import { NomPoste } from "./NomPoste.tsx";
@@ -356,11 +356,17 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
   if (!visible) return null;
   const attendent = suivis.filter((id) => attendHumain(suiviEtats[id]!)).length;
   /** Les lignes « à suivre » : les mêmes cartes dans les deux affichages. */
+  const arretes = suivis.filter((id) => suiviEtats[id] === "quota");
   const lignesSuivies = () => {
     const cle = pli(SUIVI_CLE);
     const { montres, caches } = more.includes(cle) ? { montres: suivis, caches: 0 } : repliSuivi(suivis, suiviEtats, [activeId, splitId]);
     return (
       <>
+        {actif && arretes.length > 1 && (
+          <RelancerQuota ids={arretes} className="self-end rounded-md px-2.5 py-0.5 text-2xs font-medium max-md:min-h-11">
+            Relancer les {arretes.length} agents au quota atteint
+          </RelancerQuota>
+        )}
         {montres.map((id) => row({ s: sessions[id]!, label: rowLabel(sessions[id]!, projects) }, { suivi: { etat: suiviEtats[id]!, section: origine(sessions[id]!, sections, projects) } }))}
         {(caches > 0 || more.includes(cle)) && (
           <button onClick={() => setMore(caches > 0 ? [...more, cle] : more.filter((k) => k !== cle))} className="ml-[27px] self-start rounded-md px-2 py-0.5 text-2xs text-muted hover:bg-hover hover:text-ink max-md:min-h-11">
@@ -374,7 +380,6 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
   const liste = (
     <>
       <Glissement cle={suivisCle} main={mainListe} className={bloc ? "" : "min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-48"}>
-        {actif && <QuotaResumeBanner />}
         {bloc && !lues && !muet && <p className="px-2.5 py-2 text-xs text-muted">Lecture des agents…</p>}
         {bloc && muet && <CartePanne bloc={bloc} panne={muet} maintenant={maintenant} />}
         {bloc && suivis.length > 0 && (

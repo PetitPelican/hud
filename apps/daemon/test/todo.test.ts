@@ -68,6 +68,43 @@ test("lecture : les états, le chantier, le titre court, le choix et « Fini qua
   assert.equal(L[1]!.etapes![1]!.titre, "Comparer dix applications");
 });
 
+const titres = (...l: string[]) => lireTodo(l.map((x) => `- [ ] ${x}\n`).join("")).rangs.map((r) => r.vue.t);
+
+test("titre court : la provenance qui ouvre la ligne ne mange pas la tâche, elle reste dans le détail", () => {
+  const lignes = [
+    "QA, 30/12, V0 : P0.2 ParcoursDuCompte 0/11 sur compte neuf, sept essais à rejouer",
+    "QA, 30/12, V1 : 1.11 modèles de la base, 95 tables et essai d'empreinte",
+    "QA, 30/12, V2 : 3.9 ancienne app, une panne n'est plus un refus",
+    "QA, 31/12, 16 h 30 : relire la page des tarifs",
+    "**QA, 31/12, V3** : ranger les images",
+    "!haut Marie Dupont, lot B — écrire la lettre",
+  ];
+  assert.deepEqual(titres(...lignes), [
+    "P0.2 ParcoursDuCompte 0/11 sur compte neuf",
+    "1.11 modèles de la base, 95 tables et essai d'empreinte",
+    "3.9 ancienne app, une panne n'est plus un refus",
+    "Relire la page des tarifs",
+    "Ranger les images",
+    "Écrire la lettre",
+  ]);
+  assert.match(lireTodo(`- [ ] ${lignes[0]}\n`).rangs[0]!.vue.d, /^QA, 30\/12, V0 : P0\.2 .* sept essais à rejouer$/);
+  // Les étapes d'un chantier passent par le même chemin.
+  const e = lireTodo(`## Parcours — Audit\n${lignes.slice(0, 3).map((l) => `- [ ] ${l}\n`).join("")}`).rangs[0]!.vue.etapes!;
+  assert.equal(new Set(e.map((x) => x.titre)).size, 3);
+});
+
+test("titre court : un vrai titre se coupe à ses deux-points, un début trop court garde sa suite", () => {
+  assert.deepEqual(titres("Refaire la page des tarifs publics : trois offres, un tableau, et les liens vers chaque application"), ["Refaire la page des tarifs publics"]);
+  assert.deepEqual(titres("Site public : reprendre la page des tarifs avec ses trois offres, puis les liens"), ["Site public : reprendre la page des tarifs avec ses trois…"]);
+  assert.deepEqual(titres("Publier V2 : relire, puis envoyer", "P1 — anglais par défaut"), ["Publier V2 : relire, puis envoyer", "P1 — anglais par défaut"]);
+});
+
+test("titre court : deux tâches au même début ont chacune le leur ; deux lignes identiques gardent le même", () => {
+  const debut = "Retour de la contre-expertise du site";
+  assert.deepEqual(titres(`${debut} : la page des tarifs dépasse au téléphone`, `${debut} : le lien du pied de page ne répond pas`), ["La page des tarifs dépasse au téléphone", "Le lien du pied de page ne répond pas"]);
+  assert.deepEqual(titres("Alléger les images", "Alléger les images"), ["Alléger les images", "Alléger les images"]);
+});
+
 const GESTES: [string, (m: ReturnType<typeof monter>) => TodoGeste][] = [
   ["déplacer vers le haut", (m) => ({ type: "deplacer", cle: m.de("Préparer").cle, avant: m.de("Réécrire").cle })],
   ["déplacer à la fin", (m) => ({ type: "deplacer", cle: m.de("Réécrire").cle, avant: null })],

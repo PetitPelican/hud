@@ -40,7 +40,10 @@ saisie, et part à la fin du **tour**, quand l'agent te rend la main. Dans la fi
 modifier un message, le déplacer, le retirer, l'envoyer tout de suite, ou mettre la file en
 pause. Vingt messages au plus.
 
-Pour l'arrêter : le bouton d'interruption (■). Ce qu'il a déjà fait reste fait.
+Pour l'arrêter : le bouton d'interruption (■). Il se remplit dès que tu cliques, et ce que l'agent
+a déjà fait reste fait. S'il n'obéit pas en quelques secondes, le bouton devient **Forcer
+l'arrêt** : HUD ferme l'agent et ses commandes en arrière-plan, et la conversation reprend à
+ton prochain message.
 
 ## Quand il te pose une question
 
@@ -55,7 +58,8 @@ réponse part à l'agent en message.
 ## Retrouver ceux qui t'attendent
 
 En haut de la liste, **À suivre** rassemble les agents qui te posent une question,
-attendent ton accord, sont en erreur, ont fini sans que tu aies lu, ou travaillent.
+attendent ton accord, sont en erreur, ont fini sans que tu aies lu, ou travaillent. Un agent arrêté
+par son forfait y reste, marqué « Quota atteint » ; **Relancer**, sur sa ligne, le fait reprendre.
 
 ## Suivre un plan
 

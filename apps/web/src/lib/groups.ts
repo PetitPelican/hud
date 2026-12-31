@@ -7,7 +7,7 @@
 // L'ordre est alphabétique par défaut, pour que les lignes ne bougent pas quand un agent
 // travaille ; le menu de rangement le change (date, état, sens).
 import type { Project, SessionSummary } from "../../../../packages/protocol/src/index.ts";
-import { auTravail, etatListe } from "./etat.ts";
+import { arretQuota, auTravail, etatListe } from "./etat.ts";
 
 /** `depth` : rangée sous sa session mère (0 à la racine de sa section). */
 export type Row = { s: SessionSummary; label: string; depth?: number };
@@ -340,18 +340,19 @@ export function groupState(g: Group): "waiting" | "running" | "idle" {
 }
 
 /** Pastille d'état devant un agent dans la barre latérale (façon Claude) : rien au repos déjà lu. */
-export type SessionDot = "waiting" | "running" | "done" | "error" | null;
-export function sessionDot(s: Pick<SessionSummary, "status" | "compactage" | "sousAgents">, fresh: boolean): SessionDot {
+export type SessionDot = "waiting" | "running" | "done" | "error" | "quota" | null;
+export function sessionDot(s: Pick<SessionSummary, "status" | "compactage" | "sousAgents" | "halted">, fresh: boolean): SessionDot {
   if (s.status === "waiting_question" || s.status === "waiting_permission") return "waiting";
   if (auTravail(s)) return "running";
   if (s.status === "error") return "error";
+  if (arretQuota(s)) return "quota";
   if (fresh) return "done";
   return null;
 }
 
 /** Le signe devant le nom d'un agent : un seul à la fois. Ce qui tourne en fond ne se montre que si rien d'autre n'est à dire. */
 export type Signe = Exclude<SessionDot, null> | "task" | null;
-export function signeAgent(s: Pick<SessionSummary, "status" | "tasks" | "compactage" | "sousAgents">, fresh: boolean): Signe {
+export function signeAgent(s: Pick<SessionSummary, "status" | "tasks" | "compactage" | "sousAgents" | "halted">, fresh: boolean): Signe {
   const etat = sessionDot(s, fresh);
   if (etat) return etat;
   // Une page servie seule ne se signale pas : l'agent est au repos.

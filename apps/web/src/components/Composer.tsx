@@ -31,6 +31,7 @@ import { DemandeCarte } from "./Demande.tsx";
 import { LigneSaisie } from "./Parallele.tsx";
 import type { Jauge } from "../lib/contexte.ts";
 import { surPlusieursRangs } from "../lib/largeur.ts";
+import { useArret } from "../lib/arret.ts";
 import { EtiquetteAuteur, titreInformation } from "./Auteur.tsx";
 import type { PlanEntry, ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
@@ -602,6 +603,23 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
   );
 }
 
+/** Le carré d'arrêt : il répond au clic, puis propose de fermer un agent qui n'obéit pas. */
+function BoutonArret({ id, dehors, onClick }: { id: string | undefined; dehors: boolean; onClick: () => void }) {
+  const arret = useArret(id);
+  if (arret === "lent" && !dehors)
+    return (
+      <button data-aide="interrompre" onClick={onClick} title="L'agent ne s'arrête pas. HUD le ferme, avec ses commandes en arrière-plan ; la conversation reprend à ton prochain message." className="hud-btn-stop h-9 shrink-0 rounded-full px-3 text-xs">
+        Forcer l'arrêt
+      </button>
+    );
+  const demande = arret === "demande";
+  return (
+    <button data-aide="interrompre" data-arret={demande || undefined} aria-busy={demande} onClick={onClick} aria-label={demande ? "Interruption en cours" : "Interrompre"} title={demande ? "Interruption en cours…" : "Interrompre"} className="hud-btn-stop grid h-9 w-9 shrink-0 place-items-center rounded-full">
+      <span className="h-2.5 w-2.5 rounded-[2.5px] bg-[#f87171]" />
+    </button>
+  );
+}
+
 export function Composer({ session, running, pending, asks, agents, commandes, suggestion, queued, queuePaused = false, liveUsage = null }: { session: SessionSummary | null; running: boolean; pending: Permission[]; asks: Ask[]; agents: Timeline["agents"]; commandes: Timeline["commandes"]; suggestion: string | null; queued: Queued[]; queuePaused?: boolean; liveUsage?: Jauge | null }) {
   const { modes, forgetMode } = usePick("modes", "forgetMode");
   const shownAsk = useQuestionMontree(asks);
@@ -1101,9 +1119,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
             className="block min-w-0 flex-1 resize-none self-center bg-transparent px-1.5 py-1.5 text-base leading-relaxed sans-contour placeholder:text-muted"
           />
             {running && (
-              <button data-aide="interrompre" onClick={cancel} aria-label="Interrompre" title="Interrompre" className="hud-btn-stop grid h-9 w-9 shrink-0 place-items-center rounded-full">
-                <span className="h-2.5 w-2.5 rounded-[2.5px] bg-[#f87171]" />
-              </button>
+              <BoutonArret id={session?.id} dehors={Boolean(session?.outside)} onClick={cancel} />
             )}
             {/* L'éclair : comme Ctrl+Entrée, pour la souris et le doigt. */}
             {session && ready && (

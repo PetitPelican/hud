@@ -1,28 +1,29 @@
 // La section « À suivre », en haut de la liste : tout agent qui n'est pas au repos y monte, et retourne dans sa section
 // quand il n'y a plus rien à en attendre (demandé le 29/12/2026 ; forme et règles de Designer).
 import type { Project, Section, SessionSummary } from "../../../../packages/protocol/src/index.ts";
-import { auTravail, etatListe } from "./etat.ts";
+import { arretQuota, auTravail, etatListe } from "./etat.ts";
 import { place, type Group } from "./groups.ts";
 import { unread, type Seen } from "./seen.ts";
 
-export type Etat = "question" | "accord" | "erreur" | "fini" | "lu" | "travail" | "commande";
+export type Etat = "question" | "accord" | "erreur" | "quota" | "fini" | "lu" | "travail" | "commande";
 
 /** Les mots de chaque état, et leur couleur. */
 export const MOTS: Record<Etat, { texte: string; ton: string }> = {
   question: { texte: "Te pose une question", ton: "text-accent-text" },
   accord: { texte: "Attend ton accord", ton: "text-accent-text" },
   erreur: { texte: "En erreur", ton: "text-bad" },
+  quota: { texte: "Quota atteint", ton: "text-bad" },
   fini: { texte: "Fini, à relire", ton: "text-ink" },
   lu: { texte: "Lu", ton: "text-muted" },
   travail: { texte: "Au travail", ton: "text-muted" },
   commande: { texte: "Commande en cours", ton: "text-muted" },
 };
-/** Il attend l'humain : une question, un accord, une erreur, un travail fini à relire. Lui seul est une carte, et compte dans la pastille. */
+/** Il attend l'humain : une question, un accord, une erreur, un quota atteint, un travail fini à relire. Lui seul est une carte, et compte dans la pastille. */
 export const attendHumain = (e: Etat): boolean => !enCours(e) && e !== "lu";
 /** Il avance sans l'humain : son tour, ou une commande lancée en arrière-plan, qui le réveillera à sa fin. */
 const enCours = (e: Etat | undefined): boolean => e === "travail" || e === "commande";
 /** Une question et un accord ont le même rang : ils attendent l'humain tous les deux. */
-const RANG: Record<Etat, number> = { question: 0, accord: 0, erreur: 1, fini: 2, lu: 2, travail: 3, commande: 4 };
+const RANG: Record<Etat, number> = { question: 0, accord: 0, erreur: 1, quota: 1, fini: 2, lu: 2, travail: 3, commande: 4 };
 
 /** Le nom de la section dans les groupes repliés, gardés sur l'appareil : aucun dossier ne s'appelle ainsi. */
 export const SUIVI_CLE = "@a-suivre";
@@ -73,6 +74,8 @@ export function avancer(suivi: Suivi | null, sessions: SessionSummary[], seen: S
     else if (etat === "waiting_permission") etats[s.id] = "accord";
     else if (etat === "error") etats[s.id] = "erreur";
     else if (auTravail(s)) monter(s.id, "travail");
+    // Arrêté par son forfait : il reste là, même lu, tant que personne ne l'a relancé.
+    else if (arretQuota(s)) etats[s.id] = "quota";
     // Fini : à relire ; ouvert, il est « Lu » sur-le-champ, et garde sa place tant que sa conversation est à l'écran.
     else if (etat === "idle" && unread(s, seen, false)) etats[s.id] = "fini";
     // Lu, mais ses essais tournent encore : il reprendra seul à leur fin. Une page servie, elle, reste allumée sans rien promettre.

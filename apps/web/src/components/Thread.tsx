@@ -1,6 +1,7 @@
 // Le fil de conversation : messages, réflexion repliée, et — le point clé — les
 // appels d'outils regroupés en une ligne discrète qu'on déplie pour le détail.
 import { lignesDiff } from "../lib/demande.ts";
+import { useArret } from "../lib/arret.ts";
 import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -790,6 +791,7 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
   // longue commande ne laissait rien voir (demandé le 28/12). Seules sa réflexion en cours (elle a le sien) et une
   // demande qui attend l'humain le remplacent.
   const geste = useGesteCalme(doing);
+  const arret = useArret(sessionId);
   const waiting = tl.running && tl.pending.length === 0 && tl.asks.every((a) => a.deferred !== undefined) && !(last?.kind === "thinking" && last.endedAt === null);
   const fait = last?.kind === "assistant" ? "Écrit…" : last?.kind === "tools" && last.tools.some((t) => t.status === "pending" || t.status === "in_progress") ? "Travaille…" : "Réfléchit…";
   return (
@@ -835,7 +837,7 @@ export function Thread({ sessionId, side = false }: { sessionId: string | null; 
           {(waiting || (busy && !tl.running && tl.pending.length === 0 && tl.asks.length === 0)) && (
             <div className="flex items-center gap-2.5 pt-1 text-sm text-muted" role="status" aria-label="L'agent travaille">
               <ActivityGlyph moteur={provider} kind={geste ?? "think"} size={20} />
-              <span>{geste ? `${VERB[geste]}…` : fait}</span>
+              <span>{arret === "demande" ? "Interruption…" : arret ? "L'agent tarde à s'arrêter" : geste ? `${VERB[geste]}…` : fait}</span>
             </div>
           )}
           {tasks?.length ? <TasksLine tasks={tasks} moteur={provider} fixe={tl.running || busy || waiting} /> : null}

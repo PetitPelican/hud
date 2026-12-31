@@ -12,7 +12,7 @@ import { attendHumain, avancer, DOUBLE_CLIC_MS, etatsTenus, finTenue, MOTS, ordr
 import { groupPages } from "../lib/pages.ts";
 import { RangementMenu } from "./Rangement.tsx";
 import { useEntreeCompte } from "./ChoixCompte.tsx";
-import { MarqueCompte } from "./CompteAgent.tsx";
+import { MarqueCompte, useBloque } from "./CompteAgent.tsx";
 import { LignePostes } from "./LignePostes.tsx";
 import { entreeRedemarrer } from "./Redemarrer.tsx";
 import { AtelierSommaire } from "./ALaDemande.tsx";
@@ -25,7 +25,7 @@ import { pointPoste } from "../lib/poste.ts";
 import { useReseau } from "../lib/reseauPrive.ts";
 import { useServices } from "../lib/services.ts";
 import { useRelecture } from "../lib/relecture.ts";
-import { sousAgentsSeuls } from "../lib/etat.ts";
+import { arretQuota, sousAgentsSeuls } from "../lib/etat.ts";
 import { ActivityGlyph } from "./ActivityGlyph.tsx";
 import { PetitEcran } from "./aide/Cto.tsx";
 import { BlocsPostes, ListePoste } from "./ListePoste.tsx";
@@ -563,6 +563,7 @@ function Glyph({ d, size = 16, plain = false }: { d: string; size?: number; plai
 function StatusDot({ s, fresh = false, fixe = false }: { s: SessionSummary; fresh?: boolean; fixe?: boolean }) {
   const signe = signeAgent(s, fresh);
   const geste = useGesteCalme(s.doing ?? "think");
+  const bloque = useBloque(s);
   if (!signe) return null;
   // Ce qui reste en fond pendant que l'agent travaille se lit au survol et au pied du fil, jamais en seconde animation.
   const fond = s.tasks?.length && signe !== "task" ? ` · ${s.tasks.length} en fond` : "";
@@ -572,7 +573,7 @@ function StatusDot({ s, fresh = false, fixe = false }: { s: SessionSummary; fres
   const dansLeFil = !seuls || fondDansLeFil;
   if (signe === "running") return <ActivityGlyph moteur={s.provider} kind={seuls ? "sous" : geste} suite={fond} fixe={fixe && dansLeFil} liste />;
   if (signe === "task") return <ActivityGlyph moteur={s.provider} kind={signe} fixe={fixe && fondDansLeFil} />;
-  const [couleur, mots] = signe === "waiting" ? ["bg-accent", STATUS[s.status] || "attend une réponse"] : signe === "done" ? ["bg-live", "terminé, pas encore lu"] : ["bg-bad", "erreur"];
+  const [couleur, mots] = signe === "waiting" ? ["bg-accent", STATUS[s.status] || "attend une réponse"] : signe === "done" ? ["bg-live", "terminé, pas encore lu"] : signe === "quota" ? ["bg-bad", `arrêté, quota atteint${bloque ? ` : ${bloque[0]!.toLowerCase()}${bloque.slice(1)}` : ""}`] : ["bg-bad", "erreur"];
   return <span className={`h-2 w-2 shrink-0 rounded-full ${couleur}`} role="img" aria-label={mots + fond} title={mots[0]!.toUpperCase() + mots.slice(1) + fond} />;
 }
 
@@ -765,6 +766,8 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
   };
   // « À suivre » : qui attend l'humain est une carte, qui travaille une ligne nue ; même contour, rien ne bouge de l'une à l'autre.
   const carte = suivi && attendHumain(suivi.etat);
+  // Sur un autre poste, le relancer d'ici viserait le mauvais service.
+  const relancable = !ailleurs && !muet && arretQuota(s);
   const CARTE = "bg-[color-mix(in_srgb,var(--accent)_4%,var(--raised))]";
   const fond = dropPos === "inside" ? "bg-accent/12" : picked ? "bg-sel" : active ? `${carte ? CARTE : ""} md:bg-sel` : side ? "bg-sel/70" : carte ? `${CARTE} md:hover:bg-[color-mix(in_srgb,var(--accent)_8%,var(--raised))]` : "md:hover:bg-hover";
   return (
@@ -824,7 +827,7 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
             onMouseDown={(e) => e.shiftKey && e.preventDefault()}
             aria-current={active ? "true" : undefined}
             aria-pressed={picked || undefined}
-            className={`block w-full rounded-[inherit] px-2.5 text-left active:bg-sel max-md:min-h-11 max-md:px-3 max-md:py-2.5 md:min-h-[28px] md:py-[5px] ${suivi ? "" : "md:pr-14"}`}
+            className={`block w-full rounded-[inherit] px-2.5 text-left active:bg-sel max-md:min-h-11 max-md:px-3 max-md:py-2.5 md:min-h-[28px] md:py-[5px] ${suivi ? (relancable ? "!pr-20" : "") : "md:pr-14"}`}
           >
             {suivi && (
               <span className="flex items-center gap-2.5">
@@ -840,8 +843,8 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
                   <span className="flex items-baseline gap-2 text-[11px] leading-tight max-md:text-sm">
                     <span className={`shrink-0 ${MOTS[suivi.etat].ton}`}>{MOTS[suivi.etat].texte}</span>
                     <MarqueCompte s={s} poste={poste} className="max-w-[60%] shrink-0" />
-                    {/* La section d'origine se coupe la première, et laisse la place au « … » de la ligne survolée. */}
-                    <span className={`ml-auto min-w-0 truncate text-muted md:group-focus-within:invisible md:group-hover:invisible ${active ? "md:invisible" : ""}`}>{suivi.section}</span>
+                    {/* La section d'origine se coupe la première, et laisse la place au « … » de la ligne survolée, ou à « Relancer ». */}
+                    {!relancable && <span className={`ml-auto min-w-0 truncate text-muted md:group-focus-within:invisible md:group-hover:invisible ${active ? "md:invisible" : ""}`}>{suivi.section}</span>}
                   </span>
                 </span>
               </span>
@@ -869,13 +872,19 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
           <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 max-md:right-4">
             {!suivi && <StateIcon s={s} />}
           </span>
+          {suivi && relancable && (
+            <RelancerQuota ids={[s.id]} className="absolute inset-y-0 right-2.5 text-[11px] font-medium max-md:right-3 max-md:text-sm">
+              Relancer
+            </RelancerQuota>
+          )}
           {/* Le « … » de l'app Claude, sur la ligne survolée ou ouverte : renommer, à côté, épingler, archiver, supprimer. */}
-          <span className={`absolute inset-y-0 ${suivi ? "right-1.5" : "right-7"} hidden items-center md:group-focus-within:flex md:group-hover:flex md:has-[[aria-expanded=true]]:flex ${active ? "md:flex" : ""}`}>
+          <span className={`absolute inset-y-0 ${suivi ? (relancable ? "right-16" : "right-1.5") : "right-7"} hidden items-center md:group-focus-within:flex md:group-hover:flex md:has-[[aria-expanded=true]]:flex ${active ? "md:flex" : ""}`}>
             <MoreMenu
               label={`Actions sur ${label} — ${s.title}`}
               className="grid h-6 w-6"
               items={[
                 { label: "Renommer", icone: "renommer", run: startRename },
+                ...(relancable ? [{ label: "Relancer", icone: "redemarrer" as const, run: () => void useStore.getState().resumeQuotaStopped([s.id]) }] : []),
                 ...(s.kind === "chat" || ailleurs ? [] : [{ label: "Réglages de l'agent…", icone: "reglages" as const, run: () => useStore.getState().set({ sheet: "agent", reglagesAgent: { cwd: s.cwd, partie: null } }) }]),
                 ...compte,
                 ...(s.kind === "chat" || ailleurs ? [] : [entreeRedemarrer(s, label)]),
@@ -1124,34 +1133,21 @@ export function Login() {
   );
 }
 
-export function QuotaResumeBanner() {
-  const sessions = useStore((s) => s.sessions);
-  const resumeQuotaStopped = useStore((s) => s.resumeQuotaStopped);
+/** Relancer un agent arrêté par son quota, ou plusieurs d'un coup : il reprend sa file, sinon son sujet. */
+export function RelancerQuota({ ids, className, children }: { ids: string[]; className: string; children: ReactNode }) {
   const [busy, setBusy] = useState(false);
-  const stopped = Object.values(sessions).filter((s) => !s.archived && s.halted === "limit");
-  if (stopped.length === 0) return null;
-  const count = stopped.length;
-  const title = count > 1 ? `${count} agents arrêtés par quota` : "1 agent arrêté par quota";
   return (
-    <div className="mb-2.5 rounded-xl border border-accent/25 bg-accent/10 px-3 py-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate text-xs font-semibold text-accent-text">{title}</div>
-          <div className="truncate text-[11px] text-muted">{busy ? "Relance en cours…" : "Relancer sur leurs sujets"}</div>
-        </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await resumeQuotaStopped();
-            setBusy(false);
-          }}
-          className="shrink-0 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-bg transition hover:opacity-85 disabled:opacity-40"
-        >
-          {busy ? "…" : "Relancer"}
-        </button>
-      </div>
-    </div>
+    <button
+      type="button"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        await useStore.getState().resumeQuotaStopped(ids);
+        setBusy(false);
+      }}
+      className={`${className} text-accent-text hover:text-ink disabled:opacity-40`}
+    >
+      {busy ? "Relance…" : children}
+    </button>
   );
 }

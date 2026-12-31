@@ -297,7 +297,8 @@ async function prompt(id, params) {
   // Le départ raté : la requête est refusée avant que l'agent ait fait quoi que ce soit.
   if (dit.includes("refus net")) return out({ jsonrpc: "2.0", id, error: { code: -32603, message: "envoi refusé" } });
   // La limite de quota dite en réponse, sans erreur : l'agent n'a rien pris.
-  if (dit.includes("à sec")) {
+  // « Une fois » : la suite passe, comme après la remise à zéro.
+  if (dit.includes("à sec") && !(dit.includes("une fois") && (globalThis.secVu = (globalThis.secVu ?? 0) + 1) > 1)) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "You've hit your usage limit" } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
@@ -309,6 +310,18 @@ async function prompt(id, params) {
     return;
   }
   if (dit.includes("figé")) return void update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "je commence" } });
+  // « fantôme » : interrompu, il rend la main puis annonce un tour à lui dont la fin ne vient pas, comme le vrai
+  // connecteur quand Claude avait déjà pris le message (mesuré le 31/12/2026). « n'obéit pas » : il reste sourd.
+  if (dit.includes("fantôme") || dit.includes("n'obéit pas")) {
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "j'attends…" } });
+    if (dit.includes("n'obéit pas")) return;
+    while (!cancelled.has(sid)) await new Promise((r) => setTimeout(r, 10));
+    out({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+    await new Promise((r) => setTimeout(r, 60));
+    const asyncTaskId = "autonomous-turn-" + ++gestes;
+    fonds.set(asyncTaskId, dit.includes("têtu") ? "sourd" : "vit");
+    return void update(sid, { sessionUpdate: "async_task_spawned", asyncTaskId, name: "Claude is working", taskType: "turn", description: "Claude Code started a turn without a prompt.", showInTranscript: false, canStop: true });
+  }
   if (dit.includes("lent")) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "j'attends…" } });
     enTour.add(sid);

@@ -45,6 +45,12 @@ export function MarqueCompte({ s, poste, className = "" }: { s: SessionSummary; 
   );
 }
 
+/** « Bloqué jusqu'à 15:40 » quand le forfait refuse le compte de cet agent, sinon `null`. */
+export function useBloque(s: SessionSummary): string | null {
+  const { usage, usages, accountProfiles } = usePick("usage", "usages", "accountProfiles");
+  return bloqueDit(usageDe(s, { usage, usages, accountProfiles }).usage, Date.now());
+}
+
 /** En haut de la conversation : toujours là. Un clic ouvre ses limites et « Changer de compte ». */
 export function CompteEnTete({ s }: { s: SessionSummary }) {
   const v = useVu(s);

@@ -129,6 +129,9 @@ export const TURN_SILENCE_MS = 30 * 60_000;
 export const TURN_BG_SILENCE_MS = 2 * 60 * 60_000;
 /** Après l'interruption restée sans effet, le délai avant que HUD ferme la liaison (et arrête l'agent). */
 export const TURN_KILL_MS = 30_000;
+/** Un tour que l'agent ouvre seul si peu après une interruption est la suite de ce qu'elle arrêtait. */
+const ARRET_SUITE_MS = 5_000;
+const ARRET_FORCE = "L'agent ne s'arrêtait pas : HUD l'a fermé. Il reprend cette conversation à ton prochain message.";
 /** Des arrêts rapprochés se disent à l'agent en un seul message. */
 const ARRETS_DITS_MS = 3_000;
 /** Au plus ce temps pour arrêter les commandes d'un agent qu'on éteint : il s'éteint ensuite de toute façon. */
@@ -189,6 +192,10 @@ type Live = {
   lastAutoCompactAt?: number;
   /** Le tour s'arrête parce que HUD remet la réponse de l'humain à une question, pas sur un « Interrompre ». */
   coupePourReponse?: boolean;
+  /** Quand « Interrompre » a été demandé, tant qu'aucun message n'est reparti. */
+  arretA?: number;
+  /** « Forcer l'arrêt » : la liaison se ferme parce que l'humain l'a voulu, pas sur une panne. */
+  force?: true;
   /** Minuterie d'auto-compactage après inactivité prolongée. */
   idleTimer?: ReturnType<typeof setTimeout>;
   /** Le dernier signe de l'agent (une `session/update`, en dehors des rejeux) : le chien de garde des tours hors HUD le lit. */
@@ -2598,7 +2605,8 @@ export class SessionManager extends EventEmitter {
     this.watchOutside(id, live);
   }
 
-  private onClose(id: string, provider: ProviderId, live: Live, reason: string): void {
+  private onClose(id: string, provider: ProviderId, live: Live, raison: string): void {
+    const reason = live.force ? ARRET_FORCE : raison;
     const enPoste = this.live.get(id) === live;
     if (enPoste) {
       this.live.delete(id);
@@ -2661,9 +2669,31 @@ export class SessionManager extends EventEmitter {
    */
   private tourSeulOuvert(id: string, live: Live): void {
     if (this.stopped || this.removed.has(id) || this.hudTurnInFlight(id, live)) return;
+    // Interrompu dans sa première seconde, Claude a parfois déjà pris le message : il annonce alors un tour à lui, dont
+    // la fin ne vient pas toujours, et la session restait « au travail » (mesuré le 31/12 : 5 fois sur 7, sans fin en
+    // 40 s, un second « Interrompre » sans effet). L'humain l'a arrêté : il s'arrête, sans se remontrer au travail.
+    if (live.arretA !== undefined && Date.now() - live.arretA < ARRET_SUITE_MS) return this.arreterToursSeuls(id, live);
     this.touch(id, { status: this.busy(live) });
     this.unwatch(id); // un délai déjà armé serait celui d'un tour sans fin annoncée
     this.watchOutside(id, live);
+  }
+
+  /** Arrête par leur identifiant les tours que l'agent a ouverts seul : `session/cancel` ne finit pas toujours les leurs. */
+  private arreterToursSeuls(id: string, live: Live): void {
+    for (const asyncTaskId of live.paralleles.toursOuverts())
+      live.conn.request<{ stopped?: boolean }>("_session/async_task/stop", { sessionId: live.providerSessionId, asyncTaskId }, this.opts.turnKillMs ?? TURN_KILL_MS).then(
+        (r) => {
+          // Pour l'agent, il ne tournait déjà plus : sa fin ne sera pas redite.
+          if (!r?.stopped) live.paralleles.prendre(live.providerSessionId, { sessionUpdate: "async_task_state_update", asyncTaskId, state: "stopped" });
+        },
+        // Il ne sait pas les arrêter un par un : l'interruption ordinaire, sauf si un message est reparti entre-temps.
+        () => {
+          if (this.live.get(id) !== live || this.hudTurnInFlight(id, live) || !live.paralleles.enTourSeul()) return;
+          live.conn.notify("session/cancel", { sessionId: live.providerSessionId });
+          this.touch(id, { status: this.busy(live) });
+          this.watchOutside(id, live);
+        },
+      );
   }
 
   /** Ce tour est fini, l'agent l'a dit : la session revient au repos et la file repart. */
@@ -3933,6 +3963,7 @@ export class SessionManager extends EventEmitter {
       return this.next(id);
     }
     live.turnStart = Date.now();
+    live.arretA = undefined;
     live.lastUpdate = live.turnStart;
     this.guardTurn(id, live, live.turnStart);
     const isCompactTurn = parts.length === 1 && COMPACT.test(text.trim());
@@ -4212,6 +4243,7 @@ export class SessionManager extends EventEmitter {
     }
     const live = this.live.get(id);
     if (!row || !live) return;
+    live.arretA = Date.now();
     for (const [requestId, p] of live.pending) {
       p.req.respond({ outcome: { outcome: "cancelled" } });
       this.emitEvent(id, row.provider, "permission_resolved", { requestId, optionId: null, outcome: "cancelled" });
@@ -4223,7 +4255,17 @@ export class SessionManager extends EventEmitter {
       this.emitEvent(id, row.provider, "question_resolved", { requestId, outcome: "cancelled" });
     }
     live.asks.clear();
+    if (live.paralleles.enTourSeul() && !this.hudTurnInFlight(id, live)) return this.arreterToursSeuls(id, live);
     live.conn.notify("session/cancel", { sessionId: live.providerSessionId });
+  }
+
+  /** L'agent n'a pas obéi à « Interrompre » : sa liaison se ferme. La conversation reste, il repart au message suivant. */
+  forcerArret(id: string): void {
+    const row = this.store.getSession(id);
+    const live = this.live.get(id);
+    if (!row || !live || this.departs.has(id) || this.outside.has(id) || !this.inTurn(row)) return this.cancel(id);
+    live.force = true;
+    live.conn.close();
   }
 
   /**

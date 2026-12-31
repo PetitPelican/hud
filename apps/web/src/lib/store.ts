@@ -79,6 +79,7 @@ import { ajouteEnvoi, ajouteGeste, confirme, type Geste, gesteCase, gestePause, 
 import { maintenantLocal } from "./sauvegarde.ts";
 import { annoncerMaj, revenuDeMaj } from "./maj.ts";
 import { ICI } from "./postes.ts";
+import { etatArret, sansArret } from "./arret.ts";
 
 export type Theme = "auto" | "light" | "dark";
 
@@ -513,6 +514,8 @@ type State = {
   /** Une réponse gardée mais jamais partie repart telle quelle. */
   renvoyerReponse: (sessionId: string, requestId: string) => Promise<void>;
   cancel: () => void;
+  /** Les interruptions demandées, et quand, jusqu'à ce que l'agent s'arrête. */
+  arrets: Record<string, number>;
   setMode: (mode: string) => void;
   setModel: (model: string) => void;
   /** Change un réglage de la session : l'effort de réflexion, le mode rapide… */
@@ -617,6 +620,9 @@ let ws: WebSocket | null = null;
 let retry = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let ping: ReturnType<typeof setInterval> | undefined;
+
+/** L'arrêt demandé a eu lieu, ou un autre message est parti : le bouton redevient celui du tour en cours. */
+const FINIT_ARRET = new Set(["turn_complete", "user_message", "error"]);
 
 function say(msg: ClientMessage): boolean {
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -1026,7 +1032,7 @@ function onMessage(m: ServerMessage): void {
       break;
     case "session": {
       const before = st.sessions[m.session.id];
-      useStore.setState({ sessions: { ...st.sessions, [m.session.id]: m.session } });
+      useStore.setState({ sessions: { ...st.sessions, [m.session.id]: m.session }, ...(m.session.status === "running" ? {} : { arrets: sansArret(st.arrets, m.session.id) }) });
       look();
       if (m.session.status === "waiting_permission" && before?.status !== "waiting_permission") notify(m.session, "attend ton autorisation");
       else if (m.session.status === "waiting_question" && before?.status !== "waiting_question") notify(m.session, "te pose une question");
@@ -1038,6 +1044,7 @@ function onMessage(m: ServerMessage): void {
       const tl = st.timelines[id] ?? emptyTimeline();
       publier(id, reduce(tl, m.event), [m.event]);
       if (m.event.type === "turn_complete") ouvertCeTour.delete(id);
+      if (FINIT_ARRET.has(m.event.type)) useStore.setState((s) => ({ arrets: sansArret(s.arrets, id) }));
       const art = m.event.payload as { path?: unknown } | null;
       if (m.event.type === "artifact" && typeof art?.path === "string") artefactArrive(id, art.path);
       if (m.event.type === "error" && useStore.getState().sentAsks.length) useStore.setState({ sentAsks: [] });
@@ -1054,6 +1061,7 @@ function onMessage(m: ServerMessage): void {
       }
       const tl = st.timelines[id] ?? emptyTimeline();
       publier(id, reduceAll(m.events, tl), m.events);
+      if (m.events.some((e) => FINIT_ARRET.has(e.type))) useStore.setState((s) => ({ arrets: sansArret(s.arrets, id) }));
       // Le service n'a pas pu passer une réponse : sa carte revient.
       if (m.events.some((e) => e.type === "error")) useStore.setState({ sentAsks: [] });
       break;
@@ -1675,6 +1683,7 @@ export const useStore = create<State>((set, get) => ({
   askFocus: null,
   backlogVise: null,
   sentAsks: [],
+  arrets: {},
   joindre: null,
   arbo: null,
   picked: { sel: [], anchor: null },
@@ -1993,7 +2002,14 @@ export const useStore = create<State>((set, get) => ({
   },
   cancel: () => {
     const id = get().activeId;
-    if (id) say({ type: "cancel", sessionId: id });
+    if (!id) return;
+    const etat = etatArret(get().arrets[id], Date.now());
+    // Déjà demandé : un second envoi arrêterait le message suivant.
+    if (etat === "demande") return;
+    // Ouvert dans un terminal, HUD ne peut que redemander.
+    const force = etat === "lent" && !get().sessions[id]?.outside;
+    if (!say({ type: "cancel", sessionId: id, ...(force ? { force: true as const } : {}) })) return set({ notice: "Le service ne répond pas : l'arrêt n'est pas parti." });
+    set({ arrets: { ...get().arrets, [id]: Date.now() } });
   },
   setMode: (mode) => {
     const id = get().activeId;

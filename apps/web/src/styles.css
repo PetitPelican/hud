@@ -595,6 +595,27 @@ button {
   border-color: var(--btn-c);
 }
 
+@keyframes arret-souffle {
+  to { opacity: 0.35; }
+}
+.hud-btn-stop:active {
+  background: color-mix(in srgb, var(--btn-c) 28%, transparent);
+}
+/* L'arrêt est demandé : le bouton se remplit tout de suite et le carré respire, jusqu'à ce que l'agent s'arrête. */
+.hud-btn-stop[data-arret] {
+  background: color-mix(in srgb, var(--btn-c) 24%, transparent);
+  border-color: var(--btn-c);
+  cursor: default;
+}
+.hud-btn-stop[data-arret] > span {
+  animation: arret-souffle 700ms ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-btn-stop[data-arret] > span {
+    animation: none;
+  }
+}
+
 /* Thème clair : les mêmes formes, sur fond clair. */
 [data-theme="light"] .hud-neon-card[data-selected="true"] {
   background: color-mix(in srgb, var(--ink) 6%, var(--surface));

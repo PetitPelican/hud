@@ -104,6 +104,39 @@ test("l'adresse d'aperçu ne donne ni fichier caché, ni fichier hors du dossier
   assert.equal((await fiche("site/.brouillon/note.txt")).status, 200);
 });
 
+test("DÉFAUT DU 31/12 : une page rangée dans un dossier caché s'affiche avec ses pièces, et n'ouvre rien d'autre", async () => {
+  const projet = join(dir, "Projet");
+  const ranger = (chemin: string, texte: string) => (mkdirSync(join(projet, chemin, ".."), { recursive: true }), writeFileSync(join(projet, chemin), texte));
+  ranger(".logs/essai/galerie.html", "<!doctype html><img src=img/un.png><h1>Galerie</h1>");
+  ranger(".logs/essai/img/un.png", "image");
+  ranger(".logs/essai/donnees.json", "{}");
+  ranger(".logs/essai/.prive/deux.png", "image");
+  ranger(".logs/autre/trois.png", "image");
+  const f = (await (await fiche("site/index.html")).json()) as any;
+  const racine = `http://${base}${f.raw.replace(/site\/index\.html$/, "")}`;
+  const etat = async (suite: string) => (await fetch(racine + suite)).status;
+  assert.equal(await etat(".logs/essai/galerie.html"), 404, "personne ne l'a ouverte : une page du dossier ne la lit pas");
+  assert.equal((await fiche(".logs/essai/galerie.html")).status, 200);
+  const page = await fetch(racine + ".logs/essai/galerie.html");
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Galerie/);
+  assert.equal(await etat(".logs/essai/img/un.png"), 200);
+  for (const ferme of [".logs/essai/donnees.json", ".logs/essai/.prive/deux.png", ".logs/autre/trois.png", ".logs/essai/..%2Fautre/trois.png"]) assert.equal(await etat(ferme), 404, ferme);
+  // Une image cachée, ouverte seule, ne donne que la sienne.
+  assert.equal((await fiche(".logs/autre/trois.png")).status, 200);
+  assert.equal(await etat(".logs/autre/trois.png"), 200);
+  assert.equal(await etat(".logs/essai/.prive/deux.png"), 404);
+});
+
+test("un fichier trop gros pour son cadre se refuse avec sa raison, pas par une page blanche", async () => {
+  const gros = join(dir, "Projet", "gros.html");
+  writeFileSync(gros, Buffer.alloc(33 * 1024 * 1024, 32));
+  const r = await fiche("gros.html");
+  rmSync(gros);
+  assert.equal(r.status, 400);
+  assert.match(((await r.json()) as any).error, /trop gros pour un aperçu/);
+});
+
 test("une page isolée n'a aucune prise sur le service, même avec le jeton en main", async () => {
   // Son origine est opaque (« null ») : refusée proprement, pas une erreur du service.
   const r = await fetch(`http://${base}/api/sessions`, { headers: { ...auth, origin: "null" } });

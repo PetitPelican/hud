@@ -899,8 +899,15 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       const fichier = join(agent, "plan.md");
       mkdirSync(agent, { recursive: true });
       writeFileSync(fichier, "# Plan — Fondations\n\n## Vague 1\n- [x] 1.1 (Beta) Creuser\n\n# Plan — Murs\n\n## Vague 1\n- [~] 1.1 (Beta) Monter\n- [ ] 1.2 (Beta) Percer\n  attend → la taille des fenêtres\n\n# Plan — Toit\n\n## Vague 1\n- [ ] 1.1 (Beta) Couvrir\n");
-      await p.aller(await session(hud, agent));
+      const adresse = await session(hud, agent);
+      await p.aller(adresse);
       // La ligne sous l'en-tête résume le plan en cours, et y mène ; le plan ouvert, elle se retire.
+      // La ligne des étapes se replie vers le haut, le reste après un rechargement, et se rouvre.
+      await p.cliquer("Replier les étapes");
+      await attendre("la ligne repliée", () => p.lire<boolean>("!document.querySelector('[data-avancement]') && Boolean(document.querySelector('[data-etapes=repliees]'))"));
+      await p.aller(adresse);
+      await attendre("la ligne encore repliée", () => p.lire<boolean>("Boolean(document.querySelector('[data-etapes=repliees]'))"));
+      await p.cliquer("Afficher les étapes, 1 sur 2");
       await p.cliquer("Murs : 1 étape sur 2, en cours : Percer", "[data-avancement=plan]");
       await attendre("la ligne retirée", () => p.lire<boolean>("!document.querySelector('[data-avancement]')"));
       const plans = () => p.lire<string>(`[...document.querySelectorAll('[data-plan]')].map((e) => e.dataset.plan + (e.querySelector('button[aria-expanded]').ariaExpanded === 'true' ? '+' : '-')).join(' ')`);

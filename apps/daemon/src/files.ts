@@ -84,8 +84,11 @@ export function secret(rel: string): boolean {
   });
 }
 
-/** Un dossier ou fichier caché : l'écran connecté peut le lire, une page dans son cadre jamais. */
+/** Un dossier ou fichier caché : l'écran connecté peut le lire ; une page dans son cadre, non, sauf `Previews.sert`. */
 export const hidden = (rel: string): boolean => rel.split("/").some((seg) => seg.startsWith("."));
+
+/** Ce dont une page se compose : jamais des données ni du texte, qui peuvent être privés. */
+const PIECES = /^(?:image|font|audio|video)\/|^text\/(?:html|css|javascript)/;
 
 function inside(child: string, parent: string): boolean {
   const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
@@ -193,6 +196,8 @@ export function kindOf(abs: string): FileKind {
 export function describe(cwd: string, path: string, rawBase: string, written: readonly string[] = []): FileView {
   const { abs, rel, size } = locate(cwd, path, written);
   const kind = kindOf(abs);
+  // Dit ici : servi à son cadre, le refus n'y serait qu'une page blanche.
+  if (size > MAX_RAW && (kind === "html" || kind === "image")) throw new Error(`ce fichier est trop gros pour un aperçu (plus de ${MAX_RAW / 1024 / 1024} Mo) : ouvre-le sur le poste`);
   const name = rel.split("/").pop()!;
   const view: FileView = { path: rel, name, size, kind, raw: rawBase + rel.split("/").map(encodeURIComponent).join("/") };
   if (kind === "html" || kind === "markdown" || kind === "text") {
@@ -214,6 +219,7 @@ const TTL = 2 * 60 * 60 * 1000;
 export class Previews {
   private bySession = new Map<string, string>();
   private byToken = new Map<string, { sessionId: string; cwd: string; seen: number }>();
+  private ouverts = new Map<string, Set<string>>();
   private now: () => number;
 
   constructor(now: () => number = Date.now) {
@@ -241,6 +247,27 @@ export class Previews {
     return `/preview/${token}/`;
   }
 
+  /** L'écran ouvre ce fichier. Rangé dans un dossier caché, il ne s'affichait pas : un cadre blanc, sans un mot (31/12). */
+  ouvre(sessionId: string, rel: string): void {
+    if (!hidden(rel)) return;
+    const l = this.ouverts.get(sessionId) ?? new Set();
+    this.ouverts.set(sessionId, l.add(rel));
+  }
+
+  /**
+   * Un cadre peut-il recevoir ce fichier (`rel` : son vrai nom) ? Un fichier caché, seulement si l'écran l'a ouvert, ou
+   * s'il compose une page que l'écran a ouverte : à côté ou au-dessous d'elle, sans autre dossier caché.
+   */
+  sert(sessionId: string, rel: string): boolean {
+    if (!hidden(rel)) return true;
+    for (const page of this.ouverts.get(sessionId) ?? []) {
+      if (rel === page) return true;
+      const dossier = page.slice(0, page.lastIndexOf("/") + 1);
+      if (dossier && /\.html?$/i.test(page) && rel.startsWith(dossier) && !hidden(rel.slice(dossier.length)) && PIECES.test(mimeOf(rel))) return true;
+    }
+    return false;
+  }
+
   /** La session et le dossier qu'un jeton ouvre, ou `null` s'il est inconnu ou périmé. */
   resolve(token: string): { sessionId: string; cwd: string } | null {
     this.sweep();
@@ -252,6 +279,7 @@ export class Previews {
 
   /** La session est supprimée : son adresse ne vaut plus rien. */
   revoke(sessionId: string): void {
+    this.ouverts.delete(sessionId);
     const token = this.bySession.get(sessionId);
     if (!token) return;
     this.bySession.delete(sessionId);

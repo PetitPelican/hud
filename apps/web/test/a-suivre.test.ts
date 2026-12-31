@@ -125,3 +125,14 @@ test("un compactage lancé par HUD ne fait ni monter l'agent, ni redevenir « à
   assert.deepEqual(pas(null, [s("c", "running")], lu).suivi.etats, { c: "travail" });
   assert.equal(signeAgent(compacte, false), null);
 });
+
+test("arrêté par son quota : il y reste, même lu, avec son signe, jusqu'à ce qu'on le relance", () => {
+  const arrete = s("t", "idle", { halted: "limit" });
+  for (const vu of ["new", "idle"] as const) assert.deepEqual(pas(vide, [arrete], { t: vu }).suivi.etats, { t: "quota" });
+  for (const neuf of [false, true]) assert.equal(signeAgent(arrete, neuf), "quota");
+  assert.equal(attendHumain("quota"), true);
+  // Une autre erreur de tour, un agent reparti ou dont un sous-agent travaille : ce n'est pas un arrêt par quota.
+  assert.deepEqual(pas(vide, [s("t", "idle", { halted: "error" })], { t: "idle" }).suivi.etats, {});
+  assert.equal(signeAgent(s("t", "running", { halted: "limit" }), false), "running");
+  assert.equal(signeAgent(s("t", "idle", { halted: "limit", sousAgents: 1 }), false), "running");
+});
