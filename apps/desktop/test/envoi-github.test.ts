@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { request } from "node:http";
 import { test } from "node:test";
-import { adresseGit, type App, AppMorte, Github, lireApp, lireCle, lireDepot, manifeste, PAGE_NOUVEAU_DEPOT, pageCreation, pageDepot, pageInstallation, pageInstallee, pageReglagesApp } from "../src/envoi/github.ts";
+import { adresseGit, type App, AppMorte, Github, lireApp, lireCle, lireDepot, manifeste, PAGE_APPS, PAGE_NOUVEAU_DEPOT, pageCreation, pageDepot, pageInstallation, pageInstallee, pageReglagesApp } from "../src/envoi/github.ts";
 
 // Des clés jetables, tirées à chaque passage : aucune clé n'est écrite dans le code.
 const paire = () => generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs1", format: "pem" } });
@@ -371,4 +371,43 @@ test("juste avant la poussée : public, copie, archivé, donné, renommé ou rem
   assert.match((await voir({}, { total_count: 2, repositories: [depot(), depot()] }))!.raison, /un seul est admis/);
   const { gh } = faux({ ...monde({ liste: { total_count: 1, repositories: [depot({ id: 901 })] } }), "GET /repositories/901": depot({ id: 901 }) });
   assert.match((await gh.changeDepuis(APP, DEPOT, 5, "ghs_envoi"))!.raison, /a changé/);
+});
+
+// ── reprendre une app déjà créée ──────────────────────────────────────────
+
+const VUE = { id: 77, slug: APP.slug, client_id: APP.client_id, owner: { login: "moi", type: "User" }, permissions: { contents: "write", metadata: "read" }, pem: "PEM_TEMOIN", client_secret: "SECRET_TEMOIN" };
+
+test("reprendre une app : la clé est prouvée au nom de l'App ID, et seule l'identité est gardée", async () => {
+  assert.equal(PAGE_APPS, "https://github.com/settings/apps");
+  const { gh, appels } = faux({ "GET /app": VUE });
+  assert.deepEqual(await gh.reprendreApp(77, CLE), APP);
+  assert.equal(appels.length, 1);
+  assert.equal(preuveDe(appels[0]!).iss as unknown, 77, "au nom du numéro de l'app");
+  sansCle(appels);
+});
+
+test("reprendre une app : chaque refus est dit en clair, sans la clé ni la preuve", async () => {
+  const cas: [string, Reponse, RegExp][] = [
+    ["mauvais numéro", 404, /aucune app sous ce numéro/],
+    ["clé qui ne va pas avec", 401, /refuse cette clé pour ce numéro/],
+    ["clé d'une autre app", { ...VUE, id: 78 }, /celle d'une autre app/],
+    ["organisation", { ...VUE, owner: { login: "societe", type: "Organization" } }, /organisation.*compte personnel/],
+    ["propriétaire sans type", { ...VUE, owner: { login: "moi" } }, /compte personnel/],
+    ["un droit de plus", { ...VUE, permissions: { contents: "write", metadata: "read", administration: "write" } }, /exactement le droit prévu.*rien gardé ni effacé/],
+    ["lecture seule", { ...VUE, permissions: { contents: "read", metadata: "read" } }, /exactement le droit prévu/],
+    ["description seule", { ...VUE, permissions: { metadata: "read" } }, /exactement le droit prévu/],
+    ["droits absents", { ...VUE, permissions: undefined }, /exactement le droit prévu/],
+    ["app incomplète", { ...VUE, slug: "../x" }, /incomplète/],
+    ["panne de GitHub", 500, /GitHub répond 500/],
+    ["pas de réseau", new Error("fetch failed eyJ"), /GitHub ne répond pas.*réseau/],
+  ];
+  for (const [nom, reponse, dit] of cas) {
+    const e = await faux({ "GET /app": reponse }).gh.reprendreApp(77, CLE).then(() => assert.fail(nom), (x: Error) => x);
+    assert.match(e.message, dit, nom);
+    assert.doesNotMatch(e.message, /PRIVATE KEY|eyJ|TEMOIN/, nom);
+  }
+  const rien = faux({});
+  await assert.rejects(rien.gh.reprendreApp(77, "pas une clé"), /clé d'app lisible/);
+  for (const id of [0, -1, 1.5, Number.NaN]) await assert.rejects(rien.gh.reprendreApp(id, CLE), /App ID/);
+  assert.equal(rien.appels.length, 0, "rien n'est demandé à GitHub");
 });

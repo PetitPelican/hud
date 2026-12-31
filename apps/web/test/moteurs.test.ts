@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { SessionSummary } from "../../../packages/protocol/src/index.ts";
 import type { AgentRegle, LigneRole, ReglagesEtat } from "../../../packages/protocol/src/reglages.ts";
-import { apercuRole, ditAutorisation, ditAvance, listeRole, moteurAgent, nomAutorisation, passeMoteur, patchModeles, planChangement, suivi, valeursAgent, type Coche } from "../src/lib/moteurs.ts";
+import { apercuRole, ditAutorisation, ditAvance, listeRole, moteurAgent, nomAutorisation, ditAuTravail, passeMoteur, patchModeles, planChangement, suivi, valeursAgent, type Coche } from "../src/lib/moteurs.ts";
+import { useChangement } from "../src/lib/changement.ts";
 import { corpsLot, LOT_VIDE, moteurDesNouveaux } from "../src/lib/reglage-defaut.ts";
 import { ANCIEN, useReglages } from "../src/lib/reglages-service.ts";
 import { useStore } from "../src/lib/store.ts";
@@ -125,4 +126,35 @@ test("un poste distant d'avant le dit en clair ; une autre erreur reste telle qu
   await useReglages.getState().lire();
   assert.equal(useReglages.getState().lectureErreur, "disque plein");
   assert.equal(useReglages.getState().ancien, false);
+});
+
+test("un agent au travail ne compte pas parmi ceux qui changent de moteur, et la barre ne promet aucun report", () => {
+  const coches = [coche("a", session("claude")), coche("b", session("claude", { status: "running" })), coche("c", session("claude", { status: "waiting_permission" })), coche("d", session("claude", { sousAgents: 1 })), coche("e", session("claude", { status: "waiting_question", outside: true }))];
+  const plan = planChangement({ coches, cible: "antigravity", compte: null, choix: LOT_VIDE });
+  assert.deepEqual(plan.passent.map((c) => c.cle), ["a"]);
+  assert.deepEqual(plan.occupes.map((c) => c.cle), ["b", "c", "d", "e"]);
+  assert.equal(plan.bouton, "Passer 1 agent sur Antigravity");
+  assert.equal(ditAuTravail([coche("QA", null)]), "QA est au travail : son moteur ne change pas, il reste coché. À refaire après la fin de son tour.");
+  assert.equal(ditAuTravail([coche("QA", null), coche("OPS", null)]), "QA, OPS sont au travail : leur moteur ne change pas, ils restent cochés. À refaire après la fin de leur tour.");
+  assert.equal(ditAuTravail([]), "");
+  const tous = planChangement({ coches: [coches[1]!], cible: "antigravity", compte: null, choix: { ...LOT_VIDE, modele: "suit" } });
+  assert.deepEqual([tous.bouton, tous.possible], ["Appliquer", false], "aucun réglage du moteur visé pour un agent qui n'y passe pas");
+  assert.deepEqual(planChangement({ coches, cible: null, compte: null, choix: { ...LOT_VIDE, effort: "max" } }).occupes, [], "sans changement de moteur, rien n'est écarté");
+  assert.deepEqual(planChangement({ coches: [coches[1]!], cible: "claude", compte: "deux", choix: LOT_VIDE }).changentCompte.map((c) => c.cle), ["b"], "le compte, lui, se change à la fin du tour");
+});
+
+test("appliquer laisse l'agent au travail tel quel : ni bascule ni réglages, et il reste coché", async () => {
+  const appels: { url: string; corps: any }[] = [];
+  globalThis.fetch = async (url, init) => {
+    appels.push({ url: String(url), corps: init?.body ? JSON.parse(String(init.body)) : null });
+    return new Response(JSON.stringify(String(url).includes("/provider") ? session("antigravity", { id: "libre" }) : { error: "hors essai" }), { status: String(url).includes("/provider") ? 200 : 500 });
+  };
+  const coches = [coche("a", session("claude", { id: "libre" })), coche("b", session("claude", { id: "pris", status: "running" }))];
+  useChangement.setState({ choisis: new Set(["a", "b"]), ouvert: true, echecs: [], cours: null });
+  await useChangement.getState().appliquer(planChangement({ coches, cible: "antigravity", compte: null, choix: { ...LOT_VIDE, modele: "suit" } }));
+  assert.equal(appels.some((a) => a.url.includes("pris")), false);
+  assert.deepEqual(appels.filter((a) => a.corps?.agents).map((a) => a.corps.agents), [["a"]]);
+  assert.deepEqual([...useChangement.getState().choisis].includes("b"), true);
+  assert.equal(useChangement.getState().echecs.find((e) => e.cle === "b")?.raison, "au travail, son moteur n'a pas changé");
+  useChangement.getState().fermer();
 });

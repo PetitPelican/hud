@@ -2,15 +2,15 @@
 // au téléphone, l'une sous l'autre. Chaque compte Claude garde son nom et sa couleur.
 import { useEffect, useState } from "react";
 import type { ProviderId, Usage } from "../../../../packages/protocol/src/index.ts";
-import { bloqueDit, epuise, nomCompte } from "../lib/comptes.ts";
+import { AVEC, bloqueDit, epuise, estCePoste, nomCompte } from "../lib/comptes.ts";
 import { jaugesColonne, type JaugeColonne } from "../lib/conso.ts";
-import { usePick, type AccountProfileItem } from "../lib/store.ts";
+import { usePick, useStore, type AccountProfileItem } from "../lib/store.ts";
 import { ageReleve, RELEVE_FRAIS_MS } from "../lib/usage.ts";
 import { QuestionCompte } from "./ChoixCompte.tsx";
 import { RondCompte } from "./CompteAgent.tsx";
 import { Marque, NOM } from "./Marque.tsx";
 import { D, Trait } from "./Pictos.tsx";
-import { QuiConsomme } from "./QuiConsomme.tsx";
+import { QuiConsomme } from "./AtelierConso.tsx";
 import { Sheet } from "./Sheets.tsx";
 
 const BOUTON = "shrink-0 rounded-full border px-2.5 py-1 text-[12.5px] leading-[18px] whitespace-nowrap max-md:min-h-11 max-md:px-3.5 max-md:text-sm";
@@ -54,6 +54,8 @@ function Releve({ u, seconde }: { u: Usage | null; seconde?: boolean }) {
 function Colonne({ provider, releve }: { provider: ProviderId; releve: Usage | null }) {
   const { accountProfiles, profileAccounts, set } = usePick("accountProfiles", "profileAccounts", "set");
   const [bascule, setBascule] = useState<string | null>(null);
+  const nomPoste = useStore((s) => s.remoteHosts.find((h) => h.id === s.activeHostId)?.name);
+  const ou = nomPoste ? `sur ${nomPoste}` : estCePoste(window.location.hostname) ? "sur cet ordinateur" : "sur ton ordinateur";
   const profils = (accountProfiles?.profiles ?? []).filter((p) => p.provider === provider);
   const actifId = accountProfiles?.active[provider] ?? `${provider}-default`;
   const actif = profils.find((p) => p.id === actifId);
@@ -74,7 +76,7 @@ function Colonne({ provider, releve }: { provider: ProviderId; releve: Usage | n
         </h3>
         <p className="col-span-2 flex min-w-0 items-center gap-1.5 text-[12.5px] leading-[18px] text-muted max-md:col-span-1 max-md:justify-end">
           {absent ? (
-            "Pas installé sur la machine du service"
+            `Pas installé ${ou}`
           ) : debranche ? (
             "Pas connecté"
           ) : (
@@ -89,9 +91,10 @@ function Colonne({ provider, releve }: { provider: ProviderId; releve: Usage | n
           )}
         </p>
       </header>
-      {absent || debranche ? (
+      {!absent && debranche && <p className="mb-2.5 text-[12.5px] leading-[18px] text-muted">{AVEC[provider]}</p>}
+      {absent ? null : debranche ? (
         <button type="button" onClick={() => set({ sheet: "settings_comptes" })} className={DISCRET}>
-          {absent ? "Voir les comptes" : "Se connecter"}
+          Se connecter
         </button>
       ) : (
         <Releve u={releve} />

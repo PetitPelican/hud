@@ -2,6 +2,7 @@
 // agents, sans tenir compte des majuscules ni des accents.
 
 /** Un texte ramené à ce qu'on compare : minuscules, sans accents. */
+import { sansMarquesCollage } from "../../../packages/protocol/src/collages.ts";
 export const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /** Où commence, dans le texte d'origine, la première réponse à la recherche (déjà ramenée) ; -1 si elle n'y est pas. */
@@ -35,7 +36,7 @@ export function excerpt(text: string, index: number, length: number, before = 40
  * `null` : il ne reste rien à montrer.
  */
 export function preview(text: string, max = 160): string | null {
-  const flat = text
+  const flat = sansMarquesCollage(text)
     .replace(/```[\s\S]*?(```|$)/g, " ") // un bloc de code ne se résume pas en une ligne
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // un lien : son texte, pas son adresse
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "") // titres, citations, puces
@@ -94,7 +95,7 @@ export function* segments(rows: Iterable<{ id: string; seq: number; type: string
     }
     if (cur) yield cur;
     cur = null;
-    if (r.type === "user_message") yield { sessionId: r.id, seq: r.seq, role: "user", text: String((JSON.parse(r.payload) as { text?: unknown }).text ?? "") };
+    if (r.type === "user_message") yield { sessionId: r.id, seq: r.seq, role: "user", text: sansMarquesCollage(String((JSON.parse(r.payload) as { text?: unknown }).text ?? "")) };
   }
   if (cur) yield cur;
 }

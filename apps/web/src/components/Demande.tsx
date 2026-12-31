@@ -1,7 +1,7 @@
 // La demande d'autorisation et la fin d'un plan, posées au-dessus de la saisie (forme de Designer, 29/12/2026).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { resolvePermissionShortcut } from "../lib/comfort.ts";
-import { lignesCommande, lignesDiff, outilMcp, programme, quiDemande, rangerChoix, sorteDe, titreDemande, type Sorte } from "../lib/demande.ts";
+import { annonceSuivantes, lignesCommande, lignesDiff, outilMcp, programme, quiDemande, rangerChoix, sorteDe, titreDemande, type Sorte } from "../lib/demande.ts";
 import { planOptions } from "../lib/plan.ts";
 import { useStore } from "../lib/store.ts";
 import type { Permission } from "../lib/timeline.ts";
@@ -14,10 +14,11 @@ const LIGNE = 20;
 const MARGES = 24;
 const LIGNES_MAX = 9;
 
-/** Le cadre commun : pictogramme, titre, qui demande ; à droite, ce qui suit ou un geste. */
-function Carte({ picto, titre, suite, qui, droite, children }: { picto: string; titre: string; /** Après le titre, atténué. */ suite?: string | undefined; qui: string; droite?: ReactNode; children: ReactNode }) {
+/** Le cadre commun : pictogramme, titre, qui demande ; à droite, ce qui attend derrière et un geste. */
+function Carte({ picto, titre, suite, qui, suivantes, droite, children }: { picto: string; titre: string; /** Après le titre, atténué. */ suite?: string | undefined; qui: string; suivantes: number; droite?: ReactNode; children: ReactNode }) {
+  const attente = annonceSuivantes(suivantes);
   return (
-    <div role="alertdialog" aria-label={titre} className="@container flex min-h-0 flex-col rounded-2xl border border-line bg-raised p-4 text-sm shadow-[0_8px_24px_rgb(0_0_0/.12)]">
+    <div role="alertdialog" aria-label={titre} className="@container flex min-h-0 flex-col rounded-2xl border border-line bg-raised p-4 text-sm shadow-[0_8px_24px_rgb(0_0_0/.12)] court:p-3">
       <div className="flex shrink-0 items-start gap-3">
         <Trait d={picto} taille={18} className="mt-0.5 text-accent-text" />
         <div className="min-w-0 flex-1">
@@ -27,6 +28,7 @@ function Carte({ picto, titre, suite, qui, droite, children }: { picto: string; 
           </div>
           <div className="text-[13px] leading-5 text-muted [overflow-wrap:anywhere] max-md:text-sm">{qui}</div>
         </div>
+        {attente && <span className="shrink-0 text-[13px] leading-[22px] text-muted max-md:text-sm">{attente}</span>}
         {droite}
       </div>
       {children}
@@ -65,17 +67,17 @@ function Bloc({ copie, diff = false, children }: { copie?: string; diff?: boolea
   }, [children, diff]);
   const long = lignes > LIGNES_MAX;
   return (
-    <div className={`relative mt-3.5 flex min-h-24 flex-col overflow-hidden rounded-[10px] bg-bg ${diff ? "ring-1 ring-line" : "inset-ring inset-ring-line"}`}>
+    <div className={`relative mt-3.5 flex min-h-24 shrink flex-col court:mt-2 court:min-h-11 overflow-hidden rounded-[10px] bg-bg ${diff ? "ring-1 ring-line" : "inset-ring inset-ring-line"}`}>
       <pre
         ref={pre}
         tabIndex={0}
-        className={`min-h-0 font-mono text-[12.5px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] ${diff ? "py-1.5" : "py-3 pr-11 pl-3.5"} ${long && !ouvert ? "max-h-[172px] overflow-hidden" : "max-h-[40vh] overflow-y-auto"}`}
+        className={`min-h-0 font-mono text-[12.5px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] ${diff ? "py-1.5" : "py-3 pr-11 pl-3.5"} ${long && !ouvert ? "max-h-[172px] overflow-hidden court:max-h-[40vh] court:overflow-y-auto" : "max-h-[40vh] overflow-y-auto"}`}
       >
         {children}
       </pre>
       {copie !== undefined && <Copie texte={copie} />}
       {long && (
-        <button type="button" aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)} className="block h-[34px] w-full shrink-0 border-t border-line px-3.5 text-left text-[13px] text-muted hover:bg-hover hover:text-ink max-md:h-[42px]">
+        <button type="button" aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)} className="block h-[34px] w-full shrink-0 border-t court:hidden border-line px-3.5 text-left text-[13px] text-muted hover:bg-hover hover:text-ink max-md:h-[42px]">
           {ouvert ? "Réduire" : `Tout afficher (${lignes} lignes)`}
         </button>
       )}
@@ -127,7 +129,7 @@ const BOUTON = "flex h-9 items-center justify-center gap-2.5 rounded-[10px] px-3
  * nombre de demandes derrière celle-ci.
  */
 export function DemandeCarte({ p, nom, ecrit, suivantes }: { p: Permission; nom: string; ecrit: boolean; suivantes: number }) {
-  if (p.plan) return <PlanCarte p={p as Permission & { plan: NonNullable<Permission["plan"]> }} nom={nom} />;
+  if (p.plan) return <PlanCarte p={p as Permission & { plan: NonNullable<Permission["plan"]> }} nom={nom} suivantes={suivantes} />;
   return <AccordCarte p={p} nom={nom} ecrit={ecrit} suivantes={suivantes} />;
 }
 
@@ -164,12 +166,19 @@ function AccordCarte({ p, nom, ecrit, suivantes }: { p: Permission; nom: string;
       titre={titreDemande(p)}
       suite={service && !p.description ? `de ${service}` : undefined}
       qui={quiDemande(p, nom)}
-      droite={suivantes > 0 && <span className="shrink-0 text-[13px] leading-[22px] text-muted max-md:text-sm">{suivantes === 1 ? "puis 1 autre" : `puis ${suivantes} autres`}</span>}
+      suivantes={suivantes}
     >
-      {p.guard && <p className="mt-2.5 ml-[30px] max-h-[30vh] shrink-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">{p.guard}</p>}
-      <Contenu p={p} />
-      {/* Le bloc défile seul : « Réduire » et les boutons restent sous les yeux, même au téléphone. */}
-      <div className="mt-3.5 flex shrink-0 items-center gap-2 max-md:flex-wrap">
+      {/* Le bloc défile seul ; trop bas pour lui et la garde, c'est leur zone qui défile. Les boutons restent sous les yeux. */}
+      <div data-defile className="flex min-h-0 flex-col overflow-y-auto">
+        {p.sansMotif && (
+          <p role="note" className="mt-2.5 ml-[30px] shrink-0 text-muted court:mt-1">
+            OpenCode ne transmet pas à HUD le motif d'une garde du harnais. Si cette demande en vient d'une, refuse pour le connaître : l'agent le reçoit et peut te le dire.
+          </p>
+        )}
+        {p.guard && <p className="mt-2.5 ml-[30px] max-h-[30vh] shrink-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap court:mt-1 court:max-h-none">{p.guard}</p>}
+        <Contenu p={p} />
+      </div>
+      <div className="mt-3.5 flex shrink-0 court:mt-2 items-center gap-2 max-md:flex-wrap">
         {autres.length > 0 && (
           <div className="mr-auto -ml-2.5 min-w-0 max-md:order-3 max-md:m-0 max-md:basis-full">
             {autres.map(({ o, debut, portee }) => (
@@ -209,7 +218,7 @@ const plansOuverts = new Set<string>();
  * La sortie du mode plan, comme dans l'app Claude : le plan s'ouvre de lui-même à côté
  * du fil, et la carte dit ce que chaque « oui » fait ensuite.
  */
-function PlanCarte({ p, nom }: { p: Permission & { plan: NonNullable<Permission["plan"]> }; nom: string }) {
+function PlanCarte({ p, nom, suivantes }: { p: Permission & { plan: NonNullable<Permission["plan"]> }; nom: string; suivantes: number }) {
   const answer = useStore((s) => s.answer);
   const openFile = useStore((s) => s.openFile);
   const allowBypass = useStore((s) => s.agentPrefs.allowBypassMode);
@@ -243,6 +252,7 @@ function PlanCarte({ p, nom }: { p: Permission & { plan: NonNullable<Permission[
       picto={D.read}
       titre={p.plan.title}
       qui={`Le plan est prêt, ${nom} attend ton accord pour s'y mettre`}
+      suivantes={suivantes}
       droite={
         <button type="button" onClick={() => (path ? openFile(path) : setTexte(!texte))} aria-expanded={path ? undefined : texte} className="h-8 shrink-0 rounded-[9px] px-3 text-[13px] font-medium inset-ring inset-ring-line hover:bg-hover max-md:h-10">
           {texte ? "Masquer le plan" : "Lire le plan"}
@@ -250,7 +260,7 @@ function PlanCarte({ p, nom }: { p: Permission & { plan: NonNullable<Permission[
       }
     >
       {texte && !path && <Bloc copie={p.plan.content}>{p.plan.content}</Bloc>}
-      <div className="mt-3.5 grid shrink-0 gap-0.5">
+      <div className="mt-3.5 grid shrink-0 gap-0.5 court:mt-2 court:sm:grid-cols-2">
         {options.map((o, i) => (
           <button key={o.optionId} type="button" onClick={() => answer(p.requestId, o.optionId)} className={`flex min-h-10 items-center gap-3 rounded-[10px] px-3 text-left hover:bg-hover max-md:min-h-[46px] max-md:text-[15px] ${i === 0 ? "bg-hover" : ""} ${o.danger ? "text-bad" : ""}`}>
             {o.label}

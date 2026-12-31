@@ -4,6 +4,8 @@ import { TodoGeste } from "../../../packages/protocol/src/todo.ts";
 import type { SessionManager } from "./sessions.ts";
 import { Refus } from "./todo-gestes.ts";
 import { Todos, type SessionTodo } from "./todo.ts";
+import { OrdrePlans } from "../../../packages/protocol/src/plan.ts";
+import { ordonnerPlans, vuePlan } from "./plan.ts";
 
 export function routesTodo(app: FastifyInstance, manager: SessionManager, roots: string[]): void {
   // « Faire maintenant » répond dès que le message est pris (au fil ou en file), sans attendre que l'agent soit réveillé ;
@@ -34,6 +36,12 @@ export function routesTodo(app: FastifyInstance, manager: SessionManager, roots:
     }
   };
   type P = { Params: { id: string } };
+  app.get<P & { Querystring: { cle?: string } }>("/api/sessions/:id/plan", async (req, reply) => avec(req.params.id, reply, (s) => vuePlan(s, roots, req.query.cle)));
+  app.post<P>("/api/sessions/:id/plan/ordre", async (req, reply) => {
+    const o = OrdrePlans.safeParse(req.body);
+    if (!o.success) return reply.code(400).send({ error: "ordre mal formé" });
+    return avec(req.params.id, reply, (s) => ordonnerPlans(s, roots, manager.todoNotes, o.data));
+  });
   app.get<P>("/api/sessions/:id/todo", async (req, reply) => avec(req.params.id, reply, (s) => todos.vue(s)));
   app.post<P>("/api/sessions/:id/todo/gestes", async (req, reply) => {
     const g = TodoGeste.safeParse(req.body);

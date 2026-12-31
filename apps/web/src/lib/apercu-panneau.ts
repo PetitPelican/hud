@@ -1,13 +1,17 @@
-// Le panneau d'aperçu, à droite : ses deux places, sa largeur, et le nom d'un livrable ouvert. Fonctions pures.
+// Le panneau d'aperçu : ses places, sa largeur, et le nom d'un livrable ouvert. Fonctions pures.
 import type { Item } from "./timeline.ts";
 import type { FileKind } from "./files.ts";
 
-/** À droite, à la place du Suivi, ou en plein écran. */
-export type Place = "droite" | "plein";
+/**
+ * Au milieu, sur la conversation, la saisie restant dessous (le défaut, demandé par l'humain le 31/12) ; ou à droite,
+ * à côté d'elle. Le plein écran n'est pas une place : il ne vaut que le temps d'une lecture.
+ */
+export type Place = "milieu" | "droite";
+/** Une clé neuve : l'ancienne gardait un plein écran que personne n'avait choisi pour toujours. */
+export const CLE_PLACE = "hud.apercuPlace";
 
-/** La place gardée sur l'appareil. Les anciennes (haut, bas) reviennent à droite, « plein centre » au plein écran. */
 export function lisPlace(gardee: string | null): Place {
-  return gardee === "plein" || gardee === "full" ? "plein" : "droite";
+  return gardee === "droite" ? "droite" : "milieu";
 }
 
 /** La largeur réglée à la main, à part de celle des autres panneaux : sans réglage, 46 % de la fenêtre. */

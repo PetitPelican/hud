@@ -2,6 +2,7 @@
 // fichiers écrits), qui défile ; en bas un pied fixe, le contexte et la session. Une rubrique sans
 // contenu n'existe pas (forme de Designer, accord de l'humain le 29/12/2026).
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Backlog } from "./Backlog.tsx";
 import { AFaire, DitTodo, PageAFaire, useTodo } from "./AFaire.tsx";
 import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.tsx";
 import { ContextDetails, useContextePct } from "./ContextPop.tsx";
@@ -13,8 +14,6 @@ import { Select } from "./Select.tsx";
 import { looksLike } from "../lib/files.ts";
 import { lieuDe } from "../lib/gestes.ts";
 import { place } from "../lib/groups.ts";
-import { enAttente, parUrgence } from "../lib/questions.ts";
-import { useQuestionMontree } from "../lib/reponse.ts";
 import { common, mothersFor } from "../lib/selection.ts";
 import { usePick, useStore } from "../lib/store.ts";
 import { estCompaction } from "../lib/file.ts";
@@ -115,30 +114,15 @@ function Selection({ ids }: { ids: string[] }) {
   );
 }
 
-/** Ce qui attend l'humain : ses questions, et un plan à approuver. Un clic montre la question sur sa carte. */
+/** Un plan à approuver. Les questions, elles, sont au Backlog, juste dessous. */
 function AttendReponse({ tl }: { tl: Timeline }) {
-  const { set, openFile } = usePick("set", "openFile");
-  const rows = useMemo(() => enAttente(parUrgence(tl.asks)), [tl.asks]);
-  const montree = useQuestionMontree(tl.asks)?.requestId;
+  const { openFile } = usePick("openFile");
   const plan = tl.planDoc && tl.pending.some((p) => p.requestId === tl.planDoc!.requestId) ? tl.planDoc : null;
-  if (!rows.length && !plan) return null;
-  const point = (creux: boolean) => <span className={`h-2 w-2 rounded-full ${creux ? "border border-muted" : "bg-accent"}`} aria-hidden />;
+  if (!plan) return null;
   return (
     <section aria-label="Attend ta réponse">
       <Carte>
-        {plan && <LigneBarre repere={point(false)} nom={plan.title} dessous="Plan à approuver" ton="accent" title={plan.title} onClick={plan.path ? () => openFile(plan.path!) : undefined} />}
-        {rows.map((r) => (
-          <LigneBarre
-            key={r.requestId}
-            repere={point(r.misDeCote)}
-            nom={r.titre}
-            dessous={`Attend ta réponse${r.autres > 0 ? `, et ${r.autres} autre${r.autres > 1 ? "s" : ""}` : ""}${r.misDeCote ? ", mise de côté" : ""}`}
-            ton="accent"
-            title={r.titre}
-            actif={rows.length > 1 && r.requestId === montree}
-            onClick={() => set({ askFocus: r.requestId })}
-          />
-        ))}
+        <LigneBarre repere={<span className="h-2 w-2 rounded-full bg-accent" aria-hidden />} nom={plan.title} dessous="Plan à approuver" ton="accent" title={plan.title} onClick={plan.path ? () => openFile(plan.path!) : undefined} />
       </Carte>
     </section>
   );
@@ -289,6 +273,11 @@ export function Rail({ session, tl, tick }: { session: SessionSummary; tl: Timel
   const [pageTodo, setPageTodo] = useState(false);
   const todo = useTodo(chat ? null : session.id, `${tick} ${pageTodo}`, tl.plan);
   const retour = useCallback(() => setPageTodo(false), []);
+  // Une tâche mène à sa question : le Backlog est sur la première page.
+  const visee = useStore((s) => s.backlogVise);
+  useEffect(() => {
+    if (visee) setPageTodo(false);
+  }, [visee]);
   const pct = useContextePct(session, tl.usage);
   const running = tl.running || session.status === "running" || session.status === "waiting_permission";
   const vu = vuParallele(tl, paralleleVu, session.id);
@@ -322,6 +311,7 @@ export function Rail({ session, tl, tick }: { session: SessionSummary; tl: Timel
             <>
               {picked.length >= 2 && <Selection ids={picked} />}
               <AttendReponse tl={tl} />
+              <Backlog session={session} />
               <AFaire todo={todo} asks={tl.asks} travaille={running} voirTout={() => setPageTodo(true)} />
               <EnParallele tl={tl} cwd={session.cwd} />
               <FichiersEcrits tl={tl} cwd={session.cwd} git={state} />

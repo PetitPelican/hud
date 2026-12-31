@@ -365,7 +365,17 @@ test("createAgentWithHarnais crée une équipe projet triptyque PO·QA·OPS comp
     assert.equal(res.createdAgents.length, 3);
     const projectDir = res.cwd;
     assert.ok(existsSync(join(projectDir, "CLAUDE.md")));
-    assert.ok(existsSync(join(projectDir, "brain", "fact", "base.md")));
+    // Une seule mémoire : celle du paquet s'il est là, sinon le repli. Les deux ensemble rouvraient la Production.
+    const pose = existsSync(join(projectDir, "fact"));
+    assert.equal(pose, res.harnaisApplied);
+    assert.equal(existsSync(join(projectDir, "brain")), !pose);
+    assert.match(readFileSync(join(projectDir, ...(pose ? ["fact"] : ["brain", "fact"]), "base.md"), "utf8"), /^cap: Construire la boutique/m);
+    // Un agent de plus : il rejoint cette mémoire, sans en ouvrir une à lui.
+    const plus = await createAgentWithHarnais([root], { name: "NXT", parentDir: projectDir, mode: "team_member", harnaisProfil: "developpeur", cap: "Préparer la suite.", provider: "claude", enabledToolTypes: [], enabledWorkflows: [], createAgentsMd: false, dryRun: false } as Parameters<typeof createAgentWithHarnais>[1]);
+    assert.deepEqual([plus.ok, plus.harnaisRaison ?? null], [true, null]);
+    assert.equal(existsSync(join(plus.cwd, "brain")), false);
+    assert.ok(existsSync(pose ? join(plus.cwd, "todo.md") : join(projectDir, "brain", "mind", "NXT", "todo.md")));
+    assert.match(readFileSync(join(plus.cwd, "CLAUDE.md"), "utf8"), /Préparer la suite/);
     const rootClaude = readFileSync(join(projectDir, "CLAUDE.md"), "utf8");
     assert.match(rootClaude, /## Outils métier imposés/);
     assert.match(rootClaude, /harnais ecart/);

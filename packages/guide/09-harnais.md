@@ -41,9 +41,18 @@ Un geste refusé n'est pas une panne : l'agent lit la raison et s'y prend autrem
 Python 3.9 ou plus, et Git (sous Windows, Git pour Windows). S'il manque Python, le harnais
 le dit.
 
-Il fonctionne avec Claude, et avec Antigravity, où il s'installe séparément : demande à un
-agent Claude de le faire. Avec OpenCode, il n'est pas encore branché : l'agent a ses fichiers
-de mémoire, mais aucune garde ni aucun automatisme du harnais.
+Il fonctionne avec Claude. Avec Antigravity et OpenCode, il s'installe séparément :
+
+- **Antigravity** : demande à un agent Claude de le faire.
+- **OpenCode** : sur la page d'un agent OpenCode (**Atelier**, **Agents**), la ligne **Gardes**
+  propose « Poser les gardes » et « Retirer les gardes ». Cela vaut pour tous les agents OpenCode
+  de l'ordinateur, et demande le paquet harnais 1.5.0 ou plus. La même ligne montre leur dernier
+  chargement : tant qu'aucun n'est vu, rien ne prouve qu'elles retiennent un geste.
+
+Sans cette installation, l'agent a ses fichiers de mémoire, mais aucune garde.
+
+Avec OpenCode, quand une garde demande ton accord, la carte ne montre pas son motif : refuse pour
+que l'agent le reçoive et te l'explique.
 
 ## Le voir à l'œuvre
 

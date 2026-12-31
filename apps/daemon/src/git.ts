@@ -3,14 +3,14 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { gitDuPoste } from "./programmes.ts";
+import { envGit, gitDuPoste } from "./programmes.ts";
 import type { GitFile, GitState, Project, ProviderId, SessionSummary } from "../../../packages/protocol/src/index.ts";
 
 const MAX_DIFF = 400_000;
 
 function git(cwd: string, args: string[], okCodes: number[] = [0]): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(gitDuPoste(), args, { cwd, timeout: 15000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+    execFile(gitDuPoste(), args, { cwd, timeout: 15000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: envGit() }, (err, stdout) => {
       const code = err ? ((err as any).code ?? 1) : 0;
       resolve(typeof code === "number" && okCodes.includes(code) ? String(stdout) : err ? null : String(stdout));
     });

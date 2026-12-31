@@ -14,6 +14,7 @@ import { Automatismes, GestesRepetes, Mesures } from "./AtelierAvance.tsx";
 import { copieGithub } from "../lib/github.ts";
 import { Bloc, Ligne, Liste, ouvrirPage, Pastille, Retour, Rond, Tete } from "./AtelierBase.tsx";
 import { PageEntretien, PageOutils, PageSauvegarde, useEntretien, useNombreOutils } from "./AtelierTaches.tsx";
+import { PageConsommation } from "./AtelierConso.tsx";
 import { Modeles } from "./Modeles.tsx";
 import { DefautsAgents, GitReposSettingsTab } from "./Sheets.tsx";
 
@@ -57,7 +58,7 @@ export function useAFaire(maintenant: number) {
   return { points: lu ? frais : (avant ?? []), corriger: e.attendent, calme: !e.maj.length, lu, connu: lu || avant !== null };
 }
 
-const TITRE_PICTO: Partial<Record<Entree, NomPicto>> = { accueil: "accueil", agents: "agents", outils: "outils", modeles: "modeles", sauvegarde: "sauvegarde", entretien: "entretien", avance: "avance" };
+const TITRE_PICTO: Partial<Record<Entree, NomPicto>> = { accueil: "accueil", agents: "agents", outils: "outils", modeles: "modeles", consommation: "consommation", sauvegarde: "sauvegarde", entretien: "entretien", avance: "avance" };
 
 /** Ce que le sommaire montre de vivant, à côté de chaque entrée : ce qui n'est pas lu ne se montre pas. */
 export function useIndicateurs(maintenant: number): Partial<Record<Entree, ReactNode>> {
@@ -212,6 +213,8 @@ function Contenu({ entree, maintenant }: { entree: Entree; maintenant: number })
       );
     case "modeles":
       return <Modeles />;
+    case "consommation":
+      return <PageConsommation />;
   }
 }
 

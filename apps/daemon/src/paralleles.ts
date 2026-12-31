@@ -39,11 +39,25 @@ export class Paralleles {
   private readonly change: () => void;
   /** Le vrai nom du modèle que la session a par défaut ; rien quand l'agent ne le dit pas. */
   private readonly parDefaut: () => string | undefined;
+  /** L'agent vient d'ouvrir un tour de lui-même (`true`), ou de finir le dernier (`false`). */
+  private readonly tourSeul: (ouvert: boolean) => void;
+  private readonly toursSeuls = new Set<string>();
 
-  constructor(emettre: (type: EventType, payload: unknown) => void, change: () => void, parDefaut: () => string | undefined = () => undefined) {
+  constructor(emettre: (type: EventType, payload: unknown) => void, change: () => void, parDefaut: () => string | undefined = () => undefined, tourSeul: (ouvert: boolean) => void = () => {}) {
     this.emettre = emettre;
     this.change = change;
     this.parDefaut = parDefaut;
+    this.tourSeul = tourSeul;
+  }
+
+  /** Un tour que l'agent a ouvert seul (réveillé par la fin d'une commande, une surveillance) est-il en cours ? */
+  enTourSeul(): boolean {
+    return this.toursSeuls.size > 0;
+  }
+
+  /** Sa fin n'est jamais venue : il ne compte plus. */
+  oublierToursSeuls(): void {
+    this.toursSeuls.clear();
   }
 
   /** Les sous-agents encore au travail. */
@@ -90,6 +104,8 @@ export class Paralleles {
     }
     const a = typeof session === "string" ? this.agents.get(session) : undefined;
     if (a) {
+      // Sa surveillance ou sa commande de fond s'annonce à part : le texte se lit sur son appel.
+      this.appel(u);
       this.geste(a, u);
       return true;
     }
@@ -216,11 +232,17 @@ export class Paralleles {
   /** Ce que chaque appel d'outil a reçu, le temps de savoir s'il part en arrière-plan. */
   private readonly appels = new Map<string, { nom?: string; input: any }>();
 
-  private commande(u: any, suivie: () => boolean): void {
-    if ((u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") || typeof u.toolCallId !== "string") return;
+  private appel(u: any): { nom?: string; input: any } | null {
+    if ((u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") || typeof u.toolCallId !== "string") return null;
     const avant = this.appels.get(u.toolCallId);
     const appel = { nom: mot(u.name) ?? avant?.nom, input: u.rawInput && typeof u.rawInput === "object" && Object.keys(u.rawInput).length ? u.rawInput : avant?.input };
     this.appels.set(u.toolCallId, appel);
+    return appel;
+  }
+
+  private commande(u: any, suivie: () => boolean): void {
+    const appel = this.appel(u);
+    if (!appel) return;
     const id = mot(u._meta?.claudeCode?.toolResponse?.backgroundTaskId);
     const sortie = mot(u._meta?.claudeCode?.toolResponse?.backgroundOutputPath);
     if (id && !this.fond.has(id)) this.nait({ id, toolCallId: u.toolCallId, suivie: suivie(), sortie });
@@ -230,16 +252,16 @@ export class Paralleles {
     if (u.status === "completed" || u.status === "failed") this.appels.delete(u.toolCallId);
   }
 
-  private nait(o: { id: string; toolCallId: string; suivie: boolean; titre?: string; sortie?: string; arretable?: true }): void {
+  private nait(o: { id: string; toolCallId: string; suivie: boolean; titre?: string; sortie?: string; arretable?: true; surveillance?: true }): void {
     const input = this.appels.get(o.toolCallId)?.input;
     const command = court(String(input?.command ?? ""), DETAIL_MAX);
-    const c: CommandeFond = { id: o.id, toolCallId: o.toolCallId, title: court(mot(input?.description) ?? o.titre ?? (command || "Commande"), 200), command, state: "running", suivie: o.suivie, startedAt: Date.now(), ...(o.sortie ? { sortie: o.sortie } : {}), ...(o.arretable ? { arretable: true } : {}) };
+    const c: CommandeFond = { id: o.id, toolCallId: o.toolCallId, title: court(mot(input?.description) ?? o.titre ?? (command || "Commande"), 200), command, state: "running", suivie: o.suivie, startedAt: Date.now(), ...(o.sortie ? { sortie: o.sortie } : {}), ...(o.arretable ? { arretable: true } : {}), ...(o.surveillance ? { surveillance: true } : {}) };
     this.fond.set(o.id, c);
     this.emettre("background_command", { ...c });
     this.change();
   }
 
-  private preciser(id: string, plus: { sortie?: string; arretable?: true; suivie?: true }): void {
+  private preciser(id: string, plus: { sortie?: string; arretable?: true; suivie?: true; surveillance?: true }): void {
     const c = this.fond.get(id);
     if (!c) return;
     const n: CommandeFond = { ...c, ...Object.fromEntries(Object.entries(plus).filter(([, v]) => v !== undefined)) };
@@ -256,14 +278,21 @@ export class Paralleles {
     const id = mot(u.asyncTaskId);
     if (!id) return;
     if (u.sessionUpdate === "async_task_spawned") {
-      if (u.taskType === "turn") return; // un tour que Claude ouvre seul : le fil le montre déjà
+      if (u.taskType === "turn") {
+        // Un tour que Claude ouvre seul : le fil en montre les gestes, l'état de la session dit qu'il travaille.
+        this.toursSeuls.add(id);
+        return this.tourSeul(true);
+      }
       const arretable = u.canStop === true ? (true as const) : undefined;
-      if (this.fond.has(id)) this.preciser(id, { suivie: true, arretable, sortie: mot(u.outputFilePath) });
-      else this.nait({ id, toolCallId: mot(u.toolCallId) ?? id, suivie: true, titre: mot(u.name), sortie: mot(u.outputFilePath), arretable });
+      const surveillance = u.taskType === "monitor" ? (true as const) : undefined;
+      if (this.fond.has(id)) this.preciser(id, { suivie: true, arretable, surveillance, sortie: mot(u.outputFilePath) });
+      else this.nait({ id, toolCallId: mot(u.toolCallId) ?? id, suivie: true, titre: mot(u.name), sortie: mot(u.outputFilePath), arretable, surveillance });
     } else if (u.sessionUpdate === "async_task_progress") this.preciser(id, { sortie: mot(u.outputFilePath) });
     else if (u.sessionUpdate === "async_task_state_update") {
       const fin: EtatParallele | undefined = u.state === "completed" ? "done" : u.state === "failed" ? "failed" : u.state === "stopped" ? "cancelled" : undefined;
-      if (fin) this.commandeFinie(id, fin, codeDit(mot(u.summary) ?? ""));
+      if (!fin) return;
+      if (!this.toursSeuls.delete(id)) return this.commandeFinie(id, fin, codeDit(mot(u.summary) ?? ""));
+      if (!this.enTourSeul()) this.tourSeul(false);
     }
   }
 
@@ -273,6 +302,11 @@ export class Paralleles {
     if (!c?.arretable || !vivant(c.state)) return false;
     this.demandees.add(id);
     return true;
+  }
+
+  /** Le nom de ce que l'agent mène en parallèle, sous-agent ou commande. */
+  titre(id: string): string | undefined {
+    return this.fond.get(id)?.title ?? this.agents.get(id)?.etat.title;
   }
 
   /** L'arrêt a échoué : si elle finit plus tard, ce ne sera pas de son fait. */
@@ -315,6 +349,7 @@ export class Paralleles {
 
   /** L'agent s'éteint : tout ce qu'il menait s'arrête avec lui. */
   couper(): void {
+    this.toursSeuls.clear();
     for (const a of this.agents.values()) this.finir(a, "lost");
     for (const c of this.fond.values()) this.commandeFinie(c.id, "lost");
   }

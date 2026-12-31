@@ -1,7 +1,7 @@
 // Le dépôt de chaque session, à l'écran : lu par le service, partagé par la ligne sous la saisie et l'onglet Git.
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { CommitDetail, DepotEcran } from "../../../../packages/protocol/src/depot.ts";
+import type { CommitDetail, DepotEcran, VueHistorique } from "../../../../packages/protocol/src/depot.ts";
 import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { ecrireTexte, lireTexte } from "./brouillons.ts";
 import { apresCommit, coches, type Choix } from "./depot-vue.ts";
@@ -15,7 +15,8 @@ export function montreDe(d: DepotEcran): Montre | null {
   return d.distant && d.branche && d.head && d.envoi ? { distant: d.distant.nom, adresse: d.distant.adresse, branche: d.branche, head: d.head, base: d.envoi.base } : null;
 }
 
-export type Refus = { geste: "commit" | "pousser" | "recuperer" | "verifier"; texte: string };
+/** `geste` : le chemin de la demande au service ; ceux du menu se disent tous « Geste refusé ». */
+export type Refus = { geste: string; texte: string };
 
 type Etat = {
   /** `null` : la lecture a échoué. */
@@ -29,9 +30,15 @@ type Etat = {
   lecture: Record<string, boolean>;
   /** Le fichier que l'onglet Modifications doit montrer. */
   vise: string | null;
+  /** Ce que le graphe montre, par session. */
+  vue: Record<string, VueHistorique>;
 };
 
-export const useDepot = create<Etat>(() => ({ depots: {}, choix: {}, messages: {}, refus: {}, occupe: {}, lecture: {}, vise: null }));
+export const PAGE = 60;
+const VUE: VueHistorique = { vue: "toutes", combien: PAGE };
+export const vueDe = (id: string): VueHistorique => useDepot.getState().vue[id] ?? VUE;
+
+export const useDepot = create<Etat>(() => ({ depots: {}, choix: {}, messages: {}, refus: {}, occupe: {}, lecture: {}, vise: null, vue: {} }));
 
 const base = (id: string) => `/api/sessions/${id}/depot`;
 
@@ -41,14 +48,20 @@ const posees: Record<string, number> = {};
 
 export async function lire(id: string): Promise<DepotEcran | null> {
   const n = ++demandes;
-  const d = await api<DepotEcran>(base(id)).catch(() => null);
+  const v = vueDe(id);
+  const d = await api<DepotEcran>(`${base(id)}?vue=${v.vue}&combien=${v.combien}`).catch(() => null);
   if (n < (posees[id] ?? 0)) return useDepot.getState().depots[id] ?? null;
   posees[id] = n;
   useDepot.setState((s) => ({ depots: { ...s.depots, [id]: d } }));
   return d;
 }
 
-export const cocher = (id: string, path: string, oui: boolean) => useDepot.setState((s) => ({ choix: { ...s.choix, [id]: { ...s.choix[id], [path]: oui } } }));
+export function montrerHistorique(id: string, patch: Partial<VueHistorique>): Promise<unknown> {
+  useDepot.setState((s) => ({ vue: { ...s.vue, [id]: { ...vueDe(id), ...patch } } }));
+  return lire(id);
+}
+
+export const cocher = (id: string, paths: string | string[], oui: boolean) => useDepot.setState((s) => ({ choix: { ...s.choix, [id]: { ...s.choix[id], ...Object.fromEntries([paths].flat().map((p) => [p, oui])) } } }));
 export const ecrireMessage = (id: string, texte: string) => useDepot.setState((s) => ({ messages: { ...s.messages, [id]: texte } }));
 
 /** Après un commit : la branche et ce qui attend d'être envoyé, lus sans les fichiers ni l'historique. */
@@ -63,16 +76,15 @@ async function lireCourt(id: string, commis: readonly string[]): Promise<boolean
 }
 
 /**
- * Un geste : un seul à la fois, son refus gardé à l'écran, puis le dépôt relu. Vrai s'il est passé.
+ * Un geste : un seul à la fois, son refus gardé à l'écran, puis le dépôt relu. Rend la réponse du service, `null` s'il a refusé.
  * `commis` : les fichiers d'un commit ; la main est rendue dès la lecture courte, le reste se lit derrière.
  */
-async function geste(id: string, chemin: Refus["geste"], corps: unknown, commis?: readonly string[]): Promise<boolean> {
-  if (useDepot.getState().occupe[id]) return false;
+async function geste<R = unknown>(id: string, chemin: string, corps: unknown, commis?: readonly string[]): Promise<R | null> {
+  if (useDepot.getState().occupe[id]) return null;
   useDepot.setState((s) => ({ occupe: { ...s.occupe, [id]: true }, refus: { ...s.refus, [id]: null } }));
-  let passe = false;
+  let passe: R | null = null;
   try {
-    await api(`${base(id)}/${chemin}`, { method: "POST", body: JSON.stringify(corps) });
-    passe = true;
+    passe = await api<R>(`${base(id)}/${chemin}`, { method: "POST", body: JSON.stringify(corps) });
   } catch (e) {
     useDepot.setState((s) => ({ refus: { ...s.refus, [id]: { geste: chemin, texte: (e as Error).message } } }));
   }
@@ -88,31 +100,42 @@ async function geste(id: string, chemin: Refus["geste"], corps: unknown, commis?
   return passe;
 }
 
-export async function commit(id: string): Promise<boolean> {
+/** `amende` : les fichiers cochés et le message rejoignent le dernier commit. */
+export async function commit(id: string, amende = false): Promise<boolean> {
   const { depots, choix, messages } = useDepot.getState();
   const d = depots[id];
   if (!d) return false;
   const fichiers = coches(d.fichiers, choix[id]);
-  const passe = await geste(id, "commit", { message: messages[id] ?? "", fichiers }, fichiers);
+  const passe = await geste(id, "commit", { message: messages[id] ?? "", fichiers, ...(amende ? { amende: d.head } : {}) }, fichiers);
   // Les choix d'avant ne valent plus : ce qui reste retrouve son cochage d'office.
   if (passe) useDepot.setState((s) => ({ messages: { ...s.messages, [id]: "" }, choix: { ...s.choix, [id]: {} } }));
-  return passe;
+  return passe !== null;
 }
 
-export const pousser = (id: string, vu: Montre) => geste(id, "pousser", vu);
-export const recuperer = (id: string) => geste(id, "recuperer", {});
+/** Les gestes du menu et du graphe : le nom de la demande, et ce qu'elle précise. */
+export const agir = <R = unknown>(id: string, chemin: string, corps: object = {}): Promise<R | null> => geste<R>(id, chemin, corps);
+export const pousser = async (id: string, vu: Montre): Promise<boolean> => (await geste(id, "pousser", vu)) !== null;
+export const recuperer = async (id: string): Promise<boolean> => (await geste(id, "recuperer", {})) !== null;
+/** Défait le dernier commit ; son message revient dans la saisie, sauf si elle en porte déjà un. */
+export async function defaire(id: string): Promise<void> {
+  const r = await geste<{ message: string }>(id, "defaire", { head: useDepot.getState().depots[id]?.head });
+  if (r && !useDepot.getState().messages[id]?.trim()) ecrireMessage(id, r.message);
+}
+export const oublierRefus = (id: string) => useDepot.setState((s) => ({ refus: { ...s.refus, [id]: null } }));
 
 /** Lire les références du serveur, puis relire. Un échec s'affiche avec l'état du dépôt. */
-export async function verifier(id: string): Promise<void> {
+export async function verifier(id: string, demande = false): Promise<void> {
   try {
-    await api(`${base(id)}/verifier`, { method: "POST", body: "{}" });
+    await api(`${base(id)}/verifier`, { method: "POST", body: JSON.stringify({ demande }) });
   } catch (e) {
     useDepot.setState((s) => ({ refus: { ...s.refus, [id]: { geste: "verifier", texte: (e as Error).message } } }));
   }
   await lire(id);
 }
 
-export const detail = (id: string, sha: string) => api<CommitDetail>(`${base(id)}/commit/${sha}`);
+export const detail = (id: string, sha: string, avec?: string) => api<CommitDetail>(`${base(id)}/commit/${sha}${avec ? `?avec=${encodeURIComponent(avec)}` : ""}`);
+export const detailCote = (id: string, sha: string) => api<CommitDetail>(`${base(id)}/cote/${sha}`);
+export const detailFichier = (id: string, path: string) => api<CommitDetail>(`${base(id)}/fichier?path=${encodeURIComponent(path)}`);
 
 /** Écrit la demande dans la saisie de la session : l'humain la relit et l'envoie lui-même. */
 export function demander(id: string, texte: string): void {

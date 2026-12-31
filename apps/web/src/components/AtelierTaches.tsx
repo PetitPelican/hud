@@ -11,6 +11,8 @@ import { paquetManque, usePosteLu } from "../lib/harnais-poste.ts";
 import { useStore } from "../lib/store.ts";
 import { ecrireA, resumeConsignes, useCopie } from "./AtelierAgent.tsx";
 import { Bascule, Bloc, DISCRET, Ligne, LignePoint, Liste, PLEIN, Retour, Rond, Tete } from "./AtelierBase.tsx";
+import { MonitoringTab } from "./MonitoringTab.tsx";
+import "./atelier-agents.css";
 import { Picto, Segments, type NomPicto } from "./AtelierVisuel.tsx";
 import { NOM } from "./Marque.tsx";
 import { SauvegardePanneau } from "./SauvegardePanneau.tsx";
@@ -358,6 +360,28 @@ export function useVersionsFraiches(): void {
   }, [hote]);
 }
 
+/** Chaque vérification, ses écarts et leur envoi : replié, le résumé au-dessus suffit le plus souvent. */
+function DetailVerifications() {
+  const monitoring = useStore((s) => s.monitoring);
+  const relire = useStore((s) => s.loadMonitoring);
+  const [ouvert, setOuvert] = useState(false);
+  const [maintenant, setMaintenant] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ouvert) return;
+    const t = setInterval(() => setMaintenant(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [ouvert]);
+  return (
+    <section className="atv-bl">
+      <button type="button" className="dz-t" aria-expanded={ouvert} onClick={() => (setMaintenant(Date.now()), setOuvert(!ouvert))}>
+        <Picto nom="car" taille={13} className={ouvert ? "rotate-90" : ""} />
+        Détail des vérifications
+      </button>
+      {ouvert && <MonitoringTab rep={monitoring} recharger={async () => void (await relire())} maintenant={maintenant} />}
+    </section>
+  );
+}
+
 /** Un segment par vérification, de la couleur de son résultat ; le compte au centre. */
 function Cadran({ e, verification, onTout }: { e: ReturnType<typeof useEntretien>; verification: { fait: number; total: number } | null; onTout: () => void }) {
   const tons = [...e.bons.map(() => "var(--ok)"), ...e.points.map((p) => (p.ton === "bad" ? "var(--bad)" : "var(--accent)")), ...e.demandes.map(() => "var(--accent)"), ...e.jamais.map(() => "var(--piste)")];
@@ -365,7 +389,8 @@ function Cadran({ e, verification, onTout }: { e: ReturnType<typeof useEntretien
   const rouges = e.points.filter((p) => p.ton === "bad").length;
   const ambre = e.points.length - rouges + e.demandes.length;
   const tout = tons.length > 0 && bons === tons.length;
-  const titre = !tons.length ? "Rien n'a encore été vérifié" : tout ? "Tout va bien" : bons > 1 ? `${bons} vérifications sont bonnes` : bons ? "Une vérification est bonne" : "Des points sont à regarder";
+  const aFaire = rouges + ambre;
+  const titre = !tons.length ? "Rien n'a encore été vérifié" : tout ? "Tout va bien" : rouges ? `${rouges} point${rouges > 1 ? "s" : ""} à corriger` : ambre ? `${ambre} point${ambre > 1 ? "s" : ""} à revoir` : "Vérifications à lancer";
   return (
     <div className="atv-ca atv-cad">
       <div className="r">
@@ -373,8 +398,7 @@ function Cadran({ e, verification, onTout }: { e: ReturnType<typeof useEntretien
           {tons.length > 0 ? <Segments n={tons.length} rayon={45} epais={7} trait={(k) => ({ stroke: tons[k]! })} /> : <Segments n={1} rayon={45} epais={7} trait={() => ({ stroke: "var(--piste)" })} />}
         </svg>
         <div>
-          <b>{bons}</b>
-          <span>sur {tons.length}</span>
+          {aFaire > 0 ? <Picto nom="al" taille={26} className={rouges ? "text-bad" : "text-accent-text"} /> : <Picto nom={tout ? "ok" : "tir"} taille={26} className={tout ? "text-ok" : "text-muted"} />}
         </div>
       </div>
       <div className="atv-cad-dit">
@@ -383,7 +407,7 @@ function Cadran({ e, verification, onTout }: { e: ReturnType<typeof useEntretien
         <div className="leg3">
           <span>
             <Picto nom="ok" className="text-ok" />
-            {bons} {bons > 1 ? "bonnes" : "bonne"}
+            {bons} {bons > 1 ? "bonnes" : "bonne"} sur {tons.length}
           </span>
           {rouges > 0 && (
             <span>
@@ -491,6 +515,7 @@ export function PageEntretien({ maintenant }: { maintenant: number }) {
           </div>
         </Bloc>
       )}
+      {monitoring && <DetailVerifications />}
     </div>
   );
 }

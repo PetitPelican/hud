@@ -48,8 +48,8 @@ Une carte apparaît, avec des choix et toujours une réponse libre (« Autre cho
 peux la replier pour relire la conversation.
 
 Il attend ta réponse. Si la carte montre un compte à rebours, la question est **mise de côté** à la
-fin du délai : l'agent continue ce qui n'en dépend pas. Elle n'est pas perdue. L'onglet **Backlog**, en
-haut de la barre de droite, garde les questions sans réponse ; tu y réponds quand tu veux, et ta
+fin du délai : l'agent continue ce qui n'en dépend pas. Elle n'est pas perdue. Le **Backlog**, en
+haut de l'onglet Suivi de la barre de droite, garde les questions sans réponse ; tu y réponds quand tu veux, et ta
 réponse part à l'agent en message.
 
 ## Retrouver ceux qui t'attendent
@@ -57,8 +57,18 @@ réponse part à l'agent en message.
 En haut de la liste, **À suivre** rassemble les agents qui te posent une question,
 attendent ton accord, sont en erreur, ont fini sans que tu aies lu, ou travaillent.
 
+## Suivre un plan
+
+Si ton agent tient un fichier `plan.md`, l'onglet **Plan** paraît dans la barre de droite : ce qui est
+vérifié, ce qui reste, qui le fait et ce qui t'attend. Demande-lui : « écris ton plan dans plan.md ».
+
+Un fichier peut porter plusieurs plans à enchaîner, un titre `# Plan — …` pour chacun. Celui en cours
+est ouvert, les autres sont pliés ; un clic sur un titre le plie ou le déplie. Les flèches passent un plan avant ou
+après un autre : l'ordre change dans le fichier, et l'agent l'apprend avec ton prochain message.
+L'agent peut aussi changer cet ordre lui-même.
+
 ## Pendant qu'il travaille
 
-La barre de droite montre ce qui est en cours, les fichiers modifiés et ce
-qui tourne en parallèle : sous-agents et commandes, que tu peux ouvrir. Le carré, au
+La barre de droite montre ce qui est en cours, les fichiers modifiés et les
+process en cours : sous-agents et commandes, que tu peux ouvrir (le terminé reste replié). Le carré, au
 bout de sa ligne, arrête l'un d'eux seul : l'agent et les autres continuent.

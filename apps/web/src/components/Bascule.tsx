@@ -9,12 +9,13 @@ import { PROVIDER } from "./Composer.tsx";
 import { Marque } from "./Marque.tsx";
 import { MoreMenu } from "./Menu.tsx";
 
-/** Ce que la bascule va faire, dit avant de le faire : ce qui se coupe d'abord. */
-export function effet(sessions: SessionSummary[], target: ProviderId): string {
+/** Ce que la bascule va faire, dit avant de le faire : ce qui se coupe d'abord. `attente` : qui ne passera pas. */
+export function effet(sessions: SessionSummary[], target: ProviderId, attente = ""): string {
   const dehors = sessions.filter((s) => s.outside).length;
   const tasks = sessions.reduce((n, s) => n + (s.tasks?.length ?? 0), 0);
   const parts: string[] = [];
   if (tasks) parts.push(`${tasks > 1 ? `${tasks} tâches en fond seront coupées` : "La tâche en fond sera coupée"} par la bascule.`);
+  if (attente) parts.push(attente);
   if (dehors) parts.push(`${dehors > 1 ? `${dehors} agents ouverts dans l'app Claude y seront fermés` : "Il sera fermé dans l'app Claude"} : HUD ${dehors > 1 ? "les" : "le"} mènera ensuite, même de retour sur ${PROVIDER.claude.name}.`);
   parts.push("La conversation reste, son contexte récent est repris au prochain message.");
   return parts.join(" ");
@@ -46,7 +47,7 @@ export function BoutonBascule({ session }: { session: SessionSummary }) {
     void basculer(session, target).finally(() => setBusy(false));
   };
   // Sous 400 px, il prendrait la place du nom : la bascule est dans le menu du moteur, sous la saisie.
-  const classes = "flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-muted hover:bg-surface hover:text-ink disabled:opacity-50 max-md:h-11 max-[400px]:hidden";
+  const classes = "flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-muted hover:bg-surface hover:text-ink disabled:opacity-50 max-md:h-11 max-[400px]:hidden group-data-[serre]/tete:px-1.5";
   const fleches = (
     <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden className={busy ? "animate-pulse" : ""}>
       <path d={ARROWS} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -58,7 +59,7 @@ export function BoutonBascule({ session }: { session: SessionSummary }) {
     <button type="button" disabled={busy} onClick={() => vers(unique)} aria-label={said} title={said} className={classes}>
       {fleches}
       <Marque service={unique} />
-      <span className="max-lg:hidden">{PROVIDER[unique].name}</span>
+      <span className="max-lg:hidden group-data-[serre]/tete:hidden">{PROVIDER[unique].name}</span>
     </button>
   );
 }

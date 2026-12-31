@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ONGLETS_TRAVAIL } from "../src/lib/conversations.ts";
-import { dernierAFaire, garderAFaire, aFaire, attendUnClic, AVANCE, constatDit, duree, ecrireResume, entreeDuSommaire, entretien, etatAgent, groupesAgents, HORS_HUD, lireEntree, lireResume, liste, misesAJour, nomCourt, nomDocument, PAGES, phraseOutilsAgent, phraseTravail, pointsSante, presentation, SANS_SUIVI, servicesBranches, SOMMAIRE, texteUtiliser, trouve, uniteDe, versionAgent, type Point } from "../src/lib/atelier.ts";
+import { dernierAFaire, garderAFaire, aFaire, attendUnClic, AVANCE, constatDit, duree, ecrireResume, entreeDuSommaire, entretien, etatAgent, gardesAgent, groupesAgents, HORS_HUD, lireEntree, lireResume, liste, misesAJour, nomCourt, nomDocument, PAGES, phraseOutilsAgent, phraseTravail, pointsSante, presentation, SANS_SUIVI, servicesBranches, SOMMAIRE, texteUtiliser, trouve, uniteDe, versionAgent, type Point } from "../src/lib/atelier.ts";
 import type { LigneSante } from "../src/lib/sante.ts";
 import type { MonitoringReport, SauvegardeInventaire } from "../../../packages/protocol/src/index.ts";
 
@@ -12,7 +12,7 @@ const MAINTENANT = new Date(2026, 11, 28, 12).getTime(); // un lundi, midi
 const local = (t: number) => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 
 test("le sommaire : six entrées, puis « Avancé », dans l'ordre de Designer", () => {
-  assert.deepEqual(SOMMAIRE.map((x) => PAGES[x.id].titre), ["Accueil", "Agents", "Outils", "Modèles", "Sauvegarde", "Entretien", "Avancé"]);
+  assert.deepEqual(SOMMAIRE.map((x) => PAGES[x.id].titre), ["Accueil", "Agents", "Outils", "Modèles", "Consommation", "Sauvegarde", "Entretien", "Avancé"]);
   assert.deepEqual(AVANCE.map((x) => PAGES[x].titre), ["Automatismes", "Gestes répétés", "Dépôts de code", "Mesures"]);
   // Les réglages par rôle vivent sur la page Agents ; ce qui reste de l'ancienne page s'ouvre de là.
   assert.equal(entreeDuSommaire("roles"), "agents");
@@ -253,6 +253,13 @@ test("les agents : seuls d'abord, puis par équipe ; un dossier sans consignes n
   assert.equal(etatAgent(null).mot, "Au repos");
 });
 
+test("les agents : le service décide quand il le dit ; d'un service d'avant, les consignes", () => {
+  const a = (cwd: string, hasClaudeMd: boolean, estAgent?: boolean) => ({ name: cwd.split("/").pop()!, cwd, hasClaudeMd, ...(estAgent === undefined ? {} : { estAgent }) });
+  const noms = (l: ReturnType<typeof a>[]) => groupesAgents(l).flatMap((g) => g.liste.map(nomCourt));
+  assert.deepEqual(noms([a("C:/w/depot", true, false), a("C:/w/Atlas", true, true)]), ["Atlas"]);
+  assert.deepEqual(noms([a("C:/w/depot", true)]), ["depot"]);
+});
+
 test("ce que fait un agent, en une ligne, tiré de ses consignes ; sinon son rôle", () => {
   assert.equal(presentation("Tu es Nova, le développeur du site de la boutique : tu écris le code.", "executant"), "Le développeur du site de la boutique");
   assert.equal(presentation("Tu tiens les rapports du mois. Le reste suit.", "executant"), "Tient les rapports du mois");
@@ -354,4 +361,11 @@ test("les Réglages : les autorisations lues sont dites celles de Claude, aucun 
   assert.match(src, /title="Règles d'autorisation de Claude"/);
   assert.match(src, /Lues dans les réglages de Claude seul/);
   assert.doesNotMatch(src, /Claude \+ Antigravity"|\(Claude \+ Antigravity\)|\(Claude \/ Antigravity\)/);
+});
+
+test("la ligne « Gardes » ne paraît que pour un agent Claude dont les gardes manquent", () => {
+  assert.equal(gardesAgent({ gardesManquantes: true }, "claude")?.phrase, "Pas actives dans son dossier : Claude n'y charge ni le briefing ni les protections du harnais.");
+  assert.equal(gardesAgent({ gardesManquantes: false }, "claude"), null);
+  assert.equal(gardesAgent({}, "claude"), null);
+  assert.equal(gardesAgent({ gardesManquantes: true }, "antigravity"), null);
 });

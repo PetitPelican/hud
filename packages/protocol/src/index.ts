@@ -140,6 +140,8 @@ export const CommandeFond = z.object({
   parToi: z.boolean().optional(),
   /** Le fichier où sa sortie s'écrit ; l'écran la demande au service, il ne l'ouvre pas. */
   sortie: z.string().optional(),
+  /** Une surveillance (l'outil « Monitor ») et non une commande lancée pour finir. */
+  surveillance: z.boolean().optional(),
 });
 export type CommandeFond = z.infer<typeof CommandeFond>;
 
@@ -201,6 +203,8 @@ export const Payloads = {
     subagent: z.string().optional(),
     /** Le motif de la garde qui a forcé cette demande : elle attend toujours l'humain. */
     guard: z.string().optional(),
+    /** OpenCode, gardes du harnais posées : la demande peut venir d'une garde, et son motif n'arrive pas jusqu'à HUD. */
+    sansMotif: z.boolean().optional(),
     /** Refusée d'office par le cockpit (une conversation qui sort de son rôle) : le motif. Elle n'attend personne. */
     refused: z.string().optional(),
     /** La sortie du mode plan : le plan soumis (titre, texte, fichier où l'agent l'a écrit). */
@@ -832,14 +836,58 @@ export const HarnaisAgentStatus = z.object({
   /** La version que Claude prend dans ce dossier, quand ce n'est pas celle inscrite pour lui : une autre inscription passe devant. */
   versionPrise: z.string().optional(),
   priseEnRetard: z.boolean().optional(),
+  /** Claude ne chargerait pas les gardes du harnais dans ce dossier. Absent pour le CTO, qui a sa propre pose. */
+  gardesManquantes: z.boolean().optional(),
+  /** Ce dossier se montre comme un agent : le service en décide seul. Absent : un service d'avant, l'écran regarde alors ses consignes. */
+  estAgent: z.boolean().optional(),
+  /** L'humain a dit « ce n'est pas un agent ». */
+  misDeCote: z.boolean().optional(),
+  /** Les autres dossiers de cet agent, où il travaille aussi. */
+  dossiers: z.array(z.string()).optional(),
 });
 export type HarnaisAgentStatus = z.infer<typeof HarnaisAgentStatus>;
+
+/** Les gestes de l'humain sur un dossier : rien n'est écrit ni déplacé sur le disque. `agent` : celui à qui on le rattache. */
+export const GesteDossierRequest = z.object({ geste: z.enum(["ecarter", "remettre", "rattacher", "detacher"]), cwd: z.string().min(1), agent: z.string().min(1).optional() });
+export type GesteDossierRequest = z.infer<typeof GesteDossierRequest>;
+/** Ce que dit le service avant de mettre un dossier à la Corbeille. `refus` : pourquoi il ne le fera pas. */
+export const LectureSuppression = z.object({
+  chemin: z.string(),
+  /** Le nom à retaper. */
+  nom: z.string(),
+  refus: z.string().nullable(),
+  fichiers: z.number().int().nonnegative(),
+  octets: z.number().nonnegative(),
+  /** `null` : aucun historique dans ce dossier. */
+  git: z.object({ nonEnregistres: z.number(), nonEnvoyes: z.number(), ailleurs: z.enum(["github", "autre", "nulle-part"]) }).nullable(),
+  sauvegarde: z.enum(["envoyee", "choisie", "non"]),
+  /** Ses dossiers rattachés, qui restent sur le poste. */
+  rattaches: z.number().int().nonnegative(),
+});
+export type LectureSuppression = z.infer<typeof LectureSuppression>;
+/** `nom` : le nom du dossier, retapé par l'humain. */
+export const SupprimerDossierRequest = z.object({ cwd: z.string().min(1), nom: z.string().min(1) });
 
 /** Mettre un agent à la version montrée à l'écran, et rien d'autre. `suite` : le marché vient d'être relu. */
 export const MajAgentRequest = z.object({ cwd: z.string().min(1), voulue: z.string().regex(/^\d+(\.\d+){1,3}$/), suite: z.boolean().default(false) });
 /** `apres` : la version inscrite ensuite, si on la connaît. `raison` : pourquoi ce n'est pas fait. */
 export const MajAgentResult = z.object({ ok: z.boolean(), apres: z.string().nullable(), raison: z.string().nullable() });
 export type MajAgentResult = z.infer<typeof MajAgentResult>;
+/** « Brancher les gardes » : inscrire le paquet pour le dossier d'un agent. */
+export const BrancherGardesRequest = z.object({ cwd: z.string().min(1) });
+/** `raison` : pourquoi ce n'est pas fait ; `message` : ce qui est fait, à dire à l'humain. */
+export const BrancherGardesResult = z.object({ ok: z.boolean(), raison: z.string().nullable(), message: z.string().nullable() });
+export type BrancherGardesResult = z.infer<typeof BrancherGardesResult>;
+/** Les gardes chez OpenCode. `posee` : la version copiée ; `chargee` : un chargement de cette version a été vu depuis la pose. */
+export const HarnaisOpenCode = z.object({
+  posee: z.string().nullable(),
+  temoin: z.object({ quand: z.string(), version: z.string(), dossier: z.string() }).nullable(),
+  temoinIllisible: z.boolean(),
+  chargee: z.boolean(),
+});
+export type HarnaisOpenCode = z.infer<typeof HarnaisOpenCode>;
+/** Le geste de l'humain : poser les gardes chez OpenCode, ou les retirer. */
+export const GesteOpencodeRequest = z.object({ geste: z.enum(["poser", "retirer"]) });
 /** La réponse de `harnais maj … --json`, format 1 ; `erreur` : rien n'a pu commencer. */
 export const SortieMaj = z.object({
   format: z.literal(1),
@@ -921,6 +969,8 @@ export const HarnaisOverview = z.object({
   hooks: z.array(HarnaisHookEntry).default([]),
   instructions: z.array(HarnaisInstructionFile).default([]),
   guardsCount: z.number().int().nonnegative(),
+  /** Absent : le service ne lit pas la configuration d'OpenCode. */
+  opencode: HarnaisOpenCode.optional(),
 });
 export type HarnaisOverview = z.infer<typeof HarnaisOverview>;
 
@@ -1273,9 +1323,13 @@ export const CreateAgentResult = z.object({
   deniedTools: z.array(z.string()),
   savedTokensEstimate: z.number().int().nonnegative(),
   harnaisApplied: z.boolean(),
+  /** Paquet présent, mais il n'a pas pu monter la mémoire : sa raison. */
+  harnaisRaison: z.string().nullable().optional(),
   createdAgents: z.array(z.object({ name: z.string(), cwd: z.string(), role: z.string().nullable() })).default([]),
   /** Ce qui manque au profil de l'agent créé ; `null` : rien. */
   profilManque: z.string().nullable().optional(),
+  /** Les agents créés dont les gardes du harnais ne sont pas actives, et pourquoi ; `null` : toutes le sont. */
+  gardesManquent: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
 });
 export type CreateAgentResult = z.infer<typeof CreateAgentResult>;
@@ -1377,6 +1431,11 @@ export const ServerMessage = z.discriminatedUnion("type", [
   /** Le service a reçu l'envoi `clientId` : l'écran n'a plus à le renvoyer. */
   z.object({ type: z.literal("ack"), sessionId: z.string(), clientId: z.string() }),
   z.object({ type: z.literal("pong") }),
+  /**
+   * Le service s'arrête exprès, pour se mettre à jour : l'écran ne doit pas le prendre pour une panne. `relais` : c'est
+   * le service qui relaie ce fil vers un autre poste qui s'arrête, pas ce poste.
+   */
+  z.object({ type: z.literal("arret"), motif: z.literal("maj"), relais: z.boolean().optional() }),
   /** La consommation du compte actif d'un service vient d'être relevée. */
   z.object({ type: z.literal("usage"), provider: ProviderId, usage: Usage }),
   /** Celle d'un autre compte : à part, un écran d'avant la prendrait pour celle du compte actif. */

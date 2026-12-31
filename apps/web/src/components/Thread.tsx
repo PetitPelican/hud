@@ -13,6 +13,8 @@ import { avance, type Ecriture } from "../lib/stream.ts";
 import { commandFamily } from "../lib/term.ts";
 import { Tasks } from "./Composer.tsx";
 import { ActivityGlyph, VERB } from "./ActivityGlyph.tsx";
+import { Brique } from "./Collage.tsx";
+import { deballer } from "../lib/collages.ts";
 import { useGesteCalme } from "../lib/geste-calme.ts";
 import { HudLoader } from "./HudLoader.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
@@ -477,19 +479,23 @@ function UserBubble({ it }: { it: Extract<Item, { kind: "user" }> }) {
   // Plusieurs demandes parties ensemble : une seule bulle, chacune en bloc, son numéro (celui de la file) puis son
   // texte, ses vignettes dessous ; un espace entre les blocs, pas de filet (forme de Designer, 28/12).
   if (it.blocs && it.blocs.length > 1) return <LotBubble blocs={it.blocs} />;
-  const isLong = Boolean(it.text && (it.text.length > 360 || it.text.split("\n").length > 6));
+  const { colles, reste } = deballer(it.text ?? "");
+  const isLong = Boolean(reste && (reste.length > 360 || reste.split("\n").length > 6));
   const [expanded, setExpanded] = useState(false);
   const clamped = isLong && !expanded;
   return (
     <div className="flex flex-col items-end gap-1.5">
       {/* Un message jamais parti a perdu ses images avec lui : on dit seulement combien il en portait. */}
       {it.attachments && !it.lost && <Attachments list={it.attachments} />}
-      {(it.text || it.lost) && (
+      {colles.map((t, k) => (
+        <Brique key={k} texte={t} />
+      ))}
+      {(reste || (it.lost && !colles.length)) && (
         <div
           onClick={clamped ? () => setExpanded(true) : undefined}
           className={`relative max-w-[85%] rounded-xl px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${it.lost ? "border border-dashed border-line text-muted" : "border border-line/80 bg-user"} ${clamped ? "max-h-[10.5rem] cursor-pointer overflow-hidden" : ""}`}
         >
-          {it.text || (it.attachments ? `${it.attachments.length} image${it.attachments.length > 1 ? "s" : ""}` : "")}
+          {reste || (it.attachments ? `${it.attachments.length} image${it.attachments.length > 1 ? "s" : ""}` : "")}
           {clamped && (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-end bg-gradient-to-t from-user via-user/90 to-transparent px-3 pt-8 pb-1.5">
               <span className="pointer-events-auto rounded-md border border-line bg-raised/90 px-2 py-0.5 text-xs font-medium text-muted hover:text-ink">
@@ -509,6 +515,18 @@ function UserBubble({ it }: { it: Extract<Item, { kind: "user" }> }) {
   );
 }
 
+function TexteDuBloc({ texte }: { texte: string }) {
+  const { colles, reste } = deballer(texte);
+  return (
+    <>
+      {colles.map((t, k) => (
+        <Brique key={k} texte={t} />
+      ))}
+      {reste && <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{reste}</div>}
+    </>
+  );
+}
+
 function LotBubble({ blocs }: { blocs: NonNullable<Extract<Item, { kind: "user" }>["blocs"]> }) {
   return (
     <div className="flex flex-col items-end gap-1">
@@ -517,7 +535,7 @@ function LotBubble({ blocs }: { blocs: NonNullable<Extract<Item, { kind: "user" 
           <li key={b.rang} className="flex gap-3">
             <span className="w-4 shrink-0 pt-[3px] text-xs text-muted tabular-nums">{b.rang}</span>
             <div className="min-w-0 flex-1 space-y-2">
-              {b.text && <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{b.text}</div>}
+              <TexteDuBloc texte={b.text} />
               {b.attachments && <Attachments list={b.attachments} start vignette />}
             </div>
           </li>
@@ -656,7 +674,13 @@ const Row = memo(function Row({ it, streaming = false }: { it: Rangee; streaming
     case "question":
       return <Answered it={it} />;
     case "turn_end":
-      return STOP[it.stopReason] ? <div className="ep text-xs text-muted">{STOP[it.stopReason]}</div> : null;
+      return STOP[it.stopReason] ? (
+        <div className="ep">
+          <Ligne d={GLYPH_FIN} renvoi>
+            {STOP[it.stopReason]}
+          </Ligne>
+        </div>
+      ) : null;
   }
 }, (a, b) => a.streaming === b.streaming && memeRangee(a.it, b.it));
 

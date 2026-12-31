@@ -123,8 +123,7 @@ test("un envoi refusé ne perd ni l'option, ni le texte, ni l'image, et dit pour
 test("Backlog : la même ligne, avec son image", () =>
   jouer(hud, "question image backlog", ORDINATEUR, async (p) => {
     await poser(p, "question claude");
-    await p.cliquer(/^Backlog/);
-    await p.cliquer(/couleur/i, "aside button[aria-expanded]");
+    await p.cliquer(/couleur/i, "section[aria-label=Backlog] li button[aria-expanded]");
     const ligne = `document.querySelector('aside [data-question] input[type=text]')`;
     await attendre("la ligne du Backlog", () => p.lire<boolean>(`Boolean(${ligne})`));
     await donner(p, "paste", ligne);

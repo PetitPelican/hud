@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,9 +12,10 @@ import { raisonDite } from "../../../packages/protocol/src/index.ts";
 import { ouvrirCanal } from "../src/envoi/canal.ts";
 import { CoffreMuet, proteger, reprendre } from "../src/envoi/coffre.ts";
 import { agentsDe, type Contenu, dernierEnvoye, distantInattendu, ecrireConfig, envGit, horsChoix, lireContenu, lireTentes, noterTente } from "../src/envoi/depot-local.ts";
-import { type App, AppMorte, type Depot, Github, type Lien } from "../src/envoi/github.ts";
+import { type App, AppMorte, type Depot, Github, type Lien, Refus } from "../src/envoi/github.ts";
 import { assistantGit, ecrireReglage, lireReglage, lireResultat, ouvrirPage, paquetRefuse, pousser } from "../src/envoi/main.ts";
-import { entier } from "../src/envoi/fenetre.ts";
+import { entier, lireClic } from "../src/envoi/fenetre.ts";
+import { effacerFichierCle, lireFichierCle } from "../src/envoi/fichier-cle.ts";
 import { PAGE_PERIMEE_MS, type Deps, type Ecran, ecranFinal, nommer, parcours, type Reglage, type ResultatPaquet, type Trace } from "../src/envoi/parcours.ts";
 
 const URL_GIT = "https://github.com/moi/memoires.git";
@@ -190,7 +191,19 @@ type Monde = {
   revoque?: boolean;
   /** L'humain ferme la fenêtre pendant que la clé se chiffre. */
   fermeEnEcrivant?: boolean;
+  /** Ce que la fenêtre rend à chaque choix de fichier : le numéro écrit et le chemin. */
+  saisies?: { id: string; chemin: string }[];
+  /** Ce que porte le fichier choisi ; `null` : pas une clé. */
+  fichierCle?: string | null;
+  /** Ce que GitHub dit à chaque preuve ; une erreur : refusée. */
+  preuves?: (App | Error)[];
+  effacement?: boolean;
+  /** Windows ne peut pas chiffrer la clé. */
+  coffre?: Error;
 };
+const CHEMIN = "C:\\essai\\app.private-key.pem";
+const SAISIE = { id: "77", chemin: CHEMIN };
+
 const suivant = <T>(l: T[]): T => (l.length > 1 ? l.shift()! : l[0]!);
 
 /** Joue le parcours : à chaque écran, `clics` dit quel bouton l'humain presse (`x` ferme la fenêtre). */
@@ -212,7 +225,21 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
   let regards = 0;
   let perimees = m.perimees ?? 0;
   const reste = Object.fromEntries(Object.entries(clics).map(([k, v]) => [k, Array.isArray(v) ? [...v] : [v]]));
+  const preuves = [...(m.preuves ?? [APP])];
+  const saisies = [...(m.saisies ?? [SAISIE])];
+  let saisie: { id: string; chemin: string } | null = null;
+  const prouves: [number, string][] = [];
   const faux = {
+    reprendreApp: async (id: number, cle: string) => {
+      // Comme le vrai, essayé à part : sans numéro ou sans clé lisible, rien n'est demandé à GitHub.
+      if (!id) throw new Refus("Écris d'abord l'App ID.");
+      if (!cle) throw new Refus("Ce fichier ne porte pas une clé d'app lisible.");
+      ordre.push("prouver");
+      prouves.push([id, cle]);
+      const p = suivant(preuves);
+      if (p instanceof Error) throw p;
+      return p;
+    },
     creerApp: async (ouvrir: (u: string) => void, s: AbortSignal) => {
       ouvrir("local");
       if (m.creation instanceof Error) throw m.creation;
@@ -260,6 +287,7 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
       if (id === "-") return void (laisse = e);
       if (id === "x") return ferme.abort();
       assert.ok(e.boutons?.some((b) => b.id === id), `« ${e.titre} » n'a pas de bouton ${id}`);
+      if (e.boutons!.find((b) => b.id === id)!.saisie) saisie = suivant(saisies);
       const ok = attente;
       attente = null;
       ok(id);
@@ -268,7 +296,15 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
     github: github ?? faux,
     ouvrir: (u) => void ouvertes.push(u),
     lireReglage: async () => m.reglage ?? RELIE,
+    lireFichierCle: (chemin) => (ordre.push("lire " + chemin), m.fichierCle === undefined ? CLE : m.fichierCle),
+    effacerFichierCle: (chemin, cle) => {
+      assert.equal(cle, CLE);
+      ordre.push("effacer " + chemin);
+      return m.effacement ?? true;
+    },
     ecrireReglage: async (r) => {
+      if (m.coffre) throw m.coffre;
+      if (m.saisies) ordre.push("garder");
       reglages.push(structuredClone(r));
       if (m.fermeEnEcrivant) ferme.abort();
     },
@@ -300,6 +336,7 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
         jouerClic();
       },
       finir: async () => {},
+      saisie: () => saisie,
       clic: (arret) =>
         new Promise((ok, ko) => {
           const s = arret ? AbortSignal.any([ferme.signal, arret]) : ferme.signal;
@@ -314,7 +351,7 @@ async function jouer(m: Monde, clics: Record<string, string | string[]>, github?
   await parcours(deps);
   // Quoi qu'il se soit passé : ni la clé ni un accès sur un écran, dans un compte rendu ou dans une adresse.
   assert.doesNotMatch(JSON.stringify([ecrans, traces, ouvertes]), /CLE-TEMOIN|gh[a-z]_|PRIVATE KEY/);
-  return { ecrans, titres: ecrans.map((e) => e.titre), traces, ouvertes, pousses, revoques, ouverts, reglages, ordre, tetesLues, regards, fin: ecrans.at(-1)! };
+  return { ecrans, titres: ecrans.map((e) => e.titre), traces, ouvertes, pousses, revoques, ouverts, reglages, ordre, tetesLues, regards, prouves, fin: ecrans.at(-1)! };
 }
 const boutons = (e: Ecran) => e.boutons!.map((x) => x.texte + (x.principal ? "*" : "")).join(" | ");
 
@@ -887,16 +924,22 @@ test("un nom de dépôt ou d'app ne se coupe pas en fin de ligne", () => {
   assert.equal(entier("Rien - ni / là"), "Rien - ni / là");
 });
 
-test("la fenêtre se présente comme HUD, ne lit aucune saisie et ne touche pas au presse-papiers", () => {
+test("la fenêtre se présente comme HUD, n'a qu'un champ, chiffres seulement, et ne touche pas au presse-papiers", () => {
   const src = join(import.meta.dirname, "..", "src", "envoi");
   const ps = readFileSync(join(src, "fenetre.ps1"), "utf8");
   assert.ok(/^[\x00-\x7f]*$/.test(ps), "Windows PowerShell lit ce fichier dans sa propre table : ASCII seul");
   const identite = ps.indexOf("SetCurrentProcessExplicitAppUserModelID($Identite)");
   assert.ok(identite > 0 && identite < ps.indexOf("XamlReader]::Load"), "l'identité se pose avant la première fenêtre");
   assert.match(readFileSync(join(src, "fenetre.ts"), "utf8"), /"-Identite", APP_ID/);
-  assert.doesNotMatch(ps, /TextBox|PasswordBox|Clipboard/, "plus rien à taper ni à copier");
+  assert.doesNotMatch(ps, /PasswordBox|Clipboard/, "ni secret à taper, ni presse-papiers");
+  assert.equal(ps.match(/TextBox/g)?.length, 1, "un seul champ : l'App ID");
+  assert.match(ps, /<TextBox x:Name="champ" MaxLength="12"/);
+  assert.match(ps, /\$el\.champ\.Add_TextChanged\(\{ \$t = \$el\.champ\.Text -replace '\[\^0-9\]', ''/, "chiffres seulement, frappés ou collés");
+  assert.doesNotMatch(ps, /Get-Content|ReadAll|OpenRead|OpenText|\.OpenFile\(/, "le fichier choisi n'est pas lu par la fenêtre");
+  assert.equal(ps.match(/\.FileName\b/g)?.length, 1);
+  assert.match(ps, /ConvertTo-Json -Compress @\{ id = \$numero; chemin = \$chemin \}/, "le numéro et le chemin, rien d'autre");
   assert.doesNotMatch(ps, /Out-File|Set-Content|Add-Content/, "rien n'est écrit");
-  assert.deepEqual([...ps.matchAll(/\[Console\]::Out\.WriteLine\(([^)]*)\)/g)].map((m) => m[1]), ['"clic " + $s.Tag'], "seuls les clics repartent");
+  assert.deepEqual([...ps.matchAll(/\[Console\]::Out\.WriteLine\(([^)]*)\)/g)].map((m) => m[1]), ['"clic " + $s.Tag + " " + $paquet', '"clic " + $s.Tag'], "seuls les clics repartent");
 });
 
 test("le code de l'envoi ne pousse jamais de force et ne journalise rien", () => {
@@ -907,3 +950,107 @@ test("le code de l'envoi ne pousse jamais de force et ne journalise rien", () =>
     assert.doesNotMatch(code, /console\.(log|error|warn|info|debug)/, `${f} : rien au journal`);
   }
 });
+
+// ── reprendre une app déjà créée ──────────────────────────────────────────
+
+const REPRENDRE = { "Relie HUD à GitHub": "reprise", "Reprends ton app": "cle", "C'est bien ce dépôt ?": "envoyer" };
+
+test("« J'ai déjà une app » : un troisième bouton, sans la liste des fichiers ; le numéro connu est prérempli", async () => {
+  const r = await jouer({ reglage: { app: APP, cle: null, depot: null } }, { "Relie HUD à GitHub": "reprise", "Reprends ton app": ["apps", "annuler"] });
+  const premier = r.ecrans[0]!;
+  assert.equal(boutons(premier), "Ouvrir GitHub* | J'ai déjà une app | Annuler");
+  assert.equal(premier.fichiers, undefined, "la place manque pour un bouton de plus");
+  const e = r.ecrans[1]!;
+  assert.deepEqual(e.champ, { libelle: "App ID", valeur: "77" });
+  assert.equal(boutons(e), "Choisir le fichier* | Ouvrir mes apps | Annuler");
+  assert.deepEqual(e.boutons!.filter((b) => b.saisie).map((b) => b.id), ["cle"]);
+  assert.match([...e.etapes!, e.garde].join(" "), /Generate a private key.*qu'une fois.*si tu annules, efface-le toi-même/);
+  assert.deepEqual(r.ouvertes, ["https://github.com/settings/apps"]);
+  assert.equal(r.titres.length, 2, "ouvrir la page n'efface pas ce qui est écrit");
+  assert.equal(r.ordre.length + r.reglages.length, 0);
+  const neuf = await jouer({ reglage: NEUF }, { "Relie HUD à GitHub": "reprise", "Reprends ton app": "annuler" });
+  assert.equal(neuf.ecrans[1]!.champ!.valeur, "");
+});
+
+test("reprendre : prouver, garder la clé, PUIS effacer le fichier, puis les vérifications du dépôt", async () => {
+  const r = await jouer({ reglage: NEUF, saisies: [SAISIE] }, REPRENDRE);
+  assert.deepEqual(r.prouves, [[77, CLE]]);
+  assert.deepEqual(r.ordre, [`lire ${CHEMIN}`, "prouver", "garder", `effacer ${CHEMIN}`, "ouvrir", "tete", "garder", "relire", "noter c", "pousser", "revoquer"]);
+  assert.deepEqual(r.reglages, [{ app: APP, cle: CLE, depot: null }, RELIE]);
+  assert.equal(r.fin.titre, "C'est envoyé");
+  assert.ok(r.regards >= 1, "l'installation et le dépôt sont vérifiés comme pour une app neuve");
+  assert.ok(!JSON.stringify(r.ecrans).includes("essai"), "effacé : le chemin ne se montre pas");
+});
+
+test("reprendre : un dépôt refusé se corrige comme d'habitude", async () => {
+  const r = await jouer({ reglage: NEUF, saisies: [SAISIE], contenus: [null], liens: (o) => (o.length ? OK : ABSENTE) }, { ...REPRENDRE, "Choisis le dépôt privé": "ouvrir" });
+  const choix = r.ecrans.find((e) => e.titre === "Choisis le dépôt privé")!;
+  assert.equal(boutons(choix), "Ouvrir GitHub* | Créer un dépôt | Annuler");
+  assert.equal(r.fin.titre, "HUD est relié à GitHub");
+});
+
+test("reprendre : un refus se dit, rien n'est gardé ni effacé, et on corrige sans tout refaire", async () => {
+  const faute = new Refus("GitHub ne connaît aucune app sous ce numéro. Vérifie l'App ID.");
+  const r = await jouer({ reglage: NEUF, preuves: [faute, APP], saisies: [{ id: "12", chemin: CHEMIN }, SAISIE] }, { ...REPRENDRE, "Reprends ton app": ["cle", "cle"] });
+  const essais = r.ecrans.filter((e) => e.titre === "Reprends ton app");
+  assert.equal(essais.length, 2);
+  assert.deepEqual([essais[1]!.texte, essais[1]!.ton, essais[1]!.champ!.valeur], [[faute.message], "attention", "12"]);
+  assert.deepEqual(r.ordre.slice(0, 7), [`lire ${CHEMIN}`, "prouver", `lire ${CHEMIN}`, "prouver", "garder", `effacer ${CHEMIN}`, "ouvrir"]);
+  assert.equal(r.fin.titre, "C'est envoyé");
+  const sans: [Monde, RegExp][] = [
+    [{ saisies: [{ id: "", chemin: "" }] }, /App ID/],
+    [{ saisies: [SAISIE], fichierCle: null }, /clé d'app lisible/],
+  ];
+  for (const [m, dit] of sans) {
+    const non = await jouer({ reglage: NEUF, ...m }, { "Relie HUD à GitHub": "reprise", "Reprends ton app": ["cle", "annuler"] });
+    assert.match(non.ecrans.filter((e) => e.titre === "Reprends ton app")[1]!.texte![0]!, dit);
+    assert.equal(non.prouves.length + non.reglages.length, 0);
+    assert.ok(!non.ordre.some((x) => x.startsWith("effacer")));
+  }
+});
+
+test("reprendre : si Windows ne peut pas chiffrer, le fichier reste, et c'est dit avec son chemin", async () => {
+  const r = await jouer({ reglage: NEUF, saisies: [SAISIE], coffre: new Error("Windows n'a pas pu protéger la clé") }, REPRENDRE);
+  assert.equal(r.fin.titre, "Rien n'est parti");
+  assert.ok(!r.ordre.some((x) => x.startsWith("effacer")));
+  assert.deepEqual(r.fin.faits!.at(-1), ["Fichier de clé", CHEMIN]);
+  assert.match(r.fin.garde!, /resté sur ce PC.*efface-le/);
+  assert.equal(r.ouverts.length + r.pousses.length, 0);
+});
+
+test("reprendre : fichier pas effacé, c'est dit avec son chemin avant d'aller plus loin", async () => {
+  const r = await jouer({ reglage: NEUF, saisies: [SAISIE], effacement: false }, { ...REPRENDRE, "Efface le fichier de la clé": "suite" });
+  const e = r.ecrans.find((x) => x.titre === "Efface le fichier de la clé")!;
+  assert.deepEqual(e.faits, [["Fichier", CHEMIN]]);
+  assert.equal(e.ton, "attention");
+  assert.equal(r.fin.titre, "C'est envoyé");
+});
+
+test("la ligne d'un clic : le bouton, et pour le fichier le numéro et le chemin seulement", () => {
+  const b = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
+  assert.deepEqual(lireClic("clic 3 envoyer\r"), { n: 3, id: "envoyer", saisie: null });
+  const chemin = "C:\\Téléchargements\\a b.pem";
+  assert.deepEqual(lireClic(`clic 4 cle ${b({ id: "123", chemin, pem: "x" })}`), { n: 4, id: "cle", saisie: { id: "123", chemin } });
+  for (const ko of ["", "clic x cle", "bruit", `clic 4 cle ${b({ id: "1a", chemin })}`, `clic 4 cle ${b({ id: 1, chemin })}`, `clic 4 cle ${b({ id: "1" })}`, `clic 4 cle ${b(null)}`, "clic 4 cle abc=", `clic 4 cle ${b({ id: "1", chemin })} en trop`]) assert.equal(lireClic(ko), null, ko);
+});
+
+test("le fichier de la clé : lu s'il ne porte qu'une clé, effacé seulement s'il porte bien celle gardée", () =>
+  avecDossier(async (dir) => {
+    const f = join(dir, "app.pem");
+    const cle = paire().privateKey;
+    writeFileSync(f, cle);
+    assert.equal(lireFichierCle(f), cle);
+    assert.equal(effacerFichierCle(f, paire().privateKey), false, "une autre clé");
+    assert.ok(existsSync(f));
+    assert.equal(effacerFichierCle(f, cle), true);
+    assert.ok(!existsSync(f));
+    assert.equal(effacerFichierCle(f, cle), false, "déjà parti : pas confirmé");
+    for (const x of ["", "pas une clé", cle + "autre chose à garder", "notes\n" + cle, cle + cle, cle + " ".repeat(20_000)]) {
+      writeFileSync(f, x);
+      assert.equal(lireFichierCle(f), null);
+    }
+    assert.equal(lireFichierCle(dir), null);
+    assert.equal(lireFichierCle(join(dir, "absent.pem")), null);
+    writeFileSync(f, cle);
+    assert.equal(lireFichierCle("app.pem"), null, "un chemin entier seulement");
+  }));

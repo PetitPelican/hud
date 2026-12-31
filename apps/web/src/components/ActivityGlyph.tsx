@@ -1,7 +1,8 @@
 // Une animation par famille de gestes, les mêmes que sur iPhone, une seule à la fois : l'invite pour une commande, les
-// lignes pour une lecture, la loupe, le globe pour le web, l'orbite violette quand seul un programme tourne en fond. Pour
-// le reste : le logo de HUD dans la conversation, trois points dans la liste (choix de l'humain, 30/12). La couleur dit le moteur de l'agent
-// (choix de l'humain, 30/12) ; une tâche de fond et une page servie gardent la leur. Le geste exact se lit en mots. Une page servie ne bouge pas (choix de l'humain, 30/12).
+// lignes pour une lecture, la loupe, le globe pour le web. Un programme en fond est une commande : l'invite aussi. Pour
+// le reste : le logo de HUD dans la conversation, trois points dans la liste (choix de l'humain, 30/12). La couleur dit toujours le moteur de
+// l'agent (31/12 : plus de signe vert). Le geste exact se lit en mots. Une page servie est un programme en fond qui ne bouge pas, et la liste
+// ne la signale pas.
 import type { ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { HudLoader } from "./HudLoader.tsx";
 import { TEINTE } from "./Marque.tsx";
@@ -27,7 +28,7 @@ const MERIDIENS = [-90, -60, -30, 0, 30, 60, 90].map((a) => {
   return `M9 2C${x} 2 ${x} 16 9 16`;
 });
 
-const DESSINS = { execute: "commande", read: "lecture", search: "loupe", fetch: "globe" } as const;
+const DESSINS = { execute: "commande", task: "commande", serve: "commande", read: "lecture", search: "loupe", fetch: "globe" } as const;
 
 function AuTravail({ kind, moteur, size, mots, fixe, liste }: { kind: Activity; moteur: ProviderId; size: number; mots: string; fixe: boolean; liste: boolean }) {
   const signe = kind in DESSINS ? DESSINS[kind as keyof typeof DESSINS] : liste ? "points" : "logo";
@@ -73,14 +74,5 @@ function AuTravail({ kind, moteur, size, mots, fixe, liste }: { kind: Activity; 
 }
 
 export function ActivityGlyph({ kind, moteur, size = 14, fixe = false, liste = false, suite = "" }: { kind: Activity; moteur: ProviderId; size?: number; fixe?: boolean; liste?: boolean; suite?: string }) {
-  const mots = VERB[kind] + suite;
-  if (kind !== "task" && kind !== "serve") return <AuTravail kind={kind} moteur={moteur} size={size} mots={mots} fixe={fixe} liste={liste} />;
-  return (
-    <svg width={size} height={size} viewBox="0 0 18 18" role="img" aria-label={mots} className={`shrink-0 ${kind === "task" ? "text-task" : "text-ok"} ${kind === "task" && !fixe ? "act-task" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6">
-      <title>{mots}</title>
-      <circle cx="9" cy="9" r={kind === "task" ? 7 : 6.2} strokeOpacity={kind === "task" ? 0.3 : 0.45} />
-      <circle cx="9" cy="9" r="2.6" fill="currentColor" stroke="none" />
-      {kind === "task" && <circle className="moon" cx="9" cy="2" r="2.1" fill="currentColor" stroke="none" />}
-    </svg>
-  );
+  return <AuTravail kind={kind} moteur={moteur} size={size} mots={VERB[kind] + suite} fixe={fixe || kind === "serve"} liste={liste} />;
 }

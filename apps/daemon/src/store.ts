@@ -74,6 +74,8 @@ export class Store {
         type TEXT NOT NULL, payload TEXT NOT NULL,
         PRIMARY KEY (session_id, seq)
       );
+      -- Sans lui, chercher les tours d'une période relit tout le journal, et le service ne répond plus pendant ce temps.
+      CREATE INDEX IF NOT EXISTS events_tours ON events (ts) WHERE type = 'turn_complete';
     `);
     // Les appareils abonnés aux notifications poussées.
     this.db.exec(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL)`);
@@ -765,6 +767,13 @@ export class Store {
           "FROM events e JOIN sessions s ON s.id = e.session_id " +
           "WHERE e.type = 'turn_complete' AND e.ts >= ? AND e.payload LIKE '%usage%'",
       )
+      .all(since) as { sessionId: string; provider: ProviderId; ts: number; payload: string }[];
+  }
+
+  /** Tous les tours terminés depuis `since`, avec ou sans relevé de jetons. */
+  toursTermines(since: number): { sessionId: string; provider: ProviderId; ts: number; payload: string }[] {
+    return this.db
+      .prepare("SELECT e.session_id AS sessionId, s.provider AS provider, e.ts AS ts, e.payload AS payload FROM events e JOIN sessions s ON s.id = e.session_id WHERE e.type = 'turn_complete' AND e.ts >= ?")
       .all(since) as { sessionId: string; provider: ProviderId; ts: number; payload: string }[];
   }
 

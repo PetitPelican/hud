@@ -31,6 +31,14 @@ export function chercherGit(path: string, existe: (p: string) => boolean = exist
 
 let connu: string | null = null;
 
+/** L'environnement de chaque appel à git : une lecture n'y prend jamais le verrou du dépôt, qui ferait échouer un geste
+ * fait au même instant par un agent, un éditeur ou HUD lui-même. Les gestes qui écrivent prennent le leur quand même.
+ * `git diff` n'écoute pas GIT_OPTIONAL_LOCKS : il lui faut son propre réglage, ajouté après ceux du poste. */
+export function envGit(): NodeJS.ProcessEnv {
+  const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  return { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "diff.autoRefreshIndex", [`GIT_CONFIG_VALUE_${n}`]: "false" };
+}
+
 /** Le git du poste, à son chemin complet. Trouvé une fois ; cherché de nouveau tant qu'il manque (installé depuis). */
 export function gitDuPoste(): string {
   connu ??= chercherGit(process.env.PATH ?? "");

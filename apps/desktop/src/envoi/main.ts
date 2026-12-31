@@ -12,6 +12,7 @@ import { ouvrirCanal } from "./canal.ts";
 import { CoffreMuet, proteger, reprendre } from "./coffre.ts";
 import { dernierEnvoye, ecrireConfig, lireContenu, lireTentes, noterTente } from "./depot-local.ts";
 import { ouvrirFenetre } from "./fenetre.ts";
+import { effacerFichierCle, lireFichierCle } from "./fichier-cle.ts";
 import { Github, lireApp, lireCle, lireDepot, PAGE_NOUVEAU_DEPOT } from "./github.ts";
 import { parcours, type Reglage, type ResultatPaquet } from "./parcours.ts";
 import { prendreVerrou, envoiOuvert } from "./verrou.ts";
@@ -103,6 +104,8 @@ async function principal(): Promise<void> {
       ouvrir: ouvrirPage,
       lireReglage: () => lireReglage(fichierRelie(dir)),
       ecrireReglage: (r) => ecrireReglage(fichierRelie(dir), r),
+      lireFichierCle,
+      effacerFichierCle,
       tracer: (t) => ecrireReglages(fichierTrace(dir), JSON.stringify({ quand: maintenantLocal(), ...t }) + "\n"),
       paquetRefuse: () => paquetRefuse(findHarnaisRoot([])),
       lireContenu: () => lireContenu(depot),

@@ -38,7 +38,6 @@
   --ctx-jaune: #e3a008;
   --ctx-orange: #ea6a00;
   --ctx-rouge: #dc2626;
-  --task: #7c3aed;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -75,7 +74,6 @@
     --ctx-jaune: #ffc94d;
     --ctx-orange: #ff8a1f;
     --ctx-rouge: #f04438;
-    --task: #a78bfa;
     color-scheme: dark;
   }
 }
@@ -112,7 +110,6 @@
   --ctx-jaune: #ffc94d;
   --ctx-orange: #ff8a1f;
   --ctx-rouge: #f04438;
-  --task: #a78bfa;
   color-scheme: dark;
 }
 
@@ -135,6 +132,20 @@
     --fs-sm: 16px;
     --fs-base: 17px;
     --fs-lg: 20px;
+  }
+}
+
+/* Fenêtre basse (téléphone couché, petite fenêtre) : ce qui attend l'humain se resserre pour garder ses boutons à l'écran. */
+@custom-variant court {
+  @media (max-height: 560px) {
+    @slot;
+  }
+}
+
+/* Plus bas encore : une rangée entière se gagne en montant son bouton dans la ligne du titre. */
+@custom-variant bas {
+  @media (height < 500px) {
+    @slot;
   }
 }
 
@@ -174,7 +185,6 @@
   --color-sel: var(--sel);
   --color-hover: var(--hover);
   --color-live: var(--live);
-  --color-task: var(--task);
   --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 }
@@ -413,21 +423,11 @@ button {
   0% { opacity: 1; }
   33%, 100% { opacity: 0.3; }
 }
-/* Un programme en fond : l'orbite violette (la même que sur iPhone). */
-.act-task .moon {
-  transform-box: view-box;
-  transform-origin: 9px 9px;
-  animation: act-turn 1.6s linear infinite;
-}
-@keyframes act-turn {
-  to { transform: rotate(360deg); }
-}
 @media (prefers-reduced-motion: reduce) {
   .act-commande .cursor,
   .act-lecture path,
   .act-loupe g,
-  .act-points circle,
-  .act-task .moon {
+  .act-points circle {
     animation: none !important;
   }
   * {

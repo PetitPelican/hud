@@ -23,6 +23,8 @@ export type AccountProfile = {
   email?: string;
   /** Le nom que l'humain lui a donné : c'est lui qu'on montre, court, à côté de chaque agent. */
   nom?: string;
+  /** La couleur qu'il lui a choisie (1 à 6) ; sans elle, celle de sa place dans la liste. */
+  teinte?: number;
 };
 
 export type AccountProfilesState = {
@@ -32,6 +34,8 @@ export type AccountProfilesState = {
   hidden?: string[];
   /** Les noms donnés par l'humain, par compte ; à part, pour valoir aussi pour un compte trouvé sur la machine. */
   noms?: Record<string, string>;
+  /** Les couleurs choisies, par compte, à part pour la même raison. */
+  teintes?: Record<string, number>;
 };
 
 /** Le compte connecté dans un dossier de configuration Claude Code (lu dans `.claude.json`, jamais de jeton). */
@@ -131,6 +135,8 @@ const DEFAULT_OPENCODE: AccountProfile = {
   createdAt: 0,
 };
 
+const estTeinte = (t: unknown): t is number => Number.isInteger(t) && (t as number) >= 1 && (t as number) <= 6;
+
 export class AccountProfileStore {
   private readonly file: string;
   private readonly baseDir: string;
@@ -198,15 +204,16 @@ export class AccountProfileStore {
           ? parsed.active.antigravity
           : DEFAULT_AGY.id;
       const noms = Object.fromEntries(Object.entries(parsed.noms ?? {}).filter((x): x is [string, string] => typeof x[1] === "string" && x[1].trim() !== ""));
-      const profiles = list.map(({ nom: _, ...p }) => (noms[p.id] ? { ...p, nom: noms[p.id]! } : p));
-      return { active: { claude: claudeActive, antigravity: agyActive, opencode: DEFAULT_OPENCODE.id }, profiles, ...(hidden.length ? { hidden } : {}), ...(Object.keys(noms).length ? { noms } : {}) };
+      const teintes = Object.fromEntries(Object.entries(parsed.teintes ?? {}).filter((x): x is [string, number] => estTeinte(x[1])));
+      const profiles = list.map(({ nom: _, teinte: __, ...p }) => ({ ...p, ...(noms[p.id] ? { nom: noms[p.id]! } : {}), ...(teintes[p.id] ? { teinte: teintes[p.id]! } : {}) }));
+      return { active: { claude: claudeActive, antigravity: agyActive, opencode: DEFAULT_OPENCODE.id }, profiles, ...(hidden.length ? { hidden } : {}), ...(Object.keys(noms).length ? { noms } : {}), ...(Object.keys(teintes).length ? { teintes } : {}) };
     } catch {
       return this.withDiscovered(fallback);
     }
   }
 
   private writeState(state: AccountProfilesState): void {
-    const toSave: AccountProfilesState = { ...state, profiles: state.profiles.filter((p) => !p.discovered).map(({ nom: _, ...p }) => p) };
+    const toSave: AccountProfilesState = { ...state, profiles: state.profiles.filter((p) => !p.discovered).map(({ nom: _, teinte: __, ...p }) => p) };
     ecrirePrive(this.file, JSON.stringify(toSave, null, 2) + "\n");
   }
 
@@ -314,6 +321,15 @@ export class AccountProfileStore {
     return this.get(id)!;
   }
 
+  /** La couleur que l'humain donne à un compte ; `null` : il reprend celle de sa place. */
+  colorer(id: string, teinte: number | null): void {
+    if (teinte !== null && !estTeinte(teinte)) throw new Error("couleur inconnue");
+    const st = this.lirePourEcrire();
+    if (!st.profiles.some((p) => p.id === id)) throw new Error("compte inconnu");
+    const { [id]: _, ...autres } = st.teintes ?? {};
+    this.writeState({ ...st, teintes: teinte === null ? autres : { ...autres, [id]: teinte } });
+  }
+
   remove(id: string): boolean {
     if (id === DEFAULT_CLAUDE.id || id === DEFAULT_AGY.id) {
       throw new Error("le compte principal ne peut pas être supprimé");
@@ -323,6 +339,7 @@ export class AccountProfileStore {
     if (!found) return false;
     st.profiles = st.profiles.filter((p) => p.id !== id);
     if (st.noms) delete st.noms[id];
+    if (st.teintes) delete st.teintes[id];
     // Un compte découvert sur la machine n'est jamais effacé du disque : on cesse seulement de le montrer.
     if (found.discovered) st.hidden = [...new Set([...(st.hidden ?? []), id])];
     if (st.active[found.provider] === id) {

@@ -1,6 +1,7 @@
 // La consommation par compte Claude : qui consomme, les alertes à 70 % et 90 % de la limite de 5 h. Champs optionnels
 // ou messages neufs seulement : un écran d'avant les ignore.
 import { z } from "zod";
+import type { ProviderId } from "./index.ts";
 
 /** `neufs` : entrée, écriture de cache et sortie ; `relus` : le contexte relu depuis le cache. En jetons. */
 export type Conso = { neufs: number; relus: number };
@@ -12,6 +13,12 @@ export type AgentConso = { sessionId: string | null; titre: string; agent: Conso
  */
 export type CompteConso = { accountId: string | null; depuis: number; borne: boolean; total: Conso; agents: AgentConso[] };
 export type QuiConsomme = { calcule: number; comptes: CompteConso[] };
+
+export type PeriodeConso = "5h" | "jour" | "semaine";
+/** Un agent et tout ce qu'il a dépensé sur la période. `comptes` : ceux qui ont payé, le plus gros d'abord ; vide s'ils sont inconnus. */
+export type LigneConso = AgentConso & { provider: ProviderId; comptes: string[] };
+/** `sansJetons` : ils ont travaillé, mais leur moteur n'a rien dit de ce qu'il a dépensé. */
+export type ConsoAgents = { calcule: number; periode: PeriodeConso; depuis: number; lignes: LigneConso[]; sansJetons: { sessionId: string; titre: string; provider: ProviderId }[] };
 
 export const AlerteConso = z.object({
   /** Compte, seuil et période : la même alerte ne se montre qu'une fois. */

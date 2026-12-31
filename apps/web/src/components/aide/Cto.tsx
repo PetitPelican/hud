@@ -48,7 +48,8 @@ export function AccueilCto({ session, harnais }: { session: SessionSummary; harn
   }, [session.id, rendue]);
   // Une pose n'est partie que Python et Git là : elle le dit quand la lecture manque.
   const pret = posteComplet(poste) ?? (harnais ? true : null);
-  const sansGardes = session.provider !== "claude";
+  // Sur OpenCode, le service dit si les gardes y sont vues chargées ; Antigravity n'en a qu'avec son pont.
+  const sansGardes = session.provider !== "claude" && !(session.provider === "opencode" && !session.gardesManquantes);
   // La pose a démarré sous les yeux de la personne : sa carte va jusqu'au bout. Sinon, posé veut dire « rien à faire ».
   const [suivie, setSuivie] = useState(false);
   useEffect(() => {

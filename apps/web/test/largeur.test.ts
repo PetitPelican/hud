@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bornePanneau, LARGEUR_MIN, lisLargeur, RESTE_CONVERSATION, surPlusieursRangs, VAR_LARGEUR } from "../src/lib/largeur.ts";
+import { bornePanneau, degreEntete, LARGEUR_MIN, lisLargeur, RESTE_CONVERSATION, surPlusieursRangs, VAR_LARGEUR } from "../src/lib/largeur.ts";
 
 const src = join(import.meta.dirname, "..", "src");
 const lis = (rel: string): string => readFileSync(join(src, rel), "utf8");
@@ -52,4 +52,16 @@ test("la ligne sous la saisie est étroite dès qu'un de ses boutons passe au ra
   assert.equal(surPlusieursRangs([b(10), b(10), b(12, 24)]), false);
   assert.equal(surPlusieursRangs([b(10), b(40)]), true);
   assert.equal(surPlusieursRangs([b(10), b(0, 0)]), false, "un bouton masqué ne compte pas");
+});
+
+test("l'en-tête se resserre juste ce qu'il faut : rien ne déborde, le nom garde 80 px, ou sa longueur s'il est plus court", () => {
+  const vus: number[] = [];
+  const essai = (noms: number[], voulu = 200, deborde = -1) => (d: number) => (vus.push(d), { deborde: d <= deborde, nom: noms[d]!, voulu });
+  assert.equal(degreEntete(3, essai([120, 150, 200, 200])), 0);
+  assert.equal(degreEntete(3, essai([0, 60, 90, 120])), 2);
+  assert.equal(degreEntete(3, essai([40, 40, 40, 40], 40)), 0, "un nom court entier ne resserre rien");
+  assert.equal(degreEntete(3, essai([90, 90, 90, 90], 200, 0)), 1, "un nom lisible ne suffit pas si l'en-tête déborde");
+  vus.length = 0;
+  assert.equal(degreEntete(3, essai([0, 0, 0, 0])), 3);
+  assert.deepEqual(vus, [0, 1, 2, 3], "le dernier degré est posé, faute de mieux");
 });

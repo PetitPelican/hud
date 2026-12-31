@@ -1,10 +1,10 @@
 // Piloter un autre poste : deux vrais services, l'un relié à l'autre comme deux ordinateurs.   npm run parcours
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { relayToken } from "../../apps/daemon/src/relay.ts";
-import { attendre, demarrerHud, JETON, jouer, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
+import { attendre, demarrerHud, JETON, jouer, mettreACote, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
 
 let ici: Hud;
 let labas: Hud;
@@ -122,6 +122,7 @@ test("ce qu'un agent d'un autre poste montre s'ouvre ici : image, page web, PDF,
     await attendre("l'image ouverte en grand", () => p.lire<boolean>(`(() => { const i = document.querySelector('${apercu} img[alt="planche.png"]'); return Boolean(i?.complete && i.naturalWidth === 1); })()`));
     await attendre("sa miniature dans le fil", () => p.lire<boolean>(`[...document.querySelectorAll('[data-fil] img')].some((i) => i.src.includes('planche.png') && i.naturalWidth === 1)`));
 
+    await mettreACote(p);
     await montrer("page.html", "Page", "<h1>Page de là-bas</h1>");
     await p.cliquer("Ouvrir Page", "[data-fil] button");
     const adresse = await attendre("la page ouverte", () => p.lire<string>(`document.querySelector('${apercu} iframe[title="page.html"]')?.getAttribute('src') ?? ""`));
@@ -252,6 +253,35 @@ test("au téléphone : la ligne des postes sous le titre, « Tous les postes » 
   });
 });
 
+test("un double-clic sur le nom d'un poste le change, ici comme à distance ; Échap n'y touche pas", async () => {
+  await jouer(ici, "renommer un poste", ORDINATEUR, async (p) => {
+    await versPoste(p, "Tous les postes");
+    const lire = async () => (await (await fetch(`${ici.base}/api/hosts`, { headers: entetes })).json()) as { ici: string | null; hosts: { id: string; name: string }[] };
+    const { hosts } = await lire();
+    const { id, name } = hosts[0]!;
+    const nom = (cle: string) => p.lire<string | null>(`document.querySelector('[data-poste="${cle}"] h2 span[title]')?.innerText ?? null`);
+    const renommer = async (cle: string, texte: string, fin: "Enter" | "Escape") => {
+      const { x, y } = await attendre("le nom du poste", () => p.lire<{ x: number; y: number } | null>(`(() => { const e = document.querySelector('[data-poste="${cle}"] h2 span[title]'); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.x + 8, y: r.y + r.height / 2 }; })()`));
+      for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await p.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+      await attendre("le champ, son texte choisi", () => p.lire<boolean>(`document.activeElement?.getAttribute("aria-label") === "Nouveau nom du poste"`));
+      await p.cdp("Input.insertText", { text: texte });
+      await p.touche(fin);
+    };
+    await renommer("local", "PC bureau", "Enter");
+    await attendre("le nom d'ici", async () => (await nom("local")) === "PC bureau");
+    await renommer(id, "Mac du salon", "Enter");
+    await attendre("le nom du poste distant", async () => (await nom(id)) === "Mac du salon");
+    await renommer(id, "Rien", "Escape");
+    await attendre("le champ refermé", async () => (await nom(id)) === "Mac du salon");
+    const garde = await lire();
+    assert.deepEqual([garde.ici, garde.hosts[0]!.name], ["PC bureau", "Mac du salon"]);
+    await renommer(id, name, "Enter");
+    await attendre("le nom rendu", async () => (await lire()).hosts[0]!.name === name);
+    await renommer("local", "Local", "Enter");
+    await attendre("le nom d'ici rendu", async () => (await lire()).ici === "Local");
+  });
+});
+
 test("masquer une section : sous « Tous les postes » seulement, sur ce poste seulement, et retrouvée tout en bas", async () => {
   const id = (await session(ici, join(ici.projets, "Equipe", "agents", "QA"))).split("session=").at(-1)!;
   await session(labas, join(labas.projets, "Equipe", "agents", "QA"));
@@ -286,6 +316,49 @@ test("masquer une section : sous « Tous les postes » seulement, sur ce poste s
     await p.cliquer("Afficher de nouveau Equipe, sur Local", "[data-section='Masquées'] button");
     await attendre("plus rien de masqué", () => p.lire<boolean>(`!document.querySelector("[data-section='Masquées']")`));
   });
+});
+
+// L'humain, 30/12 : « bien différencier les deux sections quand on est sur tous les postes » (forme de Designer : un bandeau).
+test("sous « Tous les postes », un bandeau par poste, qui reste en haut de la liste ; le suivant le pousse, la saisie du téléphone passe devant", async () => {
+  const [maison, portable] = await Promise.all([demarrerHud(), demarrerHud()]);
+  try {
+    // Assez d'agents pour que la liste défile, ici comme là-bas.
+    for (const hud of [maison, portable])
+      for (let i = 1; i <= 12; i++) {
+        const dossier = join(hud.projets, "Equipe", "agents", "A" + i);
+        mkdirSync(dossier, { recursive: true });
+        const id = (await session(hud, dossier)).split("session=").at(-1)!;
+        await fetch(`${hud.base}/api/sessions/${id}`, { method: "PATCH", headers: entetes, body: JSON.stringify({ title: "Agent " + i, pinned: true }) });
+      }
+    await fetch(`${maison.base}/api/hosts`, { method: "POST", headers: entetes, body: JSON.stringify({ name: "Portable", url: portable.base, token: JETON }) });
+    type Vu = { haut: number; hauteur: number; largeur: number; devant: boolean }[];
+    for (const [nom, ecran, hauteur] of [["bandeaux ordinateur", { ...ORDINATEUR, hauteur: 560 }, 34], ["bandeaux téléphone", { ...TELEPHONE, hauteur: 600 }, 44]] as const)
+      await jouer(maison, nom, ecran, async (p) => {
+        await p.aller(maison.base + "/");
+        assert.equal(await p.lire<number>(`document.querySelectorAll("[data-bandeau]").length`), 0, "un seul poste affiché : pas de bandeau");
+        await versPoste(p, "Tous les postes");
+        await attendre("les deux listes", () => p.lire<boolean>(`document.querySelectorAll("[data-poste]:not(html, body) [data-sid]").length >= 24`));
+        // Où est chaque bandeau dans la liste, et si c'est bien lui qu'on voit à cet endroit.
+        const vus = (y: string) =>
+          p.lire<Vu>(`(async () => { const b = [...document.querySelectorAll("[data-bandeau]")]; const l = b[0].parentElement.parentElement; l.scrollTop = ${y}; await new Promise((r) => setTimeout(r, 300)); const L = l.getBoundingClientRect(); return b.map((x) => { const h = x.querySelector("h2").getBoundingClientRect(); const e = document.elementFromPoint(h.left + 30, h.top + h.height / 2); return { haut: Math.round(h.top - L.top), hauteur: Math.round(h.height), largeur: Math.round(l.clientWidth - h.width), devant: x.contains(e) }; }); })()`);
+        const depart = await vus("0");
+        assert.deepEqual(depart[0], { haut: 0, hauteur, largeur: 16, devant: true });
+        assert.equal(depart[1]!.hauteur, hauteur);
+        assert.deepEqual((await vus("120"))[0], { haut: 0, hauteur, largeur: 16, devant: true }, "il reste en haut de la liste");
+        const second = depart[1]!.haut;
+        const pousse = await vus(String(second - 20));
+        assert.ok(pousse[0]!.haut < 0 && pousse[1]!.haut === 20, `le suivant le pousse : ${JSON.stringify(pousse)}`);
+        assert.deepEqual((await vus(String(second + 60)))[1], { haut: 0, hauteur, largeur: 16, devant: true });
+        if (hauteur === 44) {
+          // Amené sous la saisie, il passe derrière elle.
+          const devant = await p.lire<boolean>(`(async () => { const b = [...document.querySelectorAll("[data-bandeau]")][1]; const l = b.parentElement.parentElement; const f = document.querySelector("nav[aria-label=Sessions] form").getBoundingClientRect(); l.scrollTop = 0; l.scrollTop = b.getBoundingClientRect().top - f.top; await new Promise((r) => setTimeout(r, 300)); const y = f.top + f.height / 2, c = b.getBoundingClientRect(); return c.top <= y && c.bottom >= y && !b.contains(document.elementFromPoint(f.left + 60, y)); })()`);
+          assert.equal(devant, true, "la saisie passe devant le bandeau");
+        }
+        assert.deepEqual(await p.debords(), []);
+      });
+  } finally {
+    await Promise.all([maison.fermer(), portable.fermer()]);
+  }
 });
 
 // L'humain, 30/12 : « pour les agents à distance, pourquoi je ne vois pas les comptes claude qui sont utilisés ? »

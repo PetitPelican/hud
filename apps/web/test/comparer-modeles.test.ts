@@ -162,6 +162,25 @@ test("un nom n'est jamais séparé de son point par la courbe d'un autre", () =>
     }
 });
 
+test("un nom d'effort ne se pose sur aucun trait, ni d'un modèle ni des meilleurs", () => {
+  // Sept modèles aux courbes serrées qui se croisent : de quoi mettre les places habituelles sur un trait.
+  const l = Array.from({ length: 7 }, (_, m) =>
+    ["low", "medium", "high", "max"].map((effort, i) => {
+      const prix = (0.2 + m * 0.13) * (1 + i * (0.5 + (m % 3) * 0.6));
+      return e(`M${m}`, effort, 22 + ((m * 11) % 23) + i * (4 + (m % 4) * 2), prix, { priceOutPerM: prix * 7, speedTps: 40 + m * 9 + i * (3 + (m % 2) * 20) });
+    }),
+  ).flat();
+  for (const axe of ["cost", "speed", "price"] as const)
+    for (const w of [646, 918]) {
+      const c = courbes(l, axe, w, l)!;
+      const segments = [...c.modeles.map((m) => m.points), c.front].flatMap((p) => p.slice(1).map((b, i) => [p[i]!.x, p[i]!.y, b.x, b.y] as const));
+      const poses = c.modeles.flatMap((m) => m.points).filter((p) => p.effort);
+      assert.ok(poses.length >= 14, `${axe}, ${w} px : la moitié au moins reste écrite, ${poses.length}`);
+      for (const p of poses)
+        assert.ok(!segments.some((s) => traverse(s, [p.effort!.x, p.effort!.y - 11, p.effort!.texte.length * 6.2, 14])), `${p.e.id} sur un trait, ${axe}, ${w} px`);
+    }
+});
+
 test("les graduations : 1, 2, 5 en prix, les puissances de dix d'abord ; pas rond en vitesse", () => {
   const log = (v: number) => Math.log10(v) * 200;
   assert.deepEqual(graduations(0.08, 30, true, log, 48, 8), [0.1, 0.2, 0.5, 1, 2, 5, 10, 20]);

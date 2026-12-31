@@ -81,7 +81,7 @@ function estLeNotre(dir: string, nom: string): boolean {
  * Arrête une installation (son service par son lanceur, puis son programme) ; `retrait` : la retire aussi, avec ses
  * raccourcis. `siRepos` : le service juge lui-même, au moment de s'arrêter, qu'aucune session ne travaille ni
  * n'attend l'humain ; s'il refuse, rien n'est arrêté et `false` revient (audit du CTO, 22/12 : un tour pouvait
- * partir entre le contrôle du repos et l'arrêt).
+ * partir entre le contrôle du repos et l'arrêt). Sans retrait, c'est une mise à jour : le service le dit aux écrans.
  */
 async function arreter(dir: string, nom: string, retrait: boolean, siRepos = false): Promise<boolean> {
   const exe = join(dir, `${nom}.exe`);
@@ -89,7 +89,7 @@ async function arreter(dir: string, nom: string, retrait: boolean, siRepos = fal
   // Une application en marche tient ses fichiers : on lui demande de s'arrêter, service compris —
   // le service lancé par le lanceur d'abord, puis le programme de bureau s'il tourne encore.
   if (existsSync(lanceurDe(dir))) {
-    const q = spawnSync(process.execPath, [lanceurDe(dir), "--quit", ...(siRepos ? ["--si-repos"] : [])], { stdio: "ignore", windowsHide: true, timeout: 40000 });
+    const q = spawnSync(process.execPath, [lanceurDe(dir), "--quit", ...(siRepos ? ["--si-repos"] : []), ...(retrait ? [] : ["--maj"])], { stdio: "ignore", windowsHide: true, timeout: 40000 });
     if (siRepos && q.status === 3) return false;
   }
   spawnSync(exe, ["--quit"], { stdio: "ignore", windowsHide: true, timeout: 20000 });

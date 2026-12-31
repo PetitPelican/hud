@@ -430,3 +430,265 @@
     min-height: 44px;
   }
 }
+
+/* ── les dossiers des agents (formes de Designer, « Ajouts ») ───────────────── */
+.atv-li2 .atv-fin {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  align-items: center;
+}
+.atv-tb.atv-li2 {
+  grid-template-columns: minmax(220px, 1.4fr) 170px 130px minmax(150px, 1fr) 138px;
+}
+@container atv (width < 1050px) {
+  .atv-tb.atv-li2 {
+    grid-template-columns: minmax(200px, 1.4fr) 150px 98px minmax(130px, 1fr) 138px;
+  }
+}
+@container atv (width < 860px) {
+  .atv-tb.atv-li2 {
+    grid-template-columns: minmax(150px, 1.1fr) 130px 88px minmax(100px, 1fr) 138px;
+  }
+}
+@container atv (width < 660px) {
+  .atv-tb.atv-li2 {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+}
+.dz-p {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 8px;
+  font-size: 18px;
+}
+@media (max-width: 767px) {
+  .dz-p {
+    width: 44px;
+    height: 44px;
+  }
+}
+.dz-n {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dz-v {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.dz-d {
+  width: 100%;
+  max-width: 440px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
+.dz-d h2 {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.dz-d p {
+  font-size: 13.5px;
+  line-height: 19px;
+  color: var(--muted);
+}
+.dz-d ul {
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+.dz-d li {
+  padding: 8px 12px;
+}
+.dz-d li + li {
+  border-top: 1px solid var(--line);
+}
+.dz-d li.am {
+  color: var(--accent-text);
+}
+.dz-d label {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.dz-d label.dz-r {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  min-height: 28px;
+}
+.dz-r small {
+  display: block;
+  color: var(--muted);
+}
+.dz-d input:not([type="radio"]) {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 16px;
+  color: var(--ink);
+}
+.dz-b {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.dz-b button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.dz-b .fort {
+  background: var(--ink);
+  color: var(--bg);
+}
+.dz-b .ko {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--bg);
+}
+.dz-b button:disabled {
+  opacity: 0.4;
+}
+.dz-d p.dz-e,
+.dz-e {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--bad);
+}
+.dz-c {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.dz-c + .dz-c {
+  border-top: 1px solid var(--line);
+}
+.dz-c > span:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.dz-c b {
+  display: block;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.dz-c small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.dz-c button {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 12.5px;
+}
+.dz-c button.ko {
+  color: var(--bad);
+}
+.dz-t {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 6px;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 767px) {
+  .dz-c button,
+  .dz-t {
+    min-height: 44px;
+  }
+}
+
+/* Les titres de colonnes de la liste : la même grille que ses lignes. */
+.atv-tb.atv-li-th {
+  min-height: 0;
+  height: 30px;
+  font-size: 12.5px;
+}
+.atv-tb.atv-li-th:hover {
+  background: none;
+}
+.atv-li2 .atv-mo,
+.atv-li2 .atv-ef {
+  padding-left: 0;
+}
+.ms-cherche {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 10px;
+  min-width: 0;
+}
+.ms-cherche .atv-champ {
+  min-width: 0;
+}
+.ms-filtrer {
+  display: none;
+}
+.atv-plus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  font-size: 13px;
+  color: var(--muted);
+}
+.atv-plus:hover {
+  color: var(--ink);
+}
+@container atv (width < 660px) {
+  .atv-tb.atv-li-th {
+    display: none;
+  }
+  .atv-li2 .atv-mo {
+    padding-left: 60px;
+  }
+}
+@media (max-width: 767px) {
+  .ms-filtrer {
+    display: inline-flex;
+    flex: none;
+    min-height: 44px;
+  }
+  .ms-cherche .atv-champ {
+    height: 44px;
+  }
+  .ms-barre:not(.ouverte) > :not(.ms-cherche) {
+    display: none;
+  }
+}

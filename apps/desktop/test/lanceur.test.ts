@@ -127,3 +127,13 @@ test("le service mort d'une panne est relancé, trois fois au plus en dix minute
   assert.equal(relancer([0, 2 * min, 4 * min], 70, 5 * min), false);
   assert.equal(relancer([0, 2 * min, 4 * min], 70, 11 * min), true); // la plus ancienne est sortie de la fenêtre
 });
+
+test("« --quit --maj » dit au service que l'arrêt est celui d'une mise à jour ; sans lui, non", async () => {
+  for (const [argv, attendu] of [[["--quit"], false], [["--quit", "--si-repos", "--maj"], true]] as const) {
+    const { d } = machine([OURS, "free"]);
+    const dits: boolean[] = [];
+    d.askStop = async (_siRepos, maj) => (dits.push(maj), true);
+    await run([...argv], 4400, d);
+    assert.deepEqual(dits, [attendu], argv.join(" "));
+  }
+});

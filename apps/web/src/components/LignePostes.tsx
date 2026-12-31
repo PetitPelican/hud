@@ -11,11 +11,11 @@ import { IconePoste, IconePostes } from "./MarquePoste.tsx";
 import { Nom } from "./Menu.tsx";
 import { D, M, Trait } from "./Pictos.tsx";
 
-const Point = ({ lien }: { lien: LienPoste }) => <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TON_LIEN[lien]}`} />;
+export const Point = ({ lien }: { lien: LienPoste }) => <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TON_LIEN[lien]}`} />;
 
 /** `tous` : cette page sait montrer tous les postes à la fois. */
 export function LignePostes({ tous: offreTous, className = "" }: { tous: boolean; className?: string }) {
-  const { remoteHosts, activeHostId, set } = usePick("remoteHosts", "activeHostId", "set");
+  const { remoteHosts, activeHostId, set, nomIci } = usePick("remoteHosts", "activeHostId", "set", "nomIci");
   const vueTous = useVueTous() && offreTous;
   const liens = useLiens();
   const [ouvert, setOuvert] = useState(false);
@@ -60,7 +60,7 @@ export function LignePostes({ tous: offreTous, className = "" }: { tous: boolean
   }, [ouvert]);
 
   const affiche = remoteHosts.find((h) => h.id === activeHostId);
-  const nom = vueTous ? "Tous les postes" : (affiche?.name ?? "Local");
+  const nom = vueTous ? "Tous les postes" : (affiche?.name ?? nomIci);
   // Sous « Tous les postes », chaque bloc dit déjà le sien.
   const muets = vueTous ? [] : remoteHosts.filter((h) => h.id !== activeHostId && liens[h.id] === "muet");
   const faire = (f: () => void) => () => {
@@ -116,7 +116,7 @@ export function LignePostes({ tous: offreTous, className = "" }: { tous: boolean
       {ouvert && (
         <div ref={menu} role="menu" aria-label="Changer de poste" className="fixed z-50 max-h-[calc(100dvh-16px)] w-[248px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-lg max-md:w-[280px]">
           {offreTous && remoteHosts.length > 0 && ligne("tous", <IconePostes taille={15} />, "Tous les postes", () => usePostes.getState().choisirTous(true), { coche: vueTous })}
-          {ligne("local", <IconePoste distant={false} taille={15} />, "Local", () => choisirPoste(null), { coche: !vueTous && !affiche })}
+          {ligne("local", <IconePoste distant={false} taille={15} />, nomIci, () => choisirPoste(null), { coche: !vueTous && !affiche })}
           {remoteHosts.map((h) => ligne(h.id, <IconePoste distant taille={15} />, h.name, () => choisirPoste(h.id), { coche: !vueTous && h.id === activeHostId, lien: liens[h.id] ?? "inconnu" }))}
           <div className="mx-2.5 my-1 border-t border-line/70" />
           {ligne("ajouter", <Trait d={M.plus} taille={15} />, "Ajouter un poste", () => set({ sheet: "settings_remote", ajouterPoste: true }))}

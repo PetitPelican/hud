@@ -33,6 +33,8 @@ const I = {
   oeil: "M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8ZM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6",
   code: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
   copie: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
+  cote: "M2.5 3h11v10h-11zM8.5 3v10",
+  milieu: "M2.5 3h11v10h-11zM5 5.5h6v5H5z",
   plein: "M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9",
   reduire: "M6 2.5V6H2.5M10 13.5V10h3.5M10 2.5V6h3.5M6 13.5V10H2.5",
   bas: "M4 6l4 4 4-4",
@@ -142,9 +144,9 @@ function Poignee() {
 
 const action = "grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent aria-expanded:bg-hover aria-expanded:text-ink max-md:h-10 max-md:w-10";
 
-/** `seul` : la conversation est masquée, le panneau prend la place qui reste. */
-export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; tick: number; seul: boolean }) {
-  const { openFiles, activeFile, centerLayout, setCenterLayout, openFile, closeFile, closeAllFiles, file, revealFile, openInEditor, panel, set, sessions } = usePick("openFiles", "activeFile", "centerLayout", "setCenterLayout", "openFile", "closeFile", "closeAllFiles", "file", "revealFile", "openInEditor", "panel", "set", "sessions");
+/** `milieu` : posé sur la conversation ; `seul` : elle est masquée, le panneau prend la place qui reste. */
+export function ApercuPanneau({ sessionId, tick, seul = false, milieu = false }: { sessionId: string; tick: number; seul?: boolean; milieu?: boolean }) {
+  const { openFiles, activeFile, centerLayout, setCenterLayout, apercuPlein: plein, setApercuPlein, openFile, closeFile, closeAllFiles, file, revealFile, openInEditor, panel, set, sessions } = usePick("openFiles", "activeFile", "centerLayout", "setCenterLayout", "apercuPlein", "setApercuPlein", "openFile", "closeFile", "closeAllFiles", "file", "revealFile", "openInEditor", "panel", "set", "sessions");
   const { items, queued, notes } = useFilCalme(sessionId);
   const [lu, setLu] = useState<{ pour: string; r: State } | null>(null);
   const [source, setSource] = useState(false);
@@ -159,7 +161,6 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
   const boutonTitre = useRef<HTMLButtonElement>(null);
   const boutonPlus = useRef<HTMLButtonElement>(null);
   const fermerMenu = useCallback(() => setMenu(null), []);
-  const plein = centerLayout === "plein";
   const cwd = sessions[sessionId]?.cwd ?? "";
 
   const regler = (patch: Partial<Reglages>) =>
@@ -226,7 +227,7 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && e.shiftKey && (e.key === "\\" || e.key === "|" || e.code === "Backslash")) {
         e.preventDefault();
-        setCenterLayout(useStore.getState().centerLayout === "plein" ? "droite" : "plein");
+        setApercuPlein(!useStore.getState().apercuPlein);
       } else if (ctrl && !e.shiftKey && !e.altKey && e.code === "KeyP") {
         e.preventDefault();
         setAller(true);
@@ -242,7 +243,7 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ctxMenu, aller, set, setCenterLayout, closeAllFiles]);
+  }, [ctxMenu, aller, set, setApercuPlein, closeAllFiles]);
 
   const montres = useMontres(sessionId, items, queued, notes);
   const montre = activeFile ? montres.get(cleFichier(activeFile, cwd)) : null;
@@ -404,16 +405,18 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
   return (
     <aside
       aria-label="Fichier ouvert"
-      data-apercu={centerLayout}
+      data-apercu={plein ? "plein" : milieu ? "milieu" : "droite"}
       className={
         plein
           ? "fixed inset-0 z-40 flex h-full w-full flex-col bg-bg pt-[env(safe-area-inset-top)]"
+          : milieu
+          ? "absolute inset-0 z-20 flex min-w-0 flex-col border-y border-line bg-bg"
           : `relative flex h-full min-w-0 flex-col border-line bg-bg pt-[env(safe-area-inset-top)] max-md:fixed max-md:inset-0 max-md:z-40 md:border-l ${
               seul ? "flex-1" : "flex-1 lg:w-[var(--apercu-w,46vw)] lg:max-w-[70vw] lg:min-w-[20rem] lg:flex-[0_1_auto]"
             }`
       }
     >
-      {!plein && !seul && <Poignee />}
+      {!plein && !seul && !milieu && <Poignee />}
       <div className="bar flex h-14 shrink-0 items-center gap-2.5 border-b border-line pr-3 pl-3.5 text-muted">
         {rich && (
           <div role="tablist" aria-label="Façon de montrer" className="flex shrink-0 rounded-[9px] bg-sel p-0.5">
@@ -460,7 +463,16 @@ export function ApercuPanneau({ sessionId, tick, seul }: { sessionId: string; ti
           )}
           <button
             type="button"
-            onClick={() => setCenterLayout(plein ? "droite" : "plein")}
+            onClick={() => setCenterLayout(centerLayout === "milieu" ? "droite" : "milieu")}
+            aria-label={centerLayout === "milieu" ? "À côté de la conversation" : "Au milieu"}
+            title={centerLayout === "milieu" ? "À côté de la conversation" : "Au milieu, sur la conversation"}
+            className={`${action} max-lg:hidden`}
+          >
+            <Trait d={centerLayout === "milieu" ? I.cote : I.milieu} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setApercuPlein(!plein)}
             aria-label={plein ? "Quitter le plein écran" : "Plein écran"}
             aria-pressed={plein}
             title={`${plein ? "Quitter le plein écran" : "Plein écran"} (Ctrl+Maj+\\)`}

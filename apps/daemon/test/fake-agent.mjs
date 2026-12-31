@@ -224,6 +224,17 @@ async function question(id, sid, text) {
  */
 async function pair(sid, text) {
   const say = (t) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });
+  // Au client qui annonce « asyncTasks », le vrai connecteur (0.120.1) dit le début et la fin du tour qu'il ouvre seul.
+  if (text.includes("annoncé") && capacites?._meta?.jetbrains?.air?.capabilities?.includes("asyncTasks")) {
+    const asyncTaskId = "autonomous-turn-" + ++gestes;
+    update(sid, { sessionUpdate: "async_task_spawned", asyncTaskId, name: "Claude is working", taskType: "turn", description: "Background command finished", showInTranscript: false, canStop: true });
+    say("réveillé par sa commande");
+    if (text.includes("sans fin")) return;
+    const fin = Date.now() + (text.includes("long") ? 60_000 : 500);
+    while (Date.now() < fin && !cancelled.has(sid)) await new Promise((r) => setTimeout(r, 10));
+    update(sid, { sessionUpdate: "async_task_state_update", asyncTaskId, state: "completed" });
+    return;
+  }
   say("message d'une autre session reçu");
   if (text.includes("question")) {
     update(sid, { sessionUpdate: "tool_call", toolCallId: "t-pq", name: "AskUserQuestion", title: "AskUserQuestion", kind: "other", status: "pending", rawInput: { questions: UNE } });
@@ -274,6 +285,11 @@ async function prompt(id, params) {
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
   if (dit.startsWith("pair")) {
+    if (dit.includes("enchaîne")) {
+      // Son tour à lui commence dans le même souffle que la réponse au client.
+      void pair(sid, text);
+      return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    }
     out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
     setTimeout(() => void pair(sid, text), Number(process.env.FAKE_PAIR_MS || 50));
     return;
@@ -452,8 +468,9 @@ async function prompt(id, params) {
   // Une commande en arrière-plan : le protocole n'en dit que le départ.
   if (dit.startsWith("fond")) {
     // Au client qui annonce « asyncTasks », le vrai connecteur (0.120.1) la suit et sait l'arrêter (relevé du 30/12/2026).
+    const commande = dit.includes("calcul") ? "python calcul.py" : "npm run dev"; // l'autre sert une page
     const suivi = dit.includes("suivi") && capacites?._meta?.jetbrains?.air?.capabilities?.includes("asyncTasks");
-    update(sid, { sessionUpdate: "tool_call", toolCallId: "b1", name: "Bash", title: "npm run dev", kind: "execute", status: "pending", rawInput: { command: "npm run dev", description: "Lance le serveur", run_in_background: true } });
+    update(sid, { sessionUpdate: "tool_call", toolCallId: "b1", name: "Bash", title: commande, kind: "execute", status: "pending", rawInput: { command: commande, description: "Lance le serveur", run_in_background: true } });
     if (suivi) {
       update(sid, { sessionUpdate: "async_task_spawned", asyncTaskId: "bfond1", name: "Lance le serveur", taskType: "shell", description: "Lance le serveur", showInTranscript: false, canStop: true, toolCallId: "b1" });
       fonds.set("bfond1", dit.includes("sourd") ? "sourd" : "vit");
@@ -573,6 +590,12 @@ async function prompt(id, params) {
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "La page est écrite : site/index.html, avec sa feuille de style et son script." } });
     return out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
+  if (dit.includes("fille passée")) {
+    // Comme le connecteur de Claude (0.120.1) : le modèle d'un sous-agent d'avant la reprise, sous son nom à lui, puis sous celui de l'agent.
+    const configOptions = [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "grand", options: [{ value: "grand", name: "Grand" }] }];
+    update("fille-passee", { sessionUpdate: "config_option_update", configOptions });
+    if (dit.includes("sous l'agent")) update(sid, { sessionUpdate: "config_option_update", configOptions, _meta: { claudeCode: { parentToolUseId: "t-parti" } } });
+  }
   if (dit.includes("réglage")) {
     // L'agent change un réglage de lui-même et le dit.
     reglages.effort = "bas";
@@ -630,6 +653,8 @@ const configOptions = () => [
   { id: "effort", name: "Thinking Level", category: "thought_level", type: "select", currentValue: reglages.effort, options: (GEMINI ? ["low", "medium", "high"] : ["bas", "haut"]).map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1) })) },
   { id: "fast", name: "Fast mode", type: "boolean", currentValue: reglages.fast },
   { id: "seul", name: "Seul", type: "select", currentValue: "x", options: [{ value: "x", name: "X" }] },
+  // FAKE_ROLES : la longue liste de rôles que le connecteur de Claude annonce quand un paquet en apporte.
+  ...(process.env.FAKE_ROLES ? [{ id: "agent", name: "Agent", type: "select", currentValue: reglages.agent ?? "default", options: ["Default", ...process.env.FAKE_ROLES.split(",")].map((name) => ({ value: name.toLowerCase(), name })) }] : []),
   { id: "model", name: "Model", category: "model", type: "select", currentValue: reglages.model, options: GEMINI ? [{ value: "gemini-4-neon", name: "Gemini Neon" }, { value: "gemini-4-carbon", name: "Gemini Carbon" }] : NOMS_MODELES ? MODELS.availableModels.map((m) => ({ value: m.modelId, name: m.name })) : [{ value: "petit", name: "Petit", description: "rapide" }, { group: "g", name: "Autres", options: [{ value: "grand", name: "Grand" }] }] },
   { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] },
 ];
@@ -676,7 +701,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
           // FAKE_QUOTA (un pourcentage) : comme l'adaptateur de Claude, dit la consommation de son compte.
           ...(process.env.FAKE_QUOTA ? { quota: {} } : {}),
           // FAKE_RESUME : comme l'adaptateur de Claude, sait reprendre une conversation sans la redire.
-          ...(process.env.FAKE_RESUME ? { sessionCapabilities: { resume: {} } } : {}),
+          // FAKE_DOSSIERS : comme l'adaptateur de Claude, accepte des dossiers en plus du dossier de la session.
+          ...(process.env.FAKE_RESUME || process.env.FAKE_DOSSIERS
+            ? { sessionCapabilities: { ...(process.env.FAKE_RESUME ? { resume: {} } : {}), ...(process.env.FAKE_DOSSIERS ? { additionalDirectories: {} } : {}) } }
+            : {}),
         },
         agentInfo: { name: "faux", version: "0" },
         // FAKE_STEER : comme l'adaptateur de Claude, annonce qu'un message peut être glissé dans un tour en cours.

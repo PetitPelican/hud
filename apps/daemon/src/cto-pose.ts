@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import type { AgentCommand } from "./acp.ts";
 import type { CtoGarde } from "./cto.ts";
-import { dossierPaquet, fin, lancer, type Cause, type PaquetHarnais } from "./paquet-harnais.ts";
+import { dossierPaquet, fin, inscrire, lancer, type Cause, type PaquetHarnais } from "./paquet-harnais.ts";
 import { chercherPoste, type Sondes } from "./prerequis.ts";
 import type { EtatCto, EtatPaquet } from "../../../packages/protocol/src/aide.ts";
 
@@ -57,9 +57,7 @@ async function troisCommandes(depot: PaquetHarnais, claude: AgentCommand, python
   }
   if (m.code !== 0 || !lu.ok) return { raison: "la mémoire du CTO n'a pas pu être montée", detail: lu.echecs.map((e) => `${basename(e.quoi)} : ${e.raison}`).join(" ; ").slice(0, 600) || fin(m) };
 
-  const i = await lancer(claude, ["plugin", "install", "harnais@atelier", "--scope", "project", "--json"], cto, 300_000, coupe);
-  if (coupe.aborted) return null;
-  return i.code === 0 ? null : { raison: "le paquet harnais n'a pas pu être inscrit", detail: fin(i) };
+  return inscrire(claude, cto, coupe);
 }
 
 export class PoseCto {

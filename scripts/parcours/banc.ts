@@ -330,6 +330,14 @@ export async function jouer(hud: Hud, nom: string, taille: Taille, fait: (p: Pag
   if (echec) throw echec;
 }
 
+/** L'aperçu s'ouvre au milieu, sur la conversation ; pour toucher les deux à la fois, on le met à côté, comme l'humain. */
+export async function mettreACote(p: Page): Promise<void> {
+  const place = `document.querySelector('aside[aria-label="Fichier ouvert"]')?.dataset.apercu`;
+  await attendre("l'aperçu au milieu", () => p.lire<boolean>(`${place} === "milieu"`));
+  await p.cliquer("À côté de la conversation");
+  await attendre("l'aperçu à côté", () => p.lire<boolean>(`${place} === "droite"`));
+}
+
 /** Une session neuve dans ce dossier, créée comme le fait l'écran ; rend son adresse. */
 export async function session(hud: Hud, cwd: string, provider = "claude"): Promise<string> {
   const r = await fetch(hud.base + "/api/sessions", { method: "POST", headers: { authorization: "Bearer " + JETON, "content-type": "application/json" }, body: JSON.stringify({ provider, cwd }) });

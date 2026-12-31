@@ -81,6 +81,11 @@ export function titreDemande(p: Permission): string {
   return toolLabel(p.kind, p.title, p.detail && /[\\/]/.test(p.detail) && !/\s/.test(p.detail) ? [p.detail] : []);
 }
 
+/** Une carte à la fois : ce qui attend derrière elle. */
+export function annonceSuivantes(n: number): string | null {
+  return n > 0 ? `puis ${n} ${n === 1 ? "autre" : "autres"}` : null;
+}
+
 /** Qui demande. `nom` : le nom de l'agent dans la liste. */
 export function quiDemande(p: Permission, nom: string): string {
   if (p.guard) return "Une garde de l'atelier demande ton accord";

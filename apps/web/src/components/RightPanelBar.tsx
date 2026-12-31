@@ -1,12 +1,13 @@
 // Barre d'onglets commune en tête du panneau de droite :
 // bascule en un clic entre Suivi, Fichiers (arborescence), Modifications (diff),
-// Git, Terminal et Backlog. Des pictogrammes : le nom paraît au survol et au clavier.
+// Git et Terminal, plus Plan quand l'agent en tient un. Des pictogrammes : le nom paraît au survol et au clavier.
 import { useState } from "react";
 import { D, Trait } from "./Pictos.tsx";
 import "../git.css";
 import { bornePanneau, CLE_LARGEUR, lisLargeur, VAR_LARGEUR } from "../lib/largeur.ts";
 import { usePick, useStore, type Panel } from "../lib/store.ts";
 import { pastille } from "../lib/questions.ts";
+import { usePlan } from "../lib/plan-projet.ts";
 
 /** La largeur du panneau de droite sur grand écran : la même pour Suivi, Fichiers, Diff et Terminal, pour qu'il ne bouge pas quand on change de section. Réglée à la souris (variable CSS posée sur la page), sinon celle d'origine. */
 export const LARGEUR_PANNEAU = "lg:w-[var(--panneau-w,min(26rem,36vw))] lg:max-w-[70vw]";
@@ -72,13 +73,13 @@ export function PoigneePanneau() {
 }
 
 /** `aide` : l'identifiant que l'aide de l'app sait montrer. */
-const RIGHT_TABS: { id: Exclude<Panel, null | "file">; label: string; trace: string; aide?: string; epais?: number }[] = [
+const RIGHT_TABS: { id: Exclude<Panel, null | "file">; label: string; trace: string; aide?: string }[] = [
   { id: "rail", label: "Suivi", aide: "suivi", trace: "M2.6 4.2l1.1 1.1 1.9-2.2M8 4.3h5.4M2.6 10.4l1.1 1.1 1.9-2.2M8 10.5h5.4" },
+  { id: "plan", label: "Plan", trace: "M3 14V2.6M3 3.2h8.4l-1.8 2.7 1.8 2.7H3" },
   { id: "files", label: "Fichiers", aide: "fichiers", trace: "M2.2 12.8V3.4h4l1.5 1.8h6.1v7.6z" },
   { id: "diff", label: "Fichiers modifiés", aide: "modifications", trace: "M4 2.4h5.2L12.4 5.6v8H4zM8.2 6v3.4M6.5 7.7h3.4M6.5 11.3h3.4" },
   { id: "git", label: "Git", aide: "git", trace: "M4.8 5.4v5.2M11.4 6.6c0 2.6-6.6 1.6-6.6 4M3.2 3.8a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M3.2 12.2a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M9.8 5a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0" },
   { id: "terminal", label: "Terminal", aide: "terminal", trace: "M2 3h12v10H2zM4.8 6l2 2-2 2M8.4 10.2h2.8" },
-  { id: "backlog", label: "Backlog", aide: "backlog", trace: "M2.5 9.5 4.2 3.5h7.6l1.7 6v3h-11zM2.5 9.5h3.2l.8 1.5h3l.8-1.5h3.2", epais: 1.5 },
 ];
 
 /** L'onglet qu'on vient de cliquer tait son nom jusqu'à ce que la souris le quitte. Hors du composant : le panneau change, la barre est remontée sous la souris. */
@@ -87,8 +88,11 @@ let cliqueSous: string | null = null;
 export function RightPanelBar({ active, onClose }: { active: Exclude<Panel, null | "file">; onClose: () => void }) {
   const { set, voirParallele, activeId, openTerminal, terminals } = usePick("set", "voirParallele", "activeId", "openTerminal", "terminals");
 
-  // Le point de l'onglet Backlog : ambre tant que l'agent attend, gris quand tout est de côté.
+  // Le point de l'onglet Suivi, où sont les questions : ambre tant que l'agent attend, gris quand tout est de côté.
   const point = useStore((s) => pastille((activeId && s.timelines[activeId]?.asks) || [], s.sentAsks));
+
+  // L'onglet n'existe que si un plan existe : on le redemande de loin en loin.
+  const aPlan = Boolean(usePlan(activeId, null, 15_000)?.plans.length);
 
   const [efface, setEfface] = useState(cliqueSous);
   const taire = (id: string | null) => setEfface((cliqueSous = id));
@@ -110,12 +114,12 @@ export function RightPanelBar({ active, onClose }: { active: Exclude<Panel, null
   return (
     <div className="bar flex h-14 shrink-0 items-center gap-0.5 border-b border-line pr-2 pl-2.5">
       <div role="tablist" aria-label="Panneaux de droite" className="go">
-        {RIGHT_TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={active === t.id} aria-label={t.id === "backlog" && point ? `Backlog : ${point === "attend" ? "une question attend ta réponse" : "des questions mises de côté"}` : t.label} data-n={t.label} data-aide={t.aide} data-efface={efface === t.id || undefined} onClick={() => pick(t.id)} onPointerEnter={() => efface !== t.id && taire(null)} onPointerLeave={() => taire(null)} onBlur={() => taire(null)}>
-            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={t.epais ?? 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {RIGHT_TABS.filter((t) => t.id !== "plan" || aPlan || active === "plan").map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={active === t.id} aria-label={t.id === "rail" && point ? `Suivi : ${point === "attend" ? "une question attend ta réponse" : "des questions mises de côté"}` : t.label} data-n={t.label} data-aide={t.aide} data-efface={efface === t.id || undefined} onClick={() => pick(t.id)} onPointerEnter={() => efface !== t.id && taire(null)} onPointerLeave={() => taire(null)} onBlur={() => taire(null)}>
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d={t.trace} />
             </svg>
-            {t.id === "backlog" && point && <i aria-hidden className={`absolute right-1.5 top-1 h-2 w-2 rounded-full ${point === "attend" ? "bg-accent" : "bg-muted"}`} />}
+            {t.id === "rail" && point && <i aria-hidden className={`absolute right-1.5 top-1 h-2 w-2 rounded-full ${point === "attend" ? "bg-accent" : "bg-muted"}`} />}
           </button>
         ))}
       </div>

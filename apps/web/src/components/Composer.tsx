@@ -7,8 +7,11 @@ import { enRoute } from "../lib/prevision.ts";
 import { applyMention, attachmentUrl, MAX_IMAGES, mentionQuery, splitPath, stillMatching } from "../lib/compose.ts";
 import { demandePosee } from "../lib/cto.ts";
 import { imageFiles, prepareImage, type Draft } from "../lib/images.ts";
-import { formatBytes, MAX_TEXT_FILES, packTextFiles, prepareTextFile, type TextDraft } from "../lib/textfiles.ts";
+import { deballer, emballer, enClair, enUneLigne, estLong } from "../lib/collages.ts";
+import { Brique } from "./Collage.tsx";
+import { collage, formatBytes, MAX_TEXT_BYTES, MAX_TEXT_FILES, packTextFiles, prepareTextFile, type TextDraft } from "../lib/textfiles.ts";
 import { remoteUrl, usePick, useStore } from "../lib/store.ts";
+import { DIT_MAJ, useEnMaj } from "../lib/maj.ts";
 import { PiedGit } from "./PiedGit.tsx";
 import { ecrireTexte, lireTexte, piecesDe, rangerPieces, type Pieces } from "../lib/brouillons.ts";
 import { ecart, placeAuLacher } from "../lib/reordonner.ts";
@@ -116,6 +119,9 @@ const Cross = () => (
   </svg>
 );
 
+/** Des briques dans un même message ; au-delà, le texte se colle dans la saisie. */
+const MAX_COLLAGES = 10;
+
 /**
  * File d'attente façon Antigravity : repliable, modifiable, réordonnable, envoi immédiat, pause/reprise et vidage.
  * Les messages de l'humain y ont chacun leur ligne ; ceux des agents tiennent en un bloc qu'on déplie, toujours en
@@ -131,6 +137,8 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
   /** Pendant une modification : les images déjà jointes qu'on garde, et celles qu'on ajoute. */
   const [garde, setGarde] = useState<string[]>([]);
   const [ajouts, setAjouts] = useState<Draft[]>([]);
+  /** Ses longs collages : des briques là aussi, pas leurs marques dans le texte à corriger. */
+  const [colles, setColles] = useState<string[]>([]);
   const editRef = useRef<HTMLTextAreaElement>(null);
   const choixImages = useRef<HTMLInputElement>(null);
   const { humains, agents, auteurs, avec, quand, nom } = partagerFile(queued, paused);
@@ -156,7 +164,9 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
   const startEdit = (q: Queued) => {
     lacherAjouts();
     setEditing(q.queueId);
-    setDraft(q.text);
+    const { colles: siens, reste } = deballer(q.text);
+    setColles(siens);
+    setDraft(reste);
     setGarde((q.attachments ?? []).map((a) => a.id));
     requestAnimationFrame(() => {
       const el = editRef.current;
@@ -166,7 +176,7 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
     });
   };
   const saveEdit = (q: Queued) => {
-    const next = draft.trim();
+    const next = emballer(colles.filter((t) => t.trim()), draft.trim());
     // Non partie (service muet) : la correction reste ouverte, rien n'est perdu.
     if (
       (next || garde.length > 0 || ajouts.length > 0) &&
@@ -325,6 +335,13 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
               // Décalé de son bord et de sa marge (1 + 10 px) : le texte reste où il était en lecture (Designer, 28/12).
               className="-ml-[11px] max-h-56 min-h-[3.25rem] w-[calc(100%+11px)] resize-y rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm leading-relaxed text-ink focus:outline-none"
             />
+            {colles.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {colles.map((t, k) => (
+                  <Brique key={k} texte={t} changer={(neuf) => setColles((now) => now.map((x, j) => (j === k ? neuf : x)))} retirer={() => setColles((now) => now.filter((_, j) => j !== k))} />
+                ))}
+              </div>
+            )}
             <ul aria-label="Images de ce message" className="flex flex-wrap items-center gap-2 pt-1">
               {garde.map((gid) => {
                 const a = q.attachments?.find((x) => x.id === gid);
@@ -414,7 +431,7 @@ function Waiting({ queued, paused, running }: { queued: Queued[]; paused: boolea
               title={q.info && q.from ? titreInformation(q.from.title) : isExp ? "Replier" : "Cliquer pour déplier tout le message (double-clic pour modifier)"}
               className={`min-w-0 flex-1 text-left ${q.info ? "text-muted" : ""} ${isExp ? "py-1 whitespace-pre-wrap break-words leading-relaxed" : "truncate"}`}
             >
-              {q.text}
+              {isExp ? enClair(q.text) : enUneLigne(q.text)}
               {n > 0 && (
                 <span className="text-muted">
                   {q.text ? " · " : ""}
@@ -611,6 +628,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
   }, []);
   const { providers, projects, draftProvider, draftCwd, draftIsolate, draftChat, ctrlEnter, agentPrefs, send, cancel, set, connected, files } = usePick("providers", "projects", "draftProvider", "draftCwd", "draftIsolate", "draftChat", "ctrlEnter", "agentPrefs", "send", "cancel", "set", "connected", "files");
   const suiviOuvert = useStore((s) => s.panel === "rail");
+  const maj = useEnMaj(useStore((s) => s.activeHostId));
   const draftKey = session?.id ?? "__new__";
   // Choisir un service qui n'est pas connecté le connecte : ses gestes s'ouvrent dans Comptes, et il est choisi dès que c'est fait.
   const { etat } = useServices();
@@ -666,7 +684,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
   /** Joint des images ou des fichiers texte/code : filtrés, réduits au besoin, refusés en clair sinon. */
   const attach = async (list: File[]) => {
     let imgCount = drafts.length;
-    let txtCount = textDrafts.length;
+    let txtCount = textDrafts.filter((x) => !x.colle).length;
     for (const f of list) {
       const isImg = f.type.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(f.name);
       try {
@@ -677,7 +695,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
         } else {
           const td = await prepareTextFile(f, txtCount);
           txtCount++;
-          setTextDrafts((now) => (now.length < MAX_TEXT_FILES ? [...now, td] : now));
+          setTextDrafts((now) => (now.filter((x) => !x.colle).length < MAX_TEXT_FILES ? [...now, td] : now));
         }
       } catch (e) {
         set({ notice: (e as Error).message });
@@ -849,7 +867,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
     // Le bas de l'écran ne dépasse jamais 85 % de la hauteur : une question et huit messages en file, chacun borné de
     // son côté, faisaient sortir le haut de la question de l'écran, sans défilement possible (demandé le 28/12). La
     // question, les autorisations et la file se partagent la place et défilent chacune ; la saisie, elle, ne cède rien.
-    <div className="flex max-h-[85%] shrink-0 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+    <div className="flex max-h-[85%] shrink-0 flex-col px-3 court:max-h-full pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
       <div ref={bas} className="mx-auto flex min-h-0 w-full max-w-3xl flex-col gap-2 [&>*]:shrink-0">
         {pending.length > 0 && (
           <div data-aide="demande" className="flex min-h-32 shrink! flex-col overflow-y-auto rounded-2xl">
@@ -965,7 +983,21 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
                   </button>
                 </li>
               ))}
-              {textDrafts.map((f) => (
+              {textDrafts.filter((f) => f.colle).map((f) => (
+                <li key={f.key} className="max-w-full">
+                  <Brique
+                    texte={f.text}
+                    changer={(t) => setTextDrafts((now) => now.map((x) => (x.key === f.key ? { ...x, text: t, size: t.length } : x)))}
+                    retirer={() => (detachText(f.key), ta.current?.focus())}
+                    deplier={() => {
+                      detachText(f.key);
+                      setText((avant) => [avant, f.text].filter(Boolean).join("\n\n"));
+                      ta.current?.focus();
+                    }}
+                  />
+                </li>
+              ))}
+              {textDrafts.filter((f) => !f.colle).map((f) => (
                 <li key={f.key} className="flex max-w-[16rem] items-center gap-1.5 rounded-xl border border-line bg-surface py-1 pr-1.5 pl-2.5 text-xs">
                   <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-muted">
                     <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -1027,9 +1059,15 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
             }}
             onPaste={(e) => {
               const list = imageFiles(e.clipboardData);
-              if (!list.length) return; // du texte : le navigateur le colle comme toujours
+              if (list.length) {
+                e.preventDefault();
+                return void attach(list);
+              }
+              // Un long texte devient une brique ; le reste, ou trop lourd pour elle, se colle comme toujours.
+              const colle = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+              if (!estLong(colle) || colle.length > MAX_TEXT_BYTES || textDrafts.filter((x) => x.colle).length >= MAX_COLLAGES) return;
               e.preventDefault();
-              void attach(list);
+              setTextDrafts((now) => [...now, collage(colle)]);
             }}
             onKeyDown={(e) => {
               if (menu && !e.nativeEvent.isComposing) {
@@ -1088,7 +1126,7 @@ export function Composer({ session, running, pending, asks, agents, commandes, s
                 onClick={() => void submit()}
                 disabled={!ready || busy || (!connected && !session)}
                 aria-label={running || queuePaused ? "Ajouter à la file d'attente" : "Envoyer"}
-                title={!connected ? "Service injoignable : partira au retour du réseau" : queuePaused ? "Empiler dans la file en pause" : running ? `Ajouter à la file d'attente : partira dès la fin du tour (${ctrlEnter ? "Ctrl+Maj+Entrée" : "Ctrl+Entrée"} : interrompre et envoyer tout de suite)` : "Envoyer"}
+                title={!connected ? (maj ? `${DIT_MAJ} : partira à son retour` : "Service injoignable : partira au retour du réseau") : queuePaused ? "Empiler dans la file en pause" : running ? `Ajouter à la file d'attente : partira dès la fin du tour (${ctrlEnter ? "Ctrl+Maj+Entrée" : "Ctrl+Entrée"} : interrompre et envoyer tout de suite)` : "Envoyer"}
                 className={`hud-btn-neon-round grid h-9 w-9 shrink-0 place-items-center rounded-full ${ready ? "" : "invisible"}`}
               >
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>

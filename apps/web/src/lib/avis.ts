@@ -15,6 +15,13 @@ export type Montre = { cle: string; montre: string; path: string; nom: string; r
 
 /** Son nom dans le message ; deux fichiers du même nom se distinguent par leur chemin. */
 const designe = (m: Montre, tous: Iterable<Montre>): string => designation(m.nom, m.path, [...tous].some((x) => x.cle !== m.cle && x.nom === m.nom));
+/** Les noms que portent plusieurs fichiers, comptés une fois : chercher un double fichier par fichier figeait un long fil. */
+function doubles(tous: Iterable<Montre>): Set<string> {
+  const vus = new Set<string>();
+  const out = new Set<string>();
+  for (const m of tous) (vus.has(m.nom) ? out : vus).add(m.nom);
+  return out;
+}
 const debut = (etat: Etat, qui: string) => (etat === "ok" ? ligneValide(qui) : `À retoucher : ${qui}.`);
 /** L'événement d'une ligne du fil (« e42 »). */
 export const seqDe = (m: Montre): number => Number(m.montre.slice(1));
@@ -30,8 +37,9 @@ export function montres(items: readonly Item[], attente: readonly string[], cwd?
   const vus = new Map<string, Montre>();
   const lire = (texte: string) => {
     const lignes = texte.split("\n").map((l) => l.trim());
+    const memeNom = doubles(vus.values());
     for (const m of vus.values()) {
-      const qui = designe(m, vus.values());
+      const qui = designation(m.nom, m.path, memeNom.has(m.nom));
       for (const l of lignes) {
         if (l === debut("ok", qui)) m.avis = "ok";
         else if (l.startsWith(debut("non", qui) + " ")) m.avis = "non";

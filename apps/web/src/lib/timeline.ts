@@ -73,6 +73,8 @@ export type Permission = {
   params?: string;
   kind?: ToolKind;
   guard?: string;
+  /** La demande peut venir d'une garde du harnais dont OpenCode ne transmet pas le motif. */
+  sansMotif?: boolean;
   /** Le nom du sous-agent qui la demande ; absent quand c'est l'agent lui-même. */
   subagent?: string;
   /** La sortie du mode plan : le plan soumis. */
@@ -180,6 +182,8 @@ export type Timeline = {
   /** La liste de tâches que l'agent tient, telle qu'il l'a dite en dernier. */
   plan: PlanEntry[] | null;
   /** Le dernier plan soumis en sortant du mode plan. */
+  /** La liste de tâches a bougé depuis la dernière fin de tour. */
+  planTouche: boolean;
   planDoc: PlanDoc | null;
   /** Le message que l'agent propose d'envoyer ensuite. */
   suggestion: string | null;
@@ -192,7 +196,7 @@ export type Timeline = {
   lastSeq: number;
 };
 
-export const emptyTimeline = (): Timeline => ({ items: [], pending: [], asks: [], hidden: [], agents: [], commandes: [], usage: null, plan: null, planDoc: null, suggestion: null, queued: [], queuePaused: false, notes: [], running: false, lastSeq: 0 });
+export const emptyTimeline = (): Timeline => ({ items: [], pending: [], asks: [], hidden: [], agents: [], commandes: [], usage: null, plan: null, planTouche: false, planDoc: null, suggestion: null, queued: [], queuePaused: false, notes: [], running: false, lastSeq: 0 });
 
 /** Ajoute un événement au fil. Rend un NOUVEAU fil (l'ancien n'est pas touché) ; un événement déjà vu est ignoré. */
 export function reduce(tl: Timeline, e: NormalizedEvent): Timeline {
@@ -251,6 +255,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
   let commandes = from.commandes;
   let usage = from.usage;
   let plan = from.plan;
+  let planTouche = from.planTouche;
   let planDoc = from.planDoc;
   let suggestion = from.suggestion;
   let queued = from.queued;
@@ -447,7 +452,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
           pushItem({ kind: "refused", key, message: p.refused, title: p.detail || p.title });
           break;
         }
-        pending = [...pending, { requestId: p.requestId, toolCallId: p.toolCallId, title: p.title, detail: p.detail, ...(p.description ? { description: p.description } : {}), ...(p.diffs ? { diffs: p.diffs } : {}), ...(p.params ? { params: p.params } : {}), kind: p.kind, ...(p.guard ? { guard: p.guard } : {}), ...(typeof p.subagent === "string" ? { subagent: p.subagent } : {}), ...(p.plan ? { plan: p.plan } : {}), options: p.options }];
+        pending = [...pending, { requestId: p.requestId, toolCallId: p.toolCallId, title: p.title, detail: p.detail, ...(p.description ? { description: p.description } : {}), ...(p.diffs ? { diffs: p.diffs } : {}), ...(p.params ? { params: p.params } : {}), kind: p.kind, ...(p.guard ? { guard: p.guard } : {}), ...(p.sansMotif ? { sansMotif: true } : {}), ...(typeof p.subagent === "string" ? { subagent: p.subagent } : {}), ...(p.plan ? { plan: p.plan } : {}), options: p.options }];
         if (p.plan) planDoc = { requestId: p.requestId, ...p.plan, state: "proposed" };
         break;
       case "permission_resolved": {
@@ -508,6 +513,10 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         }
         // Le tour que HUD arrête pour remettre une réponse n'a pas été interrompu.
         pushItem({ kind: "turn_end", key, stopReason: p.reponse === true ? "reponse" : p.stopReason, durationMs: p.durationMs });
+        // Un tour mené à son terme sans toucher à la liste : elle date d'un travail passé, et l'agent n'a aucun geste pour la retirer.
+        // S'il la reprend, elle revient entière. Un tour coupé ne dit rien du travail : elle reste.
+        if (p.stopReason === "end_turn" && !planTouche) plan = null;
+        planTouche = false;
         running = false;
         pending = [];
         break;
@@ -527,6 +536,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         break;
       case "plan":
         plan = Array.isArray(p.entries) && p.entries.length ? p.entries : null;
+        planTouche = true;
         break;
       case "suggestion":
         suggestion = typeof p.text === "string" && p.text ? p.text : null;
@@ -621,7 +631,7 @@ export function reduceAll(events: NormalizedEvent[], from: Timeline = emptyTimel
         break;
     }
   }
-  return { items, pending, asks, hidden, agents, commandes, usage, plan, planDoc, suggestion, queued, queuePaused, notes, running, lastSeq };
+  return { items, pending, asks, hidden, agents, commandes, usage, plan, planTouche, planDoc, suggestion, queued, queuePaused, notes, running, lastSeq };
 }
 
 // ── la ligne de résumé d'un groupe d'outils ─────────────────────────────

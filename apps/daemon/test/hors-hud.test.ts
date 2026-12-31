@@ -19,7 +19,7 @@ let events: NormalizedEvent[];
 
 const AUTRE = { id: "pair", title: "autre session", kind: "message" as const };
 
-function manager(o: { questionDeferMs?: number; outsideTurnIdleMs?: number }): SessionManager {
+function manager(o: { questionDeferMs?: number; outsideTurnIdleMs?: number; turnSilenceMs?: number }): SessionManager {
   const m = new SessionManager(store, {
     roots: [dir],
     initTimeoutMs: 10000,
@@ -184,6 +184,51 @@ test("TÉMOIN : un travail hors HUD sans question ni autorisation laisse la sess
   await pause(400);
   assert.equal(mgr.get(s.id)!.status, "idle");
   assert.equal(events.filter(isRest).length, 0);
+});
+
+const statut = async (id: string, voulu: string, ms = 4000) => {
+  for (const t0 = Date.now(); Date.now() - t0 < ms; await pause(10)) if (mgr!.get(id)!.status === voulu) return;
+  assert.equal(mgr!.get(id)!.status, voulu);
+};
+
+for (const [cas, texte] of [["réveillé plus tard", "pair annoncé"], ["dans le même souffle que sa réponse", "pair annoncé enchaîne"]] as const)
+  test(`DÉFAUT DU 31/12 : un agent réveillé par sa commande de fond est au travail jusqu'à la fin qu'il annonce (${cas})`, async () => {
+    mgr = manager({ outsideTurnIdleMs: 100 });
+    const s = await mgr.create({ provider: "claude", cwd: dir });
+    await mgr.prompt(s.id, texte);
+    await until(said("réveillé par sa commande"));
+    await until(of("turn_complete"));
+    await pause(250); // plus que le délai des tours sans fin annoncée
+    assert.equal(mgr.get(s.id)!.status, "running");
+    assert.equal(store.getSession(s.id)!.status, "running", "la garde d'installation lit la base");
+    await mgr.prompt(s.id, "après");
+    await until(of("message_queued"));
+    assert.equal(events.filter(of("message_unqueued")).length, 0, "le message attend la fin de ce tour");
+    await until((e) => e.type === "message_unqueued" && (e.payload as any).reason === "sent");
+    await until((e) => e.type === "turn_complete" && events.filter(of("turn_complete")).length === 2);
+    await statut(s.id, "idle");
+    assert.equal(events.filter(isRest).length, 0, "aucun avis au fil : c'est la vie ordinaire de l'agent");
+  });
+
+test("« Interrompre » arrête un tour que l'agent a ouvert seul", async () => {
+  mgr = manager({});
+  const s = await mgr.create({ provider: "claude", cwd: dir });
+  await mgr.prompt(s.id, "pair annoncé long");
+  await until(said("réveillé par sa commande"));
+  await statut(s.id, "running");
+  mgr.cancel(s.id);
+  await statut(s.id, "idle");
+});
+
+test("un tour ouvert seul dont la fin ne vient jamais finit au repos, après le silence d'un tour de HUD", async () => {
+  mgr = manager({ outsideTurnIdleMs: 50, turnSilenceMs: 500 });
+  const s = await mgr.create({ provider: "claude", cwd: dir });
+  await mgr.prompt(s.id, "pair annoncé sans fin");
+  await until(said("réveillé par sa commande"));
+  await pause(200);
+  assert.equal(mgr.get(s.id)!.status, "running");
+  await until(isRest);
+  assert.equal(mgr.get(s.id)!.status, "idle");
 });
 
 test("le délai par défaut du chien de garde est de 3 minutes", async () => {

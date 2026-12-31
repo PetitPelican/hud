@@ -19,8 +19,13 @@ export function plugin(a, done) {
     if (panne === "install") done(1, "inscription refusée");
     const { version } = JSON.parse(readFileSync(join(paquet, ".claude-plugin", "plugin.json"), "utf8"));
     mkdirSync(join(process.cwd(), ".claude"), { recursive: true });
-    writeFileSync(join(process.cwd(), ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "harnais@atelier": true } }));
-    writeFileSync(join(compte, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "harnais@atelier": [{ projectPath: process.cwd(), version }] } }));
+    const lire = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {});
+    const reglages = join(process.cwd(), ".claude", "settings.json");
+    const dit = lire(reglages);
+    writeFileSync(reglages, JSON.stringify({ ...dit, enabledPlugins: { ...dit.enabledPlugins, "harnais@atelier": true } }));
+    const registre = join(compte, "plugins", "installed_plugins.json");
+    const deja = (lire(registre).plugins?.["harnais@atelier"] ?? []).filter((x) => x.projectPath !== process.cwd());
+    writeFileSync(registre, JSON.stringify({ plugins: { "harnais@atelier": [...deja, { projectPath: process.cwd(), version }] } }));
     done(0, "{}");
   }
   done(2, "commande inconnue : " + a);

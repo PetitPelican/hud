@@ -102,6 +102,9 @@ test("les prérequis du poste distant se lisent par le relais, et rien ne s'y é
   const corps = (await lu.json()) as { python: { etat: string }; git: string };
   assert.ok(corps.python.etat && corps.git);
   for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await brut(`/api/host/${vrai}/prerequis`, method)).status, 403, method);
+  // Ce que dépensent ses agents se lit d'ici aussi ; rien ne s'y écrit.
+  assert.notEqual((await fetch(`${ici.base}/api/host/${vrai}/consommation/agents?periode=5h`, { headers: auth })).status, 403);
+  assert.equal((await brut(`/api/host/${vrai}/consommation/agents`, "POST")).status, 403);
 });
 
 test("les écrans passent, sous une seule connexion d'appareil, refaite quand elle est finie", async () => {
@@ -253,4 +256,33 @@ test("un poste qui ne s'ouvre pas dit pourquoi, et son accès se change sans per
   await new Promise((r) => garde.close(r));
   assert.deepEqual(await ouvrir(protege), { statut: 502, cause: "injoignable" });
   for (const id of [usurpe, protege]) hosts.remove(id);
+});
+
+test("la mise à jour d'un poste s'annonce à travers le relais, et dit lequel des deux services s'arrête", async () => {
+  const ws = new WebSocket(`${ici.base.replace("http", "ws")}/ws/host/${vrai}`, { headers: auth } as never);
+  const annonces: unknown[] = [];
+  let pret = false;
+  ws.addEventListener("message", (e) => {
+    const m = JSON.parse(String((e as MessageEvent).data));
+    pret = true;
+    if (m.type === "arret") annonces.push(m);
+  });
+  const attendre = async (pred: () => boolean) => {
+    for (let i = 0; i < 500 && !pred(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(pred());
+  };
+  const arreter = async (p: Poste, token: string) => {
+    const r = await fetch(`${p.base}/api/service/stop`, { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ maj: true }) });
+    assert.equal(r.status, 200);
+  };
+  try {
+    await attendre(() => pret);
+    await arreter(labas, LABAS);
+    await attendre(() => annonces.length === 1);
+    await arreter(ici, ICI);
+    await attendre(() => annonces.length === 2);
+    assert.deepEqual(annonces, [{ type: "arret", motif: "maj" }, { type: "arret", motif: "maj", relais: true }]);
+  } finally {
+    ws.close();
+  }
 });

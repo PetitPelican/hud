@@ -177,7 +177,7 @@ export function Modeles() {
   const [data, setData] = useState<BenchmarksPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<View>("courbes");
+  const [view, setView] = useState<View>(() => (window.matchMedia("(max-width: 767px)").matches ? "classement" : "courbes"));
   const [axe, setAxe] = useState<AxeCarte>("cost");
   const [filtres, setFiltres] = useState<Filtres>(AUCUN_FILTRE);
   // Le point touché ; `null` : la référence reste le modèle et l'effort par défaut.
@@ -310,9 +310,12 @@ export function Modeles() {
             </p>
           )}
           {sansChiffres.length > 0 && (
-            <p className="text-[13px] text-muted">
-              Servis par OpenCode Go, sans notes{"\u00a0"}: <span className="font-mono text-[11px]">{sansChiffres.map((id) => id.replace(/^opencode-go\//, "")).join(", ")}</span>
-            </p>
+            <details className="text-[13px] text-muted">
+              <summary className="w-fit cursor-pointer hover:text-ink pointer-coarse:py-3">
+                {sansChiffres.length} modèle{sansChiffres.length > 1 ? "s" : ""} sans note, servi{sansChiffres.length > 1 ? "s" : ""} par OpenCode Go
+              </summary>
+              <span className="mt-1 block font-mono text-[11px] [overflow-wrap:anywhere]">{sansChiffres.map((id) => id.replace(/^opencode-go\//, "")).join(", ")}</span>
+            </details>
           )}
           <p className="text-[13px] text-muted">
             Notes du site{" "}

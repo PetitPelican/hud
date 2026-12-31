@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { ProviderId } from "../../../../packages/protocol/src/index.ts";
 import type { ReglagesEtat } from "../../../../packages/protocol/src/reglages.ts";
 import { useChangement } from "../lib/changement.ts";
-import { ditAvance, planChangement, suivi, type Coche } from "../lib/moteurs.ts";
+import { ditAuTravail, ditAvance, planChangement, suivi, type Coche } from "../lib/moteurs.ts";
 import {
   agentsDits, clePour, COMME_AGENT, ditEffort, ditModele, effortCher, lireCle, LOT_VIDE, MOTEURS, niveaux, niveauxReunis,
   NOMS_SERVICE, optionEffort, optionsModeles, SUIT, type ChoixLot, type Option,
@@ -76,10 +76,9 @@ export function BarreChangement({ etat, coches, visibles }: { etat: ReglagesEtat
     <Case nom={nom} value={choix[cle]} options={options} fige={fixe} onChange={(v) => setChoix((c) => ({ ...c, [cle]: v }))} />
   );
   const modeles = cible ? optionsModeles(etat, [cible]) : optionsModeles(etat, moteurs);
-  const travaillent = plan.passent.filter((c) => c.session!.status === "running" || c.session!.status === "waiting_permission").map((c) => c.nom);
+  const attente = ditAuTravail(plan.occupes);
   const phrase = [
-    travaillent.length ? `${travaillent.join(", ")} ${travaillent.length > 1 ? "travaillent" : "travaille"} : le moteur ne changera qu'après la fin du tour.` : "",
-    plan.passent.length ? effet(plan.passent.map((c) => c.session!), cible!) : plan.changentCompte.length ? "Au prochain message, les conversations restent." : "",
+    plan.passent.length ? effet(plan.passent.map((c) => c.session!), cible!, attente) : attente || (plan.changentCompte.length ? "Au prochain message, les conversations restent." : ""),
     plan.sansSession ? `${agentsDits(plan.sansSession)} sans conversation : le moteur se choisit à la première.` : "",
   ]
     .filter(Boolean)

@@ -48,6 +48,15 @@ export function dossierPaquet(env: NodeJS.ProcessEnv): string {
 const versionPaquet = (dossier: string): string | null => (existsSync(join(dossier, "py", "main.py")) ? readHarnaisVersion(dossier) : null);
 const suffit = (version: string | null): boolean => version !== null && compareVersions(version, VERSION_MIN) >= 0;
 
+/**
+ * Inscrit le paquet pour un dossier. Le citer dans ses réglages ne suffit pas : sans cette inscription, Claude ne charge
+ * ni le briefing ni les gardes, sans rien dire (mesuré le 31/12 sur un poste neuf). `null` : c'est fait.
+ */
+export async function inscrire(claude: AgentCommand, dossier: string, coupe: AbortSignal): Promise<Cause | null> {
+  const s = await lancer(claude, ["plugin", "install", "harnais@atelier", "--scope", "project", "--json"], dossier, 300_000, coupe);
+  return s.code === 0 || coupe.aborted ? null : { raison: "le paquet harnais n'a pas pu être inscrit", detail: fin(s) };
+}
+
 export class PaquetHarnais {
   /** Une seule course par dossier : deux comptes n'ont pas le même paquet. */
   private courses = new Map<string, Promise<Cause | null>>();
@@ -80,6 +89,16 @@ export class PaquetHarnais {
       });
     this.courses.set(dossier, course);
     return course;
+  }
+
+  /** Inscrit des agents neufs, l'un après l'autre : ils partagent le registre du compte. Rend ceux qui restent sans gardes. */
+  async inscrireTous(claude: AgentCommand, dossiers: string[]): Promise<{ dossier: string; cause: Cause }[]> {
+    const manques: { dossier: string; cause: Cause }[] = [];
+    for (const dossier of dossiers) {
+      const cause = this.coupe.signal.aborted ? { raison: "HUD s'est arrêté pendant la création" } : await inscrire(claude, dossier, this.coupe.signal);
+      if (cause) manques.push({ dossier, cause });
+    }
+    return manques;
   }
 
   arreter(): void {

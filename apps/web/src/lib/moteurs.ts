@@ -70,6 +70,8 @@ export type Demande = { coches: Coche[]; cible: ProviderId | null; compte: strin
 export type Plan = Demande & {
   /** Ceux dont la conversation change vraiment de moteur. */
   passent: Coche[];
+  /** Au travail : le service refuse de changer leur moteur, et rien ne le reporte. */
+  occupes: Coche[];
   /** Ceux qui changent vraiment de compte Claude. */
   changentCompte: Coche[];
   /** Sans conversation : leur moteur se choisit à leur première. */
@@ -78,18 +80,33 @@ export type Plan = Demande & {
   possible: boolean;
 };
 
+/** Un tour en cours, une demande en attente, des sous-agents, ou un terminal qui attend une réponse. */
+const auTravail = (s: SessionSummary): boolean =>
+  s.status === "running" || s.status === "waiting_permission" || Boolean(s.sousAgents) || (s.status === "waiting_question" && Boolean(s.outside));
+
+export function ditAuTravail(l: Pick<Coche, "nom">[]): string {
+  if (!l.length) return "";
+  const noms = l.map((c) => c.nom).join(", ");
+  return l.length > 1
+    ? `${noms} sont au travail : leur moteur ne change pas, ils restent cochés. À refaire après la fin de leur tour.`
+    : `${noms} est au travail : son moteur ne change pas, il reste coché. À refaire après la fin de son tour.`;
+}
+
 export function planChangement(d: Demande): Plan {
-  const passent = d.cible ? d.coches.filter((c) => c.session && c.session.provider !== d.cible) : [];
+  const autres = d.cible ? d.coches.filter((c) => c.session && c.session.provider !== d.cible) : [];
+  const occupes = autres.filter((c) => auTravail(c.session!));
+  const passent = autres.filter((c) => !occupes.includes(c));
   const surClaude = (c: Coche) => c.session && (d.cible ?? c.session.provider) === "claude";
-  const changentCompte = d.compte ? d.coches.filter((c) => surClaude(c) && compteSuivant(c.session!) !== d.compte) : [];
+  const changentCompte = d.compte ? d.coches.filter((c) => !occupes.includes(c) && surClaude(c) && compteSuivant(c.session!) !== d.compte) : [];
   const bouton = passent.length ? `Passer ${agentsDits(passent.length)} sur ${NOMS_SERVICE[d.cible!]}` : changentCompte.length ? `Passer ${agentsDits(changentCompte.length)} sur ce compte` : "Appliquer";
   return {
     ...d,
     passent,
+    occupes,
     changentCompte,
     sansSession: d.cible ? d.coches.filter((c) => !c.session).length : 0,
     bouton,
-    possible: passent.length > 0 || changentCompte.length > 0 || (d.coches.length > 0 && lotPret(d.choix)),
+    possible: passent.length > 0 || changentCompte.length > 0 || (d.coches.length > occupes.length && lotPret(d.choix)),
   };
 }
 

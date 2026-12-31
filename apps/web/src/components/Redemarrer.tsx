@@ -50,9 +50,9 @@ export function LigneVersion({ p, agent }: { p: Omit<Point, "ton"> & { ton: Ton 
   if (p.geste?.fait.quoi === "redemarrer" || agent.priseEnRetard) return <LignePoint p={p} />;
   const c = normPath(agent.cwd);
   const siennes = Object.values(sessions).filter((s) => !s.archived && s.kind !== "chat" && normPath(s.cwd) === c);
-  const non = siennes.length ? raisonSansRedemarrage(siennes) : "Aucune session : il prendra tout à sa première.";
+  const non = siennes.length ? raisonSansRedemarrage(siennes) : "Pas de session ouverte : il sera à jour à la prochaine.";
   const arrete = non ? null : ceQuiSArrete(siennes);
-  const dit = non ? `Redémarrer : ${non.charAt(0).toLowerCase()}${non.slice(1)}` : arrete;
+  const dit = !siennes.length ? non : non ? `Redémarrer : ${non.charAt(0).toLowerCase()}${non.slice(1)}` : arrete;
   return (
     <LignePoint
       p={{ ...p, phrase: dit ? `${p.phrase} ${dit}` : p.phrase }}

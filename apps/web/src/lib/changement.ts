@@ -44,6 +44,7 @@ export const useChangement = create<Etat>((set, get) => ({
     const aFaire = plan.coches.filter((c) => passent.includes(c) || changentCompte.includes(c));
     const echecs: Etat["echecs"] = [];
     const rate = (c: Coche, raison: string) => echecs.push({ cle: c.cle, nom: c.nom, raison });
+    for (const c of plan.occupes) rate(c, "au travail, son moteur n'a pas changé");
     set({ echecs: [] });
     useReglages.getState().oublier();
     let faits = 0;

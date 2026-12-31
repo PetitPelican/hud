@@ -79,7 +79,7 @@ export function QuestionCard({ a, more = 0 }: { a: Ask; more?: number }) {
   }
 
   return (
-    <div ref={carte} {...depot(joindre)} role="alertdialog" aria-label="Question de l'agent" className="flex max-h-[70dvh] min-h-52 shrink! flex-col rounded-2xl border border-line bg-raised p-4 shadow-lg">
+    <div ref={carte} {...depot(joindre)} role="alertdialog" aria-label="Question de l'agent" className="flex max-h-[70dvh] min-h-52 shrink! flex-col rounded-2xl border border-line bg-raised p-4 shadow-lg court:max-h-none court:min-h-40 court:p-3 bas:pt-2 bas:pb-0">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-baseline gap-2">
           <div className="text-sm font-medium">{heading}</div>
@@ -88,6 +88,10 @@ export function QuestionCard({ a, more = 0 }: { a: Ask; more?: number }) {
         <div className="ml-auto shrink-0">
           <Decompte a={a} avant="mise de côté dans" />
         </div>
+        {/* Fenêtre très basse : sa rangée du bas cachait les réponses suivantes (Designer, 31/12). */}
+        <button type="button" onClick={() => reply(null)} className="hidden shrink-0 rounded-lg px-2.5 py-1 text-xs text-muted hover:bg-hover hover:text-ink bas:block">
+          Écarter
+        </button>
         <button
           type="button"
           onClick={() => setCollapsed(true)}
@@ -107,10 +111,10 @@ export function QuestionCard({ a, more = 0 }: { a: Ask; more?: number }) {
         </p>
       )}
       {/* Les questions défilent ; les boutons d'envoi restent toujours sous le pouce. */}
-      <div className="-mr-2 mt-3 min-h-0 flex-1 space-y-5 overflow-y-auto pr-2">
+      <div data-defile className="-mr-2 mt-3 min-h-0 flex-1 space-y-5 overflow-y-auto pr-2 court:mt-2 bas:mt-0.5">
         <Champs a={a} reponse={reponse} envoyer={send} />
       </div>
-      <div className="mt-4 flex shrink-0 flex-wrap justify-end gap-2">
+      <div className={`mt-4 flex shrink-0 flex-wrap justify-end gap-2 court:mt-1 ${direct && !answers ? "bas:hidden" : ""}`}>
         {/* D'un seul geste, l'envoi ne sert qu'à la réponse libre, ou au choix coché au clavier. */}
         {(!direct || answers) && (
         <button
@@ -122,7 +126,7 @@ export function QuestionCard({ a, more = 0 }: { a: Ask; more?: number }) {
           Envoyer
         </button>
         )}
-        <button type="button" onClick={() => reply(null)} className="order-first mr-auto min-h-11 rounded-xl px-3 py-2 text-sm text-muted hover:bg-hover hover:text-ink">
+        <button type="button" onClick={() => reply(null)} className="order-first mr-auto min-h-11 rounded-xl bas:hidden px-3 py-2 text-sm text-muted hover:bg-hover hover:text-ink">
           Écarter
         </button>
       </div>
@@ -158,12 +162,12 @@ export function Champs({ a, reponse, envoyer, sansTitre = false }: { a: Ask; rep
         const d = drafts[i]!;
         return (
           <fieldset key={i} data-question={i} className="min-w-0">
-            <legend className="mb-2 w-full">
+            <legend className="mb-2 w-full bas:mb-0">
               {q.header && <span className="mr-2 inline-block rounded-full border border-line px-2 py-0.5 align-middle text-meta font-medium text-muted">{q.header}</span>}
               {!(sansTitre && a.questions.length === 1) && <span className="align-middle leading-relaxed [overflow-wrap:anywhere]">{q.question}</span>}
               {q.multiSelect && <span className="ml-2 align-middle text-xs text-muted max-md:mt-1 max-md:ml-0 max-md:block">plusieurs choix possibles</span>}
             </legend>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 bas:space-y-0">
               {q.options.map((o, j) => {
                 const on = d.selected.includes(o.label);
                 return (

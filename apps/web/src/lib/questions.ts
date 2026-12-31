@@ -47,7 +47,7 @@ type Attente = { deferred?: number; delaissee?: boolean };
 /** L'agent attend encore la réponse : ni mise de côté, ni tour fini sans elle. */
 export const attend = (a: Attente): boolean => a.deferred === undefined && !a.delaissee;
 
-/** La pastille de l'onglet Backlog : l'agent attend, ou tout est de côté ; `null` : aucune question. */
+/** La pastille des questions, sur l'onglet Suivi : l'agent attend, ou tout est de côté ; `null` : aucune question. */
 export function pastille(asks: (Attente & { requestId: string })[], envoyees: readonly string[] = []): "attend" | "cote" | null {
   const restent = asks.filter((a) => !envoyees.includes(a.requestId));
   return restent.some(attend) ? "attend" : restent.length ? "cote" : null;

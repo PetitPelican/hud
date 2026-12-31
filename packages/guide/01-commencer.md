@@ -28,9 +28,8 @@ haut à droite, ferme cet accueil. Plus tard, les comptes se connectent dans les
 Clique sur « Se connecter », valide sur la page qui s'ouvre, reviens. Si la page te donne un
 code, colle-le dans HUD. Si HUD affiche un code, vérifie que la page montre le même.
 
-Pour commencer, préfère Claude : ses agents ont les gardes du harnais. Avec Antigravity, elles
-s'installent à part ([Le harnais](09-harnais.md)). Avec OpenCode, l'agent a sa mémoire, mais
-aucune garde.
+Pour commencer, préfère Claude : ses agents ont les gardes du harnais. Avec Antigravity et
+OpenCode, elles s'installent à part ([Le harnais](09-harnais.md)).
 
 Si la carte dit « Pas installé sur ce poste », le lien « Voir comment l'installer » mène à
 la page du service : installe, puis reviens.

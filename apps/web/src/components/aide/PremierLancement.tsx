@@ -24,8 +24,8 @@ const AVANT = "cockpit.avantDeCommencer";
 
 const SERVICES: { id: ProviderId; nom: string; avec: string }[] = [
   { id: "claude", nom: "Claude", avec: "Avec ton abonnement Claude." },
-  { id: "antigravity", nom: "Antigravity", avec: "Avec ton compte Google. Modèles Gemini. Les gardes du harnais, qui arrêtent un geste risqué, n'y sont pas branchées." },
-  { id: "opencode", nom: "OpenCode", avec: "Avec ton compte OpenCode. Les gardes du harnais, qui arrêtent un geste risqué, n'y sont pas branchées." },
+  { id: "antigravity", nom: "Antigravity", avec: "Avec ton compte Google. Modèles Gemini. Les gardes du harnais, qui arrêtent un geste risqué, n'y valent que si son pont est installé." },
+  { id: "opencode", nom: "OpenCode", avec: "Avec ton compte OpenCode. Les gardes du harnais, qui arrêtent un geste risqué, s'y posent à part, depuis la page d'un agent." },
 ];
 const AIDE_INSTALL: Record<ProviderId, string> = { claude: "https://code.claude.com/docs/fr/setup", antigravity: "https://antigravity.google/download", opencode: "https://opencode.ai/docs/" };
 

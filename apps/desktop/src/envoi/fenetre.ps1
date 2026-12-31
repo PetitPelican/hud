@@ -1,6 +1,7 @@
 # La fenetre de l'envoi de la sauvegarde, forme du Designer (29/12/2026). Texte ASCII : tout ce qui se lit arrive en
 # JSON, une ligne par ecran, par l'entree standard. Les clics repartent par la sortie : "clic <ecran> <bouton>".
-# L'entree fermee ferme la fenetre. Rien n'est ecrit nulle part.
+# Un seul champ, pour un numero. Le bouton qui choisit un fichier ajoute a son clic le numero et le chemin (JSON en
+# base64) : la fenetre n'ouvre pas le fichier. L'entree fermee ferme la fenetre. Rien n'est ecrit nulle part.
 param([string]$Icone, [string]$Polices, [string]$Identite)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -68,6 +69,10 @@ $hud = "M 2.85 77 V 47 A 27.15 27.15 0 0 1 57.15 47 V 77 M 13.15 77 V 47 A 16.85
       <TextBlock x:Name="titre" Margin="0,20,0,0" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <StackPanel x:Name="texte" Margin="0,6,0,0"/>
       <StackPanel x:Name="etapes" Margin="0,18,0,0"/>
+      <StackPanel x:Name="cadreChamp" Margin="0,8,0,0">
+        <TextBlock x:Name="libelle" FontSize="13" Foreground="$($c.doux)"/>
+        <TextBox x:Name="champ" MaxLength="12" Margin="0,6,0,0" Height="36" Padding="10,0" VerticalContentAlignment="Center" FontFamily="$mono" Background="$($c.haut)" Foreground="$($c.encre)" CaretBrush="$($c.encre)" BorderBrush="$($c.ligne)"/>
+      </StackPanel>
       <Border x:Name="cadreGarde" Margin="0,14,0,0" Padding="12,10" CornerRadius="9" Background="$($c.alerte)"><TextBlock x:Name="garde" FontSize="13" TextWrapping="Wrap" LineHeight="19" Foreground="$($c.attention)"/></Border>
       <Border x:Name="cadreFaits" Margin="0,18,0,0" Padding="14,6" CornerRadius="11" Background="$($c.haut)" BorderBrush="$($c.ligne)" BorderThickness="1"><Grid x:Name="faits"/></Border>
       </StackPanel>
@@ -80,7 +85,7 @@ $hud = "M 2.85 77 V 47 A 27.15 27.15 0 0 1 57.15 47 V 77 M 13.15 77 V 47 A 16.85
 "@
 $w = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $el = @{}
-foreach ($n in "defile", "corps", "defileListe", "lien", "issue", "signe", "titre", "texte", "etapes", "cadreGarde", "garde", "cadreFaits", "faits", "cadreListe", "fichiers", "gauche", "boutons") { $el[$n] = $w.FindName($n) }
+foreach ($n in "defile", "corps", "defileListe", "lien", "issue", "signe", "titre", "texte", "etapes", "cadreChamp", "libelle", "champ", "cadreGarde", "garde", "cadreFaits", "faits", "cadreListe", "fichiers", "gauche", "boutons") { $el[$n] = $w.FindName($n) }
 $w.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$Icone)
 $pinceau = New-Object Windows.Media.BrushConverter
 function Get-Couleur($x) { $pinceau.ConvertFromString($x) }
@@ -90,6 +95,9 @@ function New-Texte($t, $couleur, $taille = 14, $haut = 21) {
   $b.Text = $t; $b.TextWrapping = "Wrap"; $b.FontSize = $taille; $b.LineHeight = $haut; $b.Foreground = Get-Couleur $couleur
   $b
 }
+
+# Le seul champ : des chiffres, rien d'autre, qu'ils soient frappes ou colles.
+$el.champ.Add_TextChanged({ $t = $el.champ.Text -replace '[^0-9]', ''; if ($t -ne $el.champ.Text) { $el.champ.Text = $t; $el.champ.CaretIndex = $t.Length } })
 
 # Le lien entre HUD et GitHub dit l'etat : trois points au repos, qui s'allument l'un apres l'autre pendant un travail,
 # puis une coche, une croix ou un point d'exclamation.
@@ -130,6 +138,21 @@ function Set-Defile($liste) {
   $el.defileListe.ScrollToTop()
 }
 
+# Le numero ecrit et le chemin du fichier choisi, rien d'autre : le programme lit le fichier lui-meme. Sans numero,
+# aucun fichier n'est demande, et le programme dit ce qui manque.
+function Send-Fichier($s) {
+  $numero = $el.champ.Text; $chemin = ""
+  if ($numero) {
+    $dialogue = New-Object Microsoft.Win32.OpenFileDialog
+    $dialogue.Title = "Choisis le fichier .pem de ton app"
+    $dialogue.Filter = "Fichier .pem|*.pem"
+    if (-not $dialogue.ShowDialog($w)) { return }
+    $chemin = $dialogue.FileName
+  }
+  $paquet = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress @{ id = $numero; chemin = $chemin })))
+  [Console]::Out.WriteLine("clic " + $s.Tag + " " + $paquet); [Console]::Out.Flush()
+}
+
 $script:courant = $null
 function Show-Ecran($e) {
   $script:courant = $e
@@ -150,6 +173,8 @@ function Show-Ecran($e) {
     [void]$el.etapes.Children.Add($l)
   }
   Set-Visible $el.etapes ($k -gt 0)
+  Set-Visible $el.cadreChamp ([bool]$e.champ)
+  $el.libelle.Text = [string]$e.champ.libelle; $el.champ.Text = [string]$e.champ.valeur
   $el.garde.Text = [string]$e.garde; Set-Visible $el.cadreGarde ([bool]$e.garde)
   $el.faits.Children.Clear(); $el.faits.RowDefinitions.Clear(); $el.faits.ColumnDefinitions.Clear()
   foreach ($l in "Auto", "*") { $d = New-Object Windows.Controls.ColumnDefinition; $d.Width = (New-Object Windows.GridLengthConverter).ConvertFromString($l); $el.faits.ColumnDefinitions.Add($d) }
@@ -175,6 +200,7 @@ function Show-Ecran($e) {
     if ($q.principal) { $b.Background = Get-Couleur $c.encre; $b.BorderBrush = $b.Background; $b.Foreground = Get-Couleur $c.surEncre; $b.FontWeight = "SemiBold" }
     # La liste s'ouvre ici : ce clic ne repart pas, il ne dit rien de l'accord.
     if ($q.id -eq "voir") { $b.Add_Click({ $e = $script:courant; $e | Add-Member -Force listeOuverte (-not $e.listeOuverte); Show-Ecran $e; if ($e.listeOuverte -and $el.defile.VerticalScrollBarVisibility -eq "Auto") { $w.UpdateLayout(); $el.cadreListe.BringIntoView() } }) }
+    elseif ($q.saisie) { $b.Add_Click({ param($s, $ev) Send-Fichier $s }) }
     else { $b.Add_Click({ param($s, $ev) [Console]::Out.WriteLine("clic " + $s.Tag); [Console]::Out.Flush() }) }
     if ($q.id -eq "voir") { $b.Background = "Transparent"; $b.BorderBrush = "Transparent"; $b.Foreground = Get-Couleur $c.doux; $b.Margin = "-10,0,0,0"; $b.Padding = "10,0"; [void]$el.gauche.Children.Add($b) }
     else { [void]$el.boutons.Children.Insert(0, $b) }

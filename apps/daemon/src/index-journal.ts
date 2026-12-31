@@ -4,6 +4,7 @@
 //   - les gestes d'écriture et les publications d'artefact, sans le contenu des fichiers.
 // Elles se refont depuis le journal, qui n'est jamais modifié ici. Un repère par session dit jusqu'où le journal est
 // relu : il n'avance qu'avec ce qu'il couvre, dans la même transaction. Un arrêt brutal reprend donc au bon endroit.
+import { sansMarquesCollage } from "../../../packages/protocol/src/collages.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { LINK, published } from "./pages.ts";
 import { fold, searchSegments, type Hit, type Segment } from "./search.ts";
@@ -91,7 +92,7 @@ export class IndexJournal {
       if (COUPURES.has(r.type)) {
         if (cours) paroles.push(cours);
         cours = null;
-        if (r.type === "user_message") paroles.push({ sessionId: id, seq, role: "user", text: texte(r.payload) });
+        if (r.type === "user_message") paroles.push({ sessionId: id, seq, role: "user", text: sansMarquesCollage(texte(r.payload)) });
       }
       if (GESTES.has(r.type)) gestes.push({ id, seq, ts: Number(r.ts), type: commeGeste(r.type), payload: r.payload });
       if (!cours) repere = seq;

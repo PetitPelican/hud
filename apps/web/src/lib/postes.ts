@@ -2,6 +2,7 @@
 // le lien avec chaque poste est dans postes-magasin.ts.
 import type { EtatReseau } from "../../../../packages/protocol/src/reseau.ts";
 import type { Project, Section, ServerMessage, SessionSummary } from "../../../../packages/protocol/src/index.ts";
+import { coupureDeMaj, DIT_MAJ } from "./maj.ts";
 import { direPoste, pointPoste, type CausePoste, type EtatPoste } from "./poste.ts";
 
 /** La clé d'un poste : son identifiant, ou vide pour celui-ci. */
@@ -39,7 +40,10 @@ export function duree(depuis: number, maintenant: number): string {
 }
 
 /** Le titre de la carte d'un poste qui ne s'ouvre pas : « ne répond plus » seulement quand c'est bien ça. */
-export const titrePanne = (cause: CausePoste, nom: string, detail = ""): string => (cause === "injoignable" || cause === "autre" || cause === "hors-ligne" ? `${nom} ne répond plus` : direPoste(cause, nom, detail).titre);
+export const titrePanne = (cause: CausePoste, nom: string, detail = "", maj = false): string => {
+  if (maj && coupureDeMaj(cause)) return DIT_MAJ;
+  return cause === "injoignable" || cause === "autre" || cause === "hors-ligne" ? `${nom} ne répond plus` : direPoste(cause, nom, detail).titre;
+};
 
 /** Ce qu'on dit d'un poste distant : il répond, il s'ouvre, il se tait, son réseau privé est éteint, ou pas encore demandé. */
 export type LienPoste = "relie" | "ouverture" | "muet" | "eteint" | "inconnu";

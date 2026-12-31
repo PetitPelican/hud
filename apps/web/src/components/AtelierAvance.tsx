@@ -7,7 +7,6 @@ import { HOOK_KIND_VISUAL } from "../lib/harnaisVisuals.ts";
 import { ageLisible, dateMesure, lignesSante } from "../lib/sante.ts";
 import { useStore } from "../lib/store.ts";
 import { DISCRET } from "./AtelierBase.tsx";
-import { MonitoringTab } from "./MonitoringTab.tsx";
 import { Select } from "./Select.tsx";
 import { AutorisationsActives } from "./Sheets.tsx";
 
@@ -285,17 +284,9 @@ export function GestesRepetes() {
 /** Le détail des vérifications, puis la mesure agent par agent. */
 export function Mesures() {
   const harnais = useStore((s) => s.harnais);
-  const monitoring = useStore((s) => s.monitoring);
-  const loadMonitoring = useStore((s) => s.loadMonitoring);
   const sante = useStore((s) => s.sante);
   const loadSante = useStore((s) => s.loadSante);
   const [santeBusy, setSanteBusy] = useState(false);
-  const [maintenant, setMaintenant] = useState(() => Date.now());
-  useEffect(() => {
-    void loadMonitoring();
-    const t = setInterval(() => setMaintenant(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [loadMonitoring]);
   const releverSante = async () => {
     setSanteBusy(true);
     await loadSante();
@@ -320,7 +311,6 @@ export function Mesures() {
           </div>
         ))}
       </dl>
-      <MonitoringTab rep={monitoring} recharger={async () => void (await loadMonitoring())} maintenant={maintenant} />
       <div className="space-y-2.5">
         <div className="rounded-xl border border-line bg-raised px-3 py-[9px]">
           <div className="flex flex-wrap items-center justify-between gap-2">

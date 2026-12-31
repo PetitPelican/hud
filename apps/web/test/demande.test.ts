@@ -1,7 +1,8 @@
 // La demande d'autorisation : ce qu'on lit avant de dire oui.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { lignesCommande, lignesDiff, outilMcp, porteeToujours, programme, quiDemande, rangerChoix, sorteDe, titreDemande } from "../src/lib/demande.ts";
+import { annonceSuivantes, lignesCommande, lignesDiff, outilMcp, porteeToujours, programme, quiDemande, rangerChoix, sorteDe, titreDemande } from "../src/lib/demande.ts";
 import type { Permission } from "../src/lib/timeline.ts";
 
 const OUI = { optionId: "allow-once", name: "Yes", kind: "allow_once" as const };
@@ -71,4 +72,12 @@ test("un outil branché : son nom et son service, jamais l'adresse technique", (
   assert.equal(outilMcp("npm test"), null);
   assert.equal(titreDemande(p({ kind: "other", title: "mcp__suivi__creer_tache", detail: undefined })), "Utiliser creer_tache");
   assert.equal(porteeToujours(toujours("Yes, and don't ask again for mcp__suivi__creer_tache commands"), "other"), "creer_tache dans ce projet");
+});
+
+test("une carte à la fois : ce qui attend derrière est annoncé, sur un accord comme sur un plan", () => {
+  assert.equal(annonceSuivantes(0), null);
+  assert.equal(annonceSuivantes(1), "puis 1 autre");
+  assert.equal(annonceSuivantes(2), "puis 2 autres");
+  const carte = readFileSync(new URL("../src/components/Demande.tsx", import.meta.url), "utf8");
+  for (const nom of ["PlanCarte", "AccordCarte"]) assert.match(carte, new RegExp(`<${nom} [^\\n]*suivantes=\\{suivantes\\}`), `${nom} reçoit le nombre de demandes derrière elle`);
 });

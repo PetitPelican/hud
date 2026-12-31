@@ -601,3 +601,23 @@ test("un avertissement en route laisse le tour en cours : ni arrêt, ni « Le to
   assert.deepEqual([tl.running, (tl.items.at(-1) as any).enCours], [true, true]);
   assert.equal(decoupeErreur("Conversation neuve", true).suite, "");
 });
+
+/** Une liste laissée à moitié cochée restait au-dessus de la saisie des jours après la fin du travail. */
+test("la liste de tâches inachevée s'en va quand un tour entier se termine sans y toucher", () => {
+  const liste = (status: string) => ev("plan", { entries: [{ title: "Lancer les essais", status: "completed" }, { title: "Demander la fusion", status }] });
+  const fin = (stopReason: string) => ev("turn_complete", { stopReason, durationMs: 1 });
+  // Le tour qui l'a écrite la laisse : c'est là que l'agent s'est arrêté.
+  let tl = reduceAll([ev("user_message", { text: "fusionne" }), liste("pending"), fin("end_turn")]);
+  assert.equal(tl.plan?.length, 2);
+  // Un tour coupé, ou l'arrêt du service, ne dit rien de l'avancée du travail.
+  for (const raison of ["cancelled", "cancelled_unsent", "service_stopped"]) tl = reduceAll([ev("user_message", { text: "attends" }), fin(raison)], tl);
+  assert.equal(tl.plan?.length, 2);
+  // Pendant le tour suivant elle reste lisible ; il finit sans elle : elle s'en va.
+  tl = reduce(tl, ev("user_message", { text: "c'est fait ?" }));
+  assert.equal(tl.plan?.length, 2);
+  tl = reduce(tl, fin("end_turn"));
+  assert.equal(tl.plan, null);
+  // L'agent la reprend : elle revient, et reste tant que ses tours la tiennent à jour.
+  tl = reduceAll([ev("user_message", { text: "continue" }), liste("in_progress"), fin("end_turn"), ev("user_message", { text: "encore" }), liste("completed"), fin("end_turn")], tl);
+  assert.equal(tl.plan?.[1]?.status, "completed");
+});

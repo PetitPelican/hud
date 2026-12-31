@@ -1,4 +1,4 @@
-// Ce qui travaille à côté du fil : la rubrique « En parallèle » de la barre, le détail d'un sous-agent ou d'une
+// Ce qui travaille à côté du fil : la rubrique « Process en cours » de la barre, le détail d'un sous-agent ou d'une
 // commande, et la ligne au-dessus de la saisie quand la barre est fermée (forme de Designer, 29/12/2026).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
@@ -100,13 +100,17 @@ export function EnParallele({ tl, cwd }: { tl: Timeline; cwd: string }) {
       )}
     </LigneBarre>
   );
-  // Au travail et en échec devant ; les finis se replient, sauf s'il n'y a plus qu'eux.
-  const montre = finisVus || !devant.length;
+  // Ce qui tourne et les échecs devant ; le terminé reste replié, pour relire un résultat.
   return (
-    <Rubrique titre="En parallèle" cote={auTravail > 0 && <Compte>{auTravail} au travail</Compte>}>
+    <Rubrique titre="Process en cours" cote={auTravail > 0 && <Compte>{auTravail} en cours</Compte>}>
       <Carte>
         {devant.map(ligne)}
-        {montre ? finis.map(ligne) : finis.length > 0 && <VoirPlus onClick={() => setFinisVus(true)}>Voir {finis.length > 1 ? `les ${finis.length} finis` : "celui qui a fini"}</VoirPlus>}
+        {finis.length > 0 && (
+          <VoirPlus onClick={() => setFinisVus(!finisVus)}>
+            {finisVus ? "Masquer les terminés" : finis.length > 1 ? `Voir les ${finis.length} terminés` : "Voir celui qui est terminé"}
+          </VoirPlus>
+        )}
+        {finisVus && finis.map(ligne)}
       </Carte>
     </Rubrique>
   );
@@ -256,7 +260,7 @@ export function LigneSaisie({ agents, commandes, cwd }: Pick<Timeline, "agents" 
       <span className="text-muted">
         <Arc />
       </span>
-      <b className="max-w-[60%] min-w-0 shrink-0 truncate font-medium">{seul ? seul.nom : `${actifs.length} en parallèle`}</b>
+      <b className="max-w-[60%] min-w-0 shrink-0 truncate font-medium">{seul ? seul.nom : `${actifs.length} process en cours`}</b>
       <span className={`min-w-0 flex-1 truncate ${seul?.ton === "accent" ? "text-accent-text" : "text-muted"}`}>{seul ? seul.dit : actifs.map((x) => x.nom).join(", ")}</span>
       {seul && <span className="shrink-0 text-xs text-muted tabular-nums">{dureeCourte(now - seul.debut)}</span>}
       <Trait d={D.droite} taille={12} className="text-muted" />

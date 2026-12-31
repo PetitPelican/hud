@@ -75,3 +75,14 @@ test("un agent qui sait reprendre sans redire reprend ainsi, si longue que soit 
   assert.deepEqual(textes(id, "error"), []);
   assert.ok(!textes(id, "assistant_text_delta").some((t) => t.includes("REJEU")));
 });
+
+// Le 31/12, deux agents en Opus se sont affichés en Haiku sans que personne n'y touche : le modèle de leurs anciens sous-agents.
+for (const cas of ["fille passée", "fille passée, dite sous l'agent"])
+  test(`${cas} : le modèle d'un sous-agent d'avant la reprise ne devient pas celui de l'agent`, async () => {
+    const { id } = await endormie({ FAKE_LOAD_ANY: "1", FAKE_RESUME: "1", FAKE_CONFIG: "1" });
+    await mgr.prompt(id, cas);
+    await jusqua(() => fil(id).some((e) => e.type === "turn_complete"), "la fin du tour");
+    const row = store.getSession(id)!;
+    assert.equal(row.model, "petit");
+    assert.ok(row.options.some((o) => o.id === "effort"), "ses autres réglages restent");
+  });

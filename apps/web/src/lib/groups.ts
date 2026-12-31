@@ -350,12 +350,12 @@ export function sessionDot(s: Pick<SessionSummary, "status" | "compactage" | "so
 }
 
 /** Le signe devant le nom d'un agent : un seul à la fois. Ce qui tourne en fond ne se montre que si rien d'autre n'est à dire. */
-export type Signe = Exclude<SessionDot, null> | "task" | "serve" | null;
+export type Signe = Exclude<SessionDot, null> | "task" | null;
 export function signeAgent(s: Pick<SessionSummary, "status" | "tasks" | "compactage" | "sousAgents">, fresh: boolean): Signe {
   const etat = sessionDot(s, fresh);
   if (etat) return etat;
-  if (!s.tasks?.length) return null;
-  return s.tasks.some((t) => t.kind !== "serve") ? "task" : "serve";
+  // Une page servie seule ne se signale pas : l'agent est au repos.
+  return s.tasks?.some((t) => t.kind !== "serve") ? "task" : null;
 }
 
 /** La largeur de la liste des sessions : 288 px d'emblée, entre 268 et 560 ; une valeur illisible revient au défaut. */

@@ -1,7 +1,7 @@
 // Les réglages sous la saisie : modèle, effort et mode, chacun son menu, en français.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels, toggle } from "../src/lib/reglages.ts";
+import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels, toggle, modesDuMenu } from "../src/lib/reglages.ts";
 
 // Ce que l'adaptateur de Claude annonce (relevé sur une vraie session).
 const MODELS = [
@@ -83,4 +83,15 @@ test("les chiffres du menu des modèles : comme l'app Claude, le modèle coché 
   // Au-delà de 9, plus de chiffre.
   const many = Array.from({ length: 12 }, (_, i) => ({ id: "m" + i, name: "M" + i }));
   assert.equal(modelKeys(many, null).size, 9);
+});
+
+test("interrupteur éteint, le menu retire le mode dangereux et dit lequel ; allumé ou en cours, il le montre", () => {
+  const modes = [{ id: "default", name: "Manual" }, { id: "bypassPermissions", name: "Bypass" }];
+  const lu = (courant: string, permis: boolean) => {
+    const r = modesDuMenu(modes, courant, permis);
+    return [r.montres.map((m) => m.id), r.masques];
+  };
+  assert.deepEqual(lu("default", false), [["default"], ["Bypass permissions"]]);
+  assert.deepEqual(lu("default", true), [["default", "bypassPermissions"], []]);
+  assert.deepEqual(lu("bypassPermissions", false), [["default", "bypassPermissions"], []]);
 });

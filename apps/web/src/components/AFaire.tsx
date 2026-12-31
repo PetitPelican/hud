@@ -332,7 +332,7 @@ function useLignes(todo: Todo, page: boolean, travaille: boolean) {
         const { timelines, sentAsks, set } = useStore.getState();
         const { sessionId } = courant.current.todo;
         const q = l.s === "attend" && sessionId ? memeQuestion(l.t, (timelines[sessionId]?.asks ?? []).filter((x) => !sentAsks.includes(x.requestId))) : undefined;
-        if (q) return set({ panel: "backlog", backlogVise: q.requestId });
+        if (q) return set({ panel: "rail", backlogVise: q.requestId });
         setOuvert((o) => (o === id ? null : id));
       },
       faire: (g) => {

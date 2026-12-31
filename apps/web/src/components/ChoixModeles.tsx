@@ -45,9 +45,10 @@ export function PointReglages({ session }: { session: SessionSummary }) {
 }
 
 const LIGNE_REGLAGE = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-hover focus-visible:bg-hover focus-visible:outline-none pointer-coarse:min-h-11";
-/** Leurs lignes : un interrupteur pour un marche/arrêt, sinon ses choix. */
+/** Leurs lignes : un interrupteur pour un marche/arrêt, sinon ses choix, repliés sous celui en cours : un paquet peut en apporter dix. */
 export function LignesReglages({ session, dansMenu }: { session: SessionSummary; /** Dans un menu, et non dans le panneau, qui est un dialogue. */ dansMenu?: boolean }) {
   const setOption = useStore((s) => s.setOption);
+  const [deplie, setDeplie] = useState<string | null>(null);
   const ligne = (o: SessionOption) => {
     const t = toggle(o);
     if (t) {
@@ -63,8 +64,12 @@ export function LignesReglages({ session, dansMenu }: { session: SessionSummary;
     }
     return (
       <div key={o.id} role={dansMenu ? "group" : "radiogroup"} aria-label={o.name}>
-        <div className="px-3 pt-2 pb-1 text-meta text-muted">{o.name}</div>
-        {o.choices.map((c) => (
+        <button type="button" role={dansMenu ? "menuitem" : undefined} aria-expanded={deplie === o.id} data-item onClick={() => setDeplie(deplie === o.id ? null : o.id)} className={LIGNE_REGLAGE}>
+          <span className="shrink-0">{o.name}</span>
+          <span className="min-w-0 flex-1 truncate text-right text-muted">{o.choices.find((c) => c.id === o.value)?.name}</span>
+          <Trait d={D.droite} taille={11} className={`text-muted transition-transform motion-reduce:transition-none ${deplie === o.id ? "rotate-90" : ""}`} />
+        </button>
+        {deplie === o.id && o.choices.map((c) => (
           <button key={c.id} type="button" role={dansMenu ? "menuitemradio" : "radio"} aria-checked={c.id === o.value} data-item onClick={() => c.id !== o.value && setOption(o.id, c.id)} className={LIGNE_REGLAGE}>
             <span className="flex-1">{c.name}</span>
             {c.id === o.value && <Trait d={D.ok} trait={2.1} className="text-live" />}
@@ -247,7 +252,7 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
             className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-muted max-md:text-base"
           />
         </label>
-        <div data-groupes className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-1.5 [scrollbar-width:thin]">
+        <div data-groupes className="min-h-28 flex-1 overflow-x-hidden overflow-y-auto p-1.5 [scrollbar-width:thin]">
           {liste.map((g) => {
             const deplie = estOuvert(g);
             return (
@@ -348,7 +353,7 @@ function Panneau({ session, bouton, fermer, pied }: { session: SessionSummary; b
           </div>
         )}
         {autresReglages(session).length > 0 && (
-          <div className="max-h-[30%] shrink-0 overflow-y-auto border-t border-line p-1.5">
+          <div className="min-h-12 overflow-y-auto border-t border-line p-1.5 [scrollbar-width:thin]">
             <LignesReglages session={session} />
           </div>
         )}

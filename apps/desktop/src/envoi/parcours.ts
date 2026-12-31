@@ -3,11 +3,14 @@
 // qu'une fenêtre, où rien ne part sans que l'humain clique « Envoyer » devant ce qui part.
 //
 // Ce module ne connaît ni la fenêtre réelle, ni le réseau, ni le paquet : il s'essaie avec des faux.
-import { type App, AppMorte, adresseGit, type Depot, type Github, type Lien, PAGE_NOUVEAU_DEPOT, pageDepot, pageInstallation, pause } from "./github.ts";
+import { type App, AppMorte, adresseGit, type Depot, type Github, type Lien, PAGE_APPS, PAGE_NOUVEAU_DEPOT, pageDepot, pageInstallation, pause, Refus } from "./github.ts";
 import { raisonDite } from "../../../../packages/protocol/src/index.ts";
 import { type Agent, type Contenu, distantInattendu, horsChoix } from "./depot-local.ts";
 
-export type Bouton = { id: string; texte: string; principal?: boolean };
+/** `saisie` : ce bouton fait choisir un fichier, et la fenêtre rend son chemin avec le numéro écrit dans le champ. */
+export type Bouton = { id: string; texte: string; principal?: boolean; saisie?: true };
+/** Le numéro écrit et le chemin choisi ; jamais le contenu du fichier. */
+export type Saisie = { id: string; chemin: string };
 export type Ecran = {
   titre: string;
   texte?: string[];
@@ -19,6 +22,8 @@ export type Ecran = {
   garde?: string;
   /** La liste de ce qui part, repliée. */
   fichiers?: string[];
+  /** Le seul champ de la fenêtre : un numéro, chiffres seulement. */
+  champ?: { libelle: string; valeur: string };
   boutons?: Bouton[];
   ton?: "neutre" | "ok" | "attention" | "mauvais";
   /** Un travail en cours : les points qui relient HUD à GitHub s'allument. */
@@ -32,6 +37,8 @@ export type Fenetre = {
    * Un clic que personne n'attend est perdu : il ne vaut jamais accord pour l'écran suivant.
    */
   clic: (arret?: AbortSignal) => Promise<string>;
+  /** Ce que le dernier clic a rapporté, pour un bouton `saisie`. */
+  saisie: () => Saisie | null;
   /** Levé quand l'humain ferme la fenêtre. */
   signal: AbortSignal;
   /** Laisse la fenêtre ouverte jusqu'à ce que l'humain la ferme. */
@@ -60,6 +67,10 @@ export type Deps = {
   ouvrir: (url: string) => void;
   lireReglage: () => Promise<Reglage>;
   ecrireReglage: (r: Reglage) => Promise<void>;
+  /** La clé que porte le fichier choisi, ou `null`. */
+  lireFichierCle: (chemin: string) => string | null;
+  /** Efface ce fichier s'il porte bien cette clé ; `false` : il est resté. */
+  effacerFichierCle: (chemin: string, cle: string) => boolean;
   tracer: (t: Omit<Trace, "quand">) => void;
   /** Pourquoi le paquet de ce poste ne peut pas faire cet envoi, ou `null`. */
   paquetRefuse: () => string | null;
@@ -134,6 +145,8 @@ export async function parcours(d: Deps): Promise<void> {
   let depot: Depot | null = null;
   let contenu: Contenu | null = null;
   let fin: { etat: Trace["etat"]; raison: string | null } = { etat: "abandonne", raison: null };
+  /** Le fichier de clé que HUD n'a pas pu mettre à l'abri : une clé valable reste sur le disque, il faut le dire. */
+  let pemReste: string | null = null;
   let page: string | null = null;
   let parti = false;
   /** Rien n'a pu arriver chez GitHub : on s'est arrêté avant la poussée. */
@@ -173,14 +186,32 @@ export async function parcours(d: Deps): Promise<void> {
 
     let lien: Extract<Lien, { ok: true }> | null = null;
     let ancienne = app ? null : reglage.app;
+    // Le numéro déjà connu préremplit le champ, même quand sa clé ne vaut plus rien.
+    const numero = reglage.app?.id;
     while (!lien) {
       try {
         if (!app || !cle) {
-          const cree = await creer(d, choix, contenu, ancienne);
-          ({ app, cle } = cree);
+          const relie = await relier(d, choix, contenu, ancienne, numero);
+          ({ app, cle } = relie);
           depot = null;
+          // La clé est chiffrée sur le poste AVANT que son fichier soit effacé.
+          pemReste = relie.fichier;
           await d.ecrireReglage({ app, cle, depot: null });
-          lien = await choisirDepot(d, app, cle, refuse, true);
+          pemReste = null;
+          if (relie.fichier === null) lien = await choisirDepot(d, app, cle, refuse, true);
+          else {
+            if (!d.effacerFichierCle(relie.fichier, cle))
+              await choix({
+                titre: "Efface le fichier de la clé",
+                texte: ["HUD a gardé la clé, mais n'a pas pu effacer son fichier. Efface-le toi-même : qui l'a peut entrer dans ton dépôt."],
+                faits: [["Fichier", relie.fichier]],
+                boutons: [{ id: "suite", texte: "Continuer", principal: true }, ANNULER],
+                ton: "attention",
+              });
+            f.montrer({ titre: "Vérification du dépôt", faits: faits(), occupe: true });
+            const l = await gh.lien(app, cle, refuse);
+            lien = l.ok ? l : await choisirDepot(d, app, cle, refuse, false);
+          }
         } else {
           f.montrer({ titre: "Vérification du dépôt", faits: faits(), occupe: true });
           const l = await gh.lien(app, cle);
@@ -280,7 +311,8 @@ export async function parcours(d: Deps): Promise<void> {
   const e = ecranFinal(fin, depot);
   const montre: Ecran = {
     ...e,
-    faits: fin.etat === "ok" && contenu ? contient(contenu, "Ce qui est parti") : [...(depot ? ([["Dépôt", depot.full_name]] as [string, string][]) : []), ...(app ? ([["Compte", app.owner]] as [string, string][]) : [])],
+    faits: fin.etat === "ok" && contenu ? contient(contenu, "Ce qui est parti") : [...(depot ? ([["Dépôt", depot.full_name]] as [string, string][]) : []), ...(app ? ([["Compte", app.owner]] as [string, string][]) : []), ...(pemReste ? ([["Fichier de clé", pemReste]] as [string, string][]) : [])],
+    ...(pemReste ? { garde: "HUD n'a pas pu garder la clé : son fichier est resté sur ce PC. Recommence avec lui, ou efface-le." } : {}),
     ...(revoque === false
       ? { garde: "GitHub n'a pas confirmé la fin de l'accès. Il s'éteint seul dans l'heure.", ton: "attention" as const }
       : { texte: [...(e.texte ?? []), ...(revoque ? ["L'accès est retiré."] : [])] }),
@@ -317,16 +349,63 @@ export function ecranFinal(fin: { etat: Trace["etat"]; raison: string | null }, 
   }
 }
 
-/** Une app neuve sur le compte de l'humain, par une page déjà remplie : un seul clic sur GitHub. */
-async function creer(d: Deps, choix: (e: Ecran) => Promise<string>, contenu: Contenu | null, ancienne: App | null): Promise<{ app: App; cle: string }> {
-  await choix({
+/** L'app et sa clé ; `fichier` : d'où la clé vient, à effacer une fois gardée. */
+type Relie = { app: App; cle: string; fichier: string | null };
+
+/** Le premier écran : une app neuve, ou celle que l'humain a déjà. */
+async function relier(d: Deps, choix: (e: Ecran) => Promise<string>, contenu: Contenu | null, ancienne: App | null, numero: number | undefined): Promise<Relie> {
+  const id = await choix({
     titre: "Relie HUD à GitHub",
-    texte: ["À faire une seule fois, avec ton compte personnel.", ...(ancienne ? [`Ton ancienne app « ${ancienne.slug} » ne servira plus : tu pourras la supprimer sur GitHub.`] : [])],
+    texte: ["À faire une seule fois, avec ton compte personnel.", ...(ancienne ? [`Si tu en crées une neuve, ton ancienne app « ${ancienne.slug} » ne servira plus : tu pourras la supprimer sur GitHub.`] : [])],
     etapes: ["Clique « Create GitHub App » : la page est déjà remplie.", "Choisis le dépôt privé de la sauvegarde."],
-    ...(contenu ? { faits: contient(contenu, "Ce qui partira"), fichiers: contenu.fichiers } : {}),
+    // La liste des fichiers n'a pas sa place à côté de trois boutons : elle se lit avant l'envoi.
+    ...(contenu ? { faits: contient(contenu, "Ce qui partira") } : {}),
     garde: "La clé de cette app reste sur ce PC. Un programme lancé sous ton compte Windows, agents compris, peut donc lire et écrire ce dépôt sans clic, et une clé copiée marche ailleurs jusqu'à ce que tu la retires. Pour la retirer : sur GitHub, Settings, Developer settings, GitHub Apps, ton app « HUD sauvegarde », puis supprime sa clé.",
-    boutons: [{ id: "creer", texte: "Ouvrir GitHub", principal: true }, ANNULER],
+    boutons: [{ id: "creer", texte: "Ouvrir GitHub", principal: true }, { id: "reprise", texte: "J'ai déjà une app" }, ANNULER],
   });
+  return id === "reprise" ? reprendre(d, numero) : { ...(await creer(d)), fichier: null };
+}
+
+/** L'humain donne l'App ID et une clé neuve ; l'écran reste tant que GitHub n'a pas confirmé l'une par l'autre. */
+async function reprendre(d: Deps, numero: number | undefined): Promise<Relie> {
+  const f = d.fenetre;
+  let valeur = numero ? String(numero) : "";
+  let refus: string | null = null;
+  for (;;) {
+    f.montrer({
+      titre: "Reprends ton app",
+      texte: [refus ?? "HUD a besoin de son numéro et d'une clé neuve."],
+      etapes: ["Clique « Ouvrir mes apps », puis « Edit » sur ton app.", "Note son « App ID », puis « Generate a private key » : un .pem se télécharge."],
+      champ: { libelle: "App ID", valeur },
+      garde: "GitHub ne donne une clé qu'une fois. HUD efface le .pem dès qu'il l'a gardé ; si tu annules, efface-le toi-même.",
+      boutons: [{ id: "cle", texte: "Choisir le fichier", principal: true, saisie: true }, { id: "apps", texte: "Ouvrir mes apps" }, ANNULER],
+      ...(refus ? { ton: "attention" as const } : {}),
+    });
+    // Ouvrir la page ne redessine rien : ce qui est écrit dans le champ reste.
+    let id: string;
+    do {
+      id = await f.clic().catch(() => "annuler");
+      if (id === "annuler") throw new Abandon();
+      if (id === "apps") d.ouvrir(PAGE_APPS);
+    } while (id !== "cle");
+    const s = f.saisie();
+    valeur = s?.id ?? "";
+    const cle = s?.chemin ? d.lireFichierCle(s.chemin) : null;
+    f.montrer({ titre: "Vérification de la clé", occupe: true });
+    try {
+      // Sans numéro, aucun fichier n'a été demandé : c'est le numéro qui manque.
+      const app = await d.github.reprendreApp(Number(valeur), cle ?? "");
+      if (f.signal.aborted) throw new Abandon();
+      return { app, cle: cle!, fichier: s!.chemin };
+    } catch (e) {
+      if (!(e instanceof Refus)) throw e;
+      refus = e.message;
+    }
+  }
+}
+
+/** Une app neuve sur le compte de l'humain, par une page déjà remplie : un seul clic sur GitHub. */
+async function creer(d: Deps): Promise<{ app: App; cle: string }> {
   const montrer = (perimee: boolean) =>
     d.fenetre.montrer({
       titre: perimee ? "La page de GitHub a expiré" : "Relie HUD à GitHub",

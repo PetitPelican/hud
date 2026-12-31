@@ -117,3 +117,38 @@ test("une question mise de côté ne bloque pas l'arrêt ; une question que l'ag
     await s.fin();
   }
 });
+
+// Une installation arrête le service exprès : les écrans le prenaient pour un plantage (« ne répond plus »).
+test("l'arrêt d'une mise à jour s'annonce aux écrans avant de fermer leur fil ; un autre arrêt ou un refus, non", async () => {
+  const s = await serveurAgent(() => {});
+  const ws = new WebSocket(`${s.base.replace("http", "ws")}/ws`, { headers: { authorization: "Bearer " + s.token } } as never);
+  const recus: any[] = [];
+  ws.addEventListener("message", (e) => recus.push(JSON.parse(String(e.data))));
+  const annonces = () => recus.filter((m) => m.type === "arret");
+  const tour = async () => {
+    const avant = recus.filter((m) => m.type === "pong").length;
+    ws.send(JSON.stringify({ type: "ping" }));
+    for (let i = 0; i < 500 && recus.filter((m) => m.type === "pong").length === avant; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(recus.filter((m) => m.type === "pong").length > avant, "le fil répond");
+  };
+  try {
+    await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+    const sess = await s.manager.create({ provider: "claude", cwd: dir });
+    await s.manager.prompt(sess.id, "lent");
+    await s.until((e) => e.type === "assistant_text_delta");
+    assert.equal((await s.stop({ siRepos: true, maj: true })).status, 409);
+    await tour();
+    assert.deepEqual(annonces(), [], "refusé : rien ne s'arrête, rien ne s'annonce");
+    s.manager.cancel(sess.id);
+    await s.until((e) => e.type === "turn_complete");
+    assert.equal((await s.stop()).status, 200);
+    await tour();
+    assert.deepEqual(annonces(), [], "« Arrêter HUD » n'est pas une mise à jour");
+    assert.equal((await s.stop({ siRepos: true, maj: true })).status, 200);
+    await tour();
+    assert.deepEqual(annonces(), [{ type: "arret", motif: "maj" }]);
+  } finally {
+    ws.close();
+    await s.fin();
+  }
+});

@@ -25,7 +25,7 @@ export type MenuItem = {
   submenu?: MenuItem[];
   /** Dans un sous-menu : le choix en place, coché. */
   coche?: boolean;
-  /** Dans un sous-menu : un trait sous la ligne. */
+  /** Un trait sous la ligne (dans un sous-menu), ou au-dessus d'elle (dans le menu) : elle se détache du reste. */
   separe?: boolean;
   /** Une phrase au pied du sous-menu. */
   pied?: string;
@@ -177,9 +177,10 @@ function Sous({ it, label, creating, setCreating, draft, setDraft, finir }: { it
 
 /**
  * Le menu s'ouvre en position fixe, sous le bouton (au-dessus s'il manque de
- * place en bas) : la liste défilante qui le porte ne le coupe pas. `bouton` : un autre dessin que les trois points.
+ * place en bas) : la liste défilante qui le porte ne le coupe pas. `bouton` : un autre dessin que les trois points ;
+ * `aGauche` : aligné sur le bord gauche du bouton, pour un bouton à gauche de son panneau.
  */
-export function MoreMenu({ items, label, className = "", bouton }: { items: MenuItem[]; label: string; className?: string; bouton?: ReactNode }) {
+export function MoreMenu({ items, label, className = "", bouton, aGauche = false }: { items: MenuItem[]; label: string; className?: string; bouton?: ReactNode; aGauche?: boolean }) {
   const [at, setAt] = useState(false);
   const [armed, setArmed] = useState<number | null>(null);
   const [subOpen, setSubOpen] = useState<number | null>(null);
@@ -203,7 +204,10 @@ export function MoreMenu({ items, label, className = "", bouton }: { items: Menu
   };
   // Posé d'après sa vraie taille ; « Supprimer pour de bon ? » l'élargit, il se repose.
   useLayoutEffect(() => {
-    if (at && list.current && btn.current) poser(list.current, placeMenu(boite(btn.current), taille(list.current), fenetre()));
+    if (!at || !list.current || !btn.current) return;
+    const [b, t, f] = [boite(btn.current), taille(list.current), fenetre()];
+    const p = placeMenu(b, t, f);
+    poser(list.current, aGauche ? { ...p, left: Math.max(AIR, Math.min(b.left, f.w - AIR - t.w)) } : p);
   }, [at, armed, items.length]);
   useEffect(() => {
     if (!at) return;
@@ -286,6 +290,7 @@ export function MoreMenu({ items, label, className = "", bouton }: { items: Menu
                   }
                 }}
               >
+                {it.separe && i > 0 && <div className="mx-2 my-1 border-t border-line/70" />}
                 <button
                   ref={ouvert ? ouvreuse : undefined}
                   {...it.aide}

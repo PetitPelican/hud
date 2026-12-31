@@ -52,6 +52,7 @@ const manager = new SessionManager(store, {
   worktreesDir: join(config.dataDir, "worktrees"),
   chatsDir: join(config.dataDir, "conversations"),
   opencodeDir: join(config.dataDir, "opencode"),
+  opencodeEnv: process.env,
   filesDir: join(config.dataDir, "files"),
   handoffDir: join(config.dataDir, "handoffs"),
   liveFile: join(config.dataDir, "live.json"),

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { direPoste, PUBLIER } from "../lib/poste.ts";
 import { usePick, useStore } from "../lib/store.ts";
+import { coupureDeMaj, DIT_MAJ, useEnMaj } from "../lib/maj.ts";
 import { adressePrivee, lireReseau, passerParReseau, useReseau } from "../lib/reseauPrive.ts";
 import { OuverturePoste, PosteReseau } from "./PosteReseau.tsx";
 
@@ -44,6 +45,7 @@ export function PosteDistant() {
   const hote = remoteHosts.find((h) => h.id === activeHostId);
   const nom = hote?.name ?? "Le poste distant";
   const reseau = useReseau((s) => s.etat);
+  const maj = useEnMaj(activeHostId);
   const [jeton, setJeton] = useState("");
   const [refuse, setRefuse] = useState(false);
   const [occupe, setOccupe] = useState(false);
@@ -101,7 +103,7 @@ export function PosteDistant() {
   const horsReglage = poste.cause === "injoignable" && hote !== undefined && !hote.reseauPrive && adressePrivee(hote.url) && reseau?.plateforme === "windows" && reseau.phase !== "installe";
   const reseauEteint = poste.cause === "reseau-eteint" || horsReglage;
   if (reseauEteint) return <PosteReseau nom={nom} avant={horsReglage ? () => passerParReseau(activeHostId, true) : undefined} rouvert={rouvert} />;
-  const { titre, texte } = direPoste(poste.cause, nom, poste.detail);
+  const { titre, texte } = maj && coupureDeMaj(poste.cause) ? { titre: DIT_MAJ, texte: "" } : direPoste(poste.cause, nom, poste.detail);
   const connecter = async (e: FormEvent) => {
     e.preventDefault();
     if (!jeton.trim() || occupe) return;
@@ -120,7 +122,7 @@ export function PosteDistant() {
       </svg>
       <h1 className="mt-4 text-[17px] leading-6 font-semibold [overflow-wrap:anywhere] max-md:text-xl">{titre}</h1>
       <p className="mt-1.5 text-sm leading-[21px] text-muted [overflow-wrap:anywhere] max-md:text-base max-md:leading-6">{poste.cause === "non-publie" ? texte.replace(PUBLIER, "").trimEnd() : texte}</p>
-      {poste.cause === "non-publie" && <code className="mt-3 block rounded-[10px] border border-line bg-raised px-3 py-2 font-mono text-[13px] [overflow-wrap:anywhere] select-all">{PUBLIER}</code>}
+      {poste.cause === "non-publie" && !maj && <code className="mt-3 block rounded-[10px] border border-line bg-raised px-3 py-2 font-mono text-[13px] [overflow-wrap:anywhere] select-all">{PUBLIER}</code>}
       {poste.cause === "jeton" ? (
         <form onSubmit={(e) => void connecter(e)}>
           <input

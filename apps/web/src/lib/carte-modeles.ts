@@ -189,6 +189,25 @@ export function courbes(
     ], sien);
     if (!m.etiquette) muets.push(m.nom);
   }
+  // Les meilleurs : du moins cher (ou du plus rapide) au plus doué, chaque point qui monte plus haut que les précédents.
+  let sommet = -Infinity;
+  const front =
+    modeles.length < 3
+      ? []
+      : [...mesurees]
+          .sort((a, b) => (log ? valeur(a)! - valeur(b)! : valeur(b)! - valeur(a)!) || b.aaIndex! - a.aaIndex!)
+          .filter((e) => {
+            if (e.aaIndex! <= sommet) return false;
+            sommet = e.aaIndex!;
+            return true;
+          })
+          .map((e) => ({ e, x: X(valeur(e)!), y: Y(e.aaIndex!) }));
+  // Un seul point ne fait pas un pointillé.
+  if (front.length === 1) front.length = 0;
+  // Un nom d'effort ne se pose sur aucun trait (épaisseur comprise), pointillé des meilleurs inclus.
+  const tous = [...traits.flat(), ...front.slice(1).map((p, i): Segment => [front[i]!.x, front[i]!.y, p.x, p.y])];
+  const points = modeles.flatMap((m) => m.points);
+  const ecart = (p: Pose, [x, y, w, h]: Boite) => Math.hypot(p.x - entre(p.x, x, x + w), p.y - entre(p.y, y, y + h));
   if (modeles.length <= (etroit ? PEU.etroit : PEU.large))
     for (const m of modeles)
       for (const p of m.points) {
@@ -196,7 +215,11 @@ export function courbes(
         const texte = nomEffort(p.e.effort);
         const w = texte.length * 6.2;
         // Les courbes montent : au-dessus à gauche ou en dessous à droite d'abord, pour ne pas croiser le trait.
-        const pose = poser(w, [[p.x - w - 5, p.y - 20], [p.x + 6, p.y + 7], [p.x - w / 2, p.y + 11], [p.x - w / 2, p.y - 25], [p.x - w - 11, p.y - 7], [p.x + 11, p.y - 7]]);
+        const hors = ([x, y, l, h]: Boite) => !tous.some((t) => traverse(t, [x - 1, y - 1, l + 2, h + 2]));
+        const pose =
+          poser(w, [[p.x - w - 5, p.y - 20], [p.x + 6, p.y + 7], [p.x - w / 2, p.y + 11], [p.x - w / 2, p.y - 25], [p.x - w - 11, p.y - 7], [p.x + 11, p.y - 7]], hors) ??
+          // Un cran plus loin, des deux mêmes côtés, tant que le nom reste plus près de son point que de tout autre.
+          poser(w, [[p.x - w - 14, p.y - 26], [p.x + 14, p.y + 12], [p.x - w - 22, p.y - 18], [p.x + 22, p.y + 4]], (b) => hors(b) && points.every((q) => ecart(p, b) <= ecart(q, b)));
         p.effort = pose && { ...pose, texte };
       }
   const lignes = Array.from({ length: (y1 - y0) / 10 + 1 }, (_, i) => y0 + i * 10).map((v) => ({ v, y: Y(v) }));
@@ -211,18 +234,5 @@ export function courbes(
   const zone = { x: log ? gauche : cx, y: haut, width: log ? cx - gauche : droite - cx, height: cy - haut };
   const coin = zone.width > 1 && zone.height > 1 ? zone : null;
 
-  // Les meilleurs : du moins cher (ou du plus rapide) au plus doué, chaque point qui monte plus haut que les précédents.
-  let sommet = -Infinity;
-  const front =
-    modeles.length < 3
-      ? []
-      : [...mesurees]
-          .sort((a, b) => (log ? valeur(a)! - valeur(b)! : valeur(b)! - valeur(a)!) || b.aaIndex! - a.aaIndex!)
-          .filter((e) => {
-            if (e.aaIndex! <= sommet) return false;
-            sommet = e.aaIndex!;
-            return true;
-          })
-          .map((e) => ({ e, x: X(valeur(e)!), y: Y(e.aaIndex!) }));
-  return { W, H, gauche, droite, haut, bas, Y, modeles, lignes, reperes, coin, front: front.length > 1 ? front : [], sans, muets };
+  return { W, H, gauche, droite, haut, bas, Y, modeles, lignes, reperes, coin, front, sans, muets };
 }

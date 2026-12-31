@@ -71,6 +71,7 @@ test("une commande que personne ne suit n'est jamais dite au travail, et ne comp
   assert.equal(rangeParallele(l).auTravail, 2);
   assert.equal(etatDit(l[1]!, 722_000), "Lancée il y a 12 min");
   assert.equal(lignesParallele({ agents: [], commandes: [cmd("c", { state: "failed", code: 1 })] })[0]!.dit, "Échec, code 1");
+  assert.equal(lignesParallele({ agents: [], commandes: [cmd("c", { surveillance: true })] })[0]!.dit, "Surveillance");
   assert.ok(l.every((x) => x.sorte === "agent" || !x.arretable), "un service d'avant ne sait pas l'arrêter");
   const une = (o: object) => lignesParallele({ agents: [], commandes: [cmd("c", { arretable: true, ...o })] })[0]!;
   assert.equal(une({}).arretable, true);
@@ -78,8 +79,8 @@ test("une commande que personne ne suit n'est jamais dite au travail, et ne comp
 });
 
 test("au travail et en échec devant, les finis ensuite, les effacés nulle part", () => {
-  const r = rangeParallele(lignesParallele({ agents: [agent("a", { state: "done" }), agent("b"), agent("c", { state: "failed" }), agent("d", { state: "done", efface: true })], commandes: [] }));
-  assert.deepEqual([r.devant.map((x) => x.id), r.finis.map((x) => x.id)], [["b", "c"], ["a"]]);
+  const r = rangeParallele(lignesParallele({ agents: [agent("a", { state: "done" }), agent("b"), agent("c", { state: "failed" }), agent("d", { state: "done", efface: true })], commandes: [cmd("arretee", { state: "cancelled" }), cmd("perdue", { state: "lost" })] }));
+  assert.deepEqual([r.devant.map((x) => x.id), r.finis.map((x) => x.id).sort()], [["b", "c"], ["a", "arretee", "perdue"]]);
 });
 
 test("le modèle qui répond et l'effort, dans les mots de la saisie ; rien quand on ne les connaît pas", () => {

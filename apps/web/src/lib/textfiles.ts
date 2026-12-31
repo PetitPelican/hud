@@ -1,10 +1,12 @@
 // Fichiers texte/code joints à un message (hors images) : filtrés contre les
 // fichiers de secrets, bornés en taille, puis empaquetés proprement dans le message.
 
+import { emballer } from "./collages.ts";
+
 export const MAX_TEXT_FILES = 4;
 export const MAX_TEXT_BYTES = 200_000;
 
-export type TextDraft = { key: string; name: string; size: number; text: string };
+export type TextDraft = { key: string; name: string; size: number; text: string; /** Un long collage : une brique qu'on ouvre et corrige, pas un fichier. */ colle?: true };
 
 const SECRET_FILE = /(^|[\\/])(\.env(\..+)?|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|credentials\.json|secrets?\.[^\\/]+|[^\\/]+\.(pem|key|p12|pfx|jks))$/i;
 
@@ -22,6 +24,9 @@ export function formatBytes(n: number): string {
   return `${(n / 1024).toFixed(1).replace(".", ",")} Ko`;
 }
 
+/** Un long texte collé, rangé avec les pièces du message. */
+export const collage = (text: string): TextDraft => ({ key: `colle-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: "Texte collé", size: text.length, text, colle: true });
+
 /** Prépare un fichier texte/code choisi par l'humain. Lève en français s'il est refusé. */
 export async function prepareTextFile(file: File, existing: number): Promise<TextDraft> {
   if (existing >= MAX_TEXT_FILES) throw new Error(`${MAX_TEXT_FILES} fichiers texte au plus par message.`);
@@ -33,7 +38,10 @@ export async function prepareTextFile(file: File, existing: number): Promise<Tex
 }
 
 /** Empaquete les fichiers texte joints en tête du message envoyé à l'agent. */
-export function packTextFiles(files: Pick<TextDraft, "name" | "text">[], prompt: string): string {
+export function packTextFiles(tous: Pick<TextDraft, "name" | "text" | "colle">[], prompt: string): string {
+  const files = tous.filter((f) => !f.colle);
+  const colles = tous.filter((f) => f.colle && f.text.trim()).map((f) => f.text);
+  if (colles.length) prompt = emballer(colles, prompt);
   if (!files.length) return prompt;
   const blocks = files.map((f) => `<fichier-joint nom="${f.name.replace(/"/g, "'")}">\n${f.text}\n</fichier-joint>`).join("\n\n");
   return prompt ? `${blocks}\n\n${prompt}` : blocks;

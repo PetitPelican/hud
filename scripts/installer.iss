@@ -142,10 +142,11 @@ begin
   Result := 'HUD ne s''est pas fermé à temps : quitte HUD (menu « Quitter »), puis recommence.';
 end;
 
+// `Maj` : HUD va revenir (mise à jour), ses écrans le disent au lieu d'annoncer une panne.
 // Arrête HUD s'il tourne et qu'il est au repos ; rend la raison de ne pas continuer, vide si la voie est libre.
-function ArreterHud(): String;
+function ArreterHud(Maj: Boolean): String;
 var
-  Port, Base, Jeton, Texte: String;
+  Port, Base, Jeton, Texte, Corps: String;
   Statut, I: Integer;
 begin
   Result := '';
@@ -166,7 +167,8 @@ begin
       Result := PasAuRepos;
       Exit;
     end;
-  if not Appel('POST', Base + '/api/service/stop', Jeton, '{"siRepos":true}', Statut, Texte) then Exit; // parti entre-temps
+  if Maj then Corps := '{"siRepos":true,"maj":true}' else Corps := '{"siRepos":true}';
+  if not Appel('POST', Base + '/api/service/stop', Jeton, Corps, Statut, Texte) then Exit; // parti entre-temps
   if Statut = 409 then
   begin
     Result := PasAuRepos;
@@ -192,7 +194,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := ArreterHud();
+  Result := ArreterHud(True);
 end;
 
 // Désinstaller suit la même règle : sans arrêt, Windows garderait les fichiers tenus et HUD resterait à moitié là.
@@ -201,7 +203,7 @@ function InitializeUninstall(): Boolean;
 var
   Raison: String;
 begin
-  Raison := ArreterHud();
+  Raison := ArreterHud(False);
   Result := Raison = '';
   if not Result then
   begin

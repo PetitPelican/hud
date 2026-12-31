@@ -8,7 +8,8 @@ import { ouvrirPage } from "./AtelierBase.tsx";
 import { basculer } from "./Bascule.tsx";
 import { clicDehors } from "../lib/clic-dehors.ts";
 import { usePick, useStore } from "../lib/store.ts";
-import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, splitModels } from "../lib/reglages.ts";
+import { checkedModel, costly, defaultEffortLabel, effortName, isEffort, isOrchestrator, modeLabel, modelKeys, modesDuMenu, splitModels } from "../lib/reglages.ts";
+import { ModeMasque } from "./ModeMasque.tsx";
 import { ContextPop } from "./ContextPop.tsx";
 import { suivreBouton } from "../lib/suit-bouton.ts";
 import { departAuDessus } from "../lib/place-menu.ts";
@@ -346,12 +347,7 @@ function ModePicker({ session, disabled }: { session: SessionSummary; disabled: 
           <div className="px-3 pt-1.5 pb-1 text-meta font-medium text-muted">
             Permission mode · {NOM[session.provider]}
           </div>
-          {session.modes
-            .filter((m) => {
-              const l = modeLabel(m);
-              return !l.danger || m.id === session.mode || useStore.getState().agentPrefs.allowBypassMode;
-            })
-            .map((m, i) => {
+          {modesDuMenu(session.modes, session.mode, useStore.getState().agentPrefs.allowBypassMode).montres.map((m, i) => {
               const l = modeLabel(m);
               return (
                 <Row key={m.id} checked={m.id === session.mode} n={i + 1} sub={l.description} danger={l.danger} onPick={() => (close(), m.id !== session.mode && setMode(m.id))}>
@@ -359,6 +355,7 @@ function ModePicker({ session, disabled }: { session: SessionSummary; disabled: 
                 </Row>
               );
             })}
+          <ModeMasque noms={modesDuMenu(session.modes, session.mode, useStore.getState().agentPrefs.allowBypassMode).masques} close={close} />
         </>
       )}
     </Pop>
@@ -504,8 +501,8 @@ function UsagePop({ session }: { session: SessionSummary }) {
 /** La ligne des réglages d'une session ouverte, sous la saisie. */
 export function SessionSettings({ session, running, liveUsage = null, compactEnFile = false }: { session: SessionSummary; running: boolean; liveUsage?: Jauge | null; compactEnFile?: boolean }) {
   return (
-    // Sous 400 px, même resserrés : les noms se coupent plutôt que de rejeter le rond du contexte sur un troisième rang.
-    <div data-reglages className="flex min-w-0 flex-wrap items-center justify-end gap-0.5 max-[400px]:group-data-etroit/pied:flex-nowrap">
+    // Même resserrés, s'ils ne tiennent pas : les noms se coupent plutôt que de rejeter les ronds sur un troisième rang.
+    <div data-reglages className="flex min-w-0 flex-wrap items-center justify-end gap-0.5 group-data-etroit/pied:flex-nowrap">
       <ProviderSwitcher session={session} running={running} />
       <ModelPicker session={session} disabled={false} />
       <EffortPicker session={session} disabled={false} />

@@ -49,8 +49,25 @@ export function normalizeHostUrl(raw: string): string {
 export class HostStore {
   private readonly file: string;
 
+  private readonly fichierIci: string;
+
   constructor(dataDir: string) {
     this.file = join(dataDir, "hosts.json");
+    this.fichierIci = join(dataDir, "poste-ici.json");
+  }
+
+  /** Le nom que l'humain donne à ce poste-ci ; `null` : « Local ». */
+  nomIci(): string | null {
+    try {
+      const nom = (JSON.parse(readFileSync(this.fichierIci, "utf8")) as { name?: unknown }).name;
+      return typeof nom === "string" && nom ? nom : null;
+    } catch {
+      return null; // jamais nommé, ou illisible : le nom par défaut
+    }
+  }
+
+  nommerIci(nom: string): void {
+    ecrirePrive(this.fichierIci, JSON.stringify({ name: nom.replace(/\s+/g, " ").trim().slice(0, 60) }) + "\n");
   }
 
   /** Les postes enregistrés. Un fichier qui ne se lit pas est une erreur : le prendre pour vide l'effacerait à l'ajout suivant. */

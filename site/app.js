@@ -52,10 +52,10 @@
     accueil.addEventListener("pointerup", (ev) => { if (ev.pointerType !== "mouse") { rCible = 0; relancer(); } });
   }
 
-  // Les écrans sont composés à 1120 px : sur une colonne plus étroite, on les réduit d'un bloc.
-  const LARGEUR = 1120;
+  // Les écrans sont composés à 1120 px, et à 400 px sur téléphone : sur une colonne plus étroite, on les réduit d'un bloc.
+  const etroit = window.matchMedia("(max-width: 700px)");
   const cadres = [...document.querySelectorAll(".cadre")];
-  const ajuster = () => cadres.forEach((c) => c.style.setProperty("--z", String(Math.min(1, c.clientWidth / LARGEUR))));
+  const ajuster = () => cadres.forEach((c) => c.style.setProperty("--z", String(Math.min(1, c.clientWidth / (etroit.matches ? 400 : 1120)))));
   if ("ResizeObserver" in window) { const ro = new ResizeObserver(ajuster); cadres.forEach((c) => ro.observe(c)); }
   ajuster();
 
@@ -78,7 +78,7 @@
         if (vue) { vue.classList.toggle("on", on); vue.setAttribute("aria-hidden", String(!on)); }
       });
       if (numero) numero.textContent = String(n + 1);
-      if (suivant) suivant.firstChild.textContent = n === btns.length - 1 ? "Créer l'agent" : "Suivant";
+      if (suivant) suivant.firstChild.textContent = n === btns.length - 1 ? "Créer l'équipe" : "Suivant";
     };
     btns.forEach((btn, i) => {
       btn.addEventListener("click", () => montrer(btn));

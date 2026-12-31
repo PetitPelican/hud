@@ -1,5 +1,6 @@
 // Le confort de l'écran : passer d'une session à l'autre au clavier, exporter
 // une conversation, se souvenir du mode choisi dans un dossier. Fonctions pures.
+import { sansMarquesCollage } from "../../../../packages/protocol/src/collages.ts";
 import type { Group } from "./groups.ts";
 import { noticeLabel, toolLabel, type Item, type Timeline } from "./timeline.ts";
 import type { ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
@@ -64,7 +65,7 @@ function block(it: Item, agent: string): string | null {
       const n = it.attachments?.length ?? 0;
       const images = n ? `*(${n} image${n > 1 ? "s" : ""} jointe${n > 1 ? "s" : ""})*` : "";
       const head = it.from ? `## ${it.from.kind === "report" ? "Rapport de" : "Message de"} ${it.from.title}` : it.lost ? "## Toi (jamais parti)" : "## Toi";
-      return [head, it.text, images].filter(Boolean).join("\n\n");
+      return [head, sansMarquesCollage(it.text), images].filter(Boolean).join("\n\n");
     }
     case "assistant":
       return it.text.trim() ? `## ${agent}\n\n${it.text.trim()}` : null;

@@ -281,6 +281,7 @@ export function CreateAgentSheet() {
       const openErr = await openTeamSessions(members, provider, propose?.premier_message);
       setBusy(false);
       if (openErr) setError(openErr);
+      else if (res.gardesManquent) set({ notice: `Équipe « ${name.trim()} » créée et ouverte. ${res.gardesManquent}` });
       return;
     }
     const first = res.createdAgents[0];
@@ -297,7 +298,8 @@ export function CreateAgentSheet() {
       set({ notice: `Agent « ${name.trim()} » créé dans ${res.cwd} et ouvert.` });
     }
     // Ce qui manque à son profil se dit, sans remplacer l'avis de création.
-    if (!openErr && res.profilManque) set({ notice: `Agent « ${name.trim()} » créé et ouvert. ${res.profilManque}` });
+    const manque = [res.gardesManquent, res.profilManque].filter(Boolean).join(" ");
+    if (!openErr && manque) set({ notice: `Agent « ${name.trim()} » créé et ouvert. ${manque}` });
   };
 
   const totalBudgetMax = useMemo(() => toolTypes.reduce((s, t) => s + t.estimatedTokens, 0) || 45000, [toolTypes]);
@@ -355,7 +357,7 @@ export function CreateAgentSheet() {
   };
 
   // Tant que le poste n'est pas lu, on ne dit pas le paquet introuvable.
-  const gardes = gardesDe(provider, !harnais || harnais.version !== null);
+  const gardes = gardesDe(provider, !harnais || harnais.version !== null, harnais ? (harnais.opencode ?? null) : "en_lecture");
   const canNext1 = Boolean(cleanFolderName(name) && effectiveParentDir);
   // « Suivant » gris dit pourquoi.
   const raisonGrise =

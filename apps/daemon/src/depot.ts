@@ -4,12 +4,12 @@ import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { secret } from "./files.ts";
-import { gitDuPoste } from "./programmes.ts";
+import { envGit, gitDuPoste } from "./programmes.ts";
 import { diffNeuf, lireNumstat, parseGitRemoteUrl } from "./git.ts";
 import { discreet, remoteWeb } from "./worktree.ts";
-import type { CommitDetail, Depot, FichierDepot, LigneCommit } from "../../../packages/protocol/src/depot.ts";
+import type { BrancheDepot, CommitDetail, Depot, FichierDepot, LigneCommit, Remise, VueHistorique } from "../../../packages/protocol/src/depot.ts";
 
-type Sortie = { ok: boolean; out: string; err: string };
+type Sortie = { ok: boolean; out: string; err: string; code: number };
 
 /** Un refus dit à l'humain ; `perime` : ce qu'il a vu n'est plus vrai. */
 export class Refus extends Error {
@@ -22,16 +22,17 @@ export class Refus extends Error {
 
 /** Sans les variables qui détourneraient git vers un autre dépôt, et sans jamais attendre une saisie. */
 function environnement(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+  const env: NodeJS.ProcessEnv = { ...envGit(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"]) delete env[k];
   return env;
 }
 
-function git(cwd: string, args: string[], opts: { entree?: string; delai?: number } = {}): Promise<Sortie> {
+export function git(cwd: string, args: string[], opts: { entree?: string; delai?: number } = {}): Promise<Sortie> {
   return new Promise((ok) => {
     const p = execFile(gitDuPoste(), args, { cwd, timeout: opts.delai ?? 30000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: environnement() }, (err, stdout, stderr) => {
       const coupe = (err as { killed?: boolean } | null)?.killed ? "git n'a pas répondu à temps" : "";
-      ok({ ok: !err, out: String(stdout), err: coupe || String(stderr) || (err ? err.message : "") });
+      const code = (err as { code?: unknown } | null)?.code;
+      ok({ ok: !err, code: err ? (typeof code === "number" ? code : -1) : 0, out: String(stdout), err: coupe || String(stderr) || (err ? err.message : "") });
     });
     // git peut finir avant d'avoir tout lu : son refus est déjà dans la réponse.
     p.stdin?.on("error", () => {});
@@ -46,7 +47,8 @@ export const sansSecret = (texte: string): string =>
     .replace(/(^|[\s'"])[^\s'"/@:]+:[^\s'"/@]+@/g, "$1");
 
 /** Ce que git (ou un crochet du dépôt) a répondu, en quelques lignes et sans secret. */
-export function raison(o: Sortie, defaut: string): string {
+export function raison(o: Omit<Sortie, "code">, defaut: string): string {
+  if (/index\.lock'/.test(o.err)) return "un autre programme utilise ce dépôt en ce moment, réessaie dans un instant";
   const lignes = sansSecret(o.err + "\n" + o.out)
     .split(/\r?\n/)
     .map((l) => l.replace(/^(fatal|error|remote|hint):\s*/i, "").replace(/\b([0-9a-f]{7})[0-9a-f]{33,}\b/g, "$1").trim())
@@ -54,12 +56,12 @@ export function raison(o: Sortie, defaut: string): string {
   return lignes.slice(0, 4).join(" · ").slice(0, 400) || defaut;
 }
 
-const lignes = (s: string): string[] => s.split(/\r?\n/).filter(Boolean);
-const lu = (o: Sortie): string | null => (o.ok && o.out.trim() ? o.out.trim() : null);
+export const lignes = (s: string): string[] => s.split(/\r?\n/).filter(Boolean);
+export const lu = (o: Sortie): string | null => (o.ok && o.out.trim() ? o.out.trim() : null);
 
 // Une écriture à la fois par dépôt : deux clics, ou deux écrans, ne se croisent pas.
 const files = new Map<string, Promise<unknown>>();
-function chacunSonTour<T>(cle: string, faire: () => Promise<T>): Promise<T> {
+export function chacunSonTour<T>(cle: string, faire: () => Promise<T>): Promise<T> {
   const suite = (files.get(cle) ?? Promise.resolve()).then(faire, faire);
   files.set(cle, suite.catch(() => {}));
   return suite;
@@ -71,16 +73,16 @@ export async function racineDe(cwd: string): Promise<string | null> {
   return o.ok && o.out.trim() ? realpathSync.native(o.out.trim()) : null;
 }
 
-async function branche(racine: string): Promise<string | null> {
+export async function branche(racine: string): Promise<string | null> {
   return lu(await git(racine, ["symbolic-ref", "--quiet", "--short", "HEAD"]));
 }
 
-const tete = async (racine: string): Promise<string | null> => lu(await git(racine, ["rev-parse", "--verify", "--quiet", "HEAD"]));
+export const tete = async (racine: string): Promise<string | null> => lu(await git(racine, ["rev-parse", "--verify", "--quiet", "HEAD"]));
 
 const MARQUES = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
 
 /** Le dossier git commun et l'opération laissée en cours, en un seul appel. */
-async function lieux(racine: string): Promise<{ commun: string; enCours: Depot["enCours"] }> {
+export async function lieux(racine: string): Promise<{ commun: string; enCours: Depot["enCours"] }> {
   const o = await git(racine, ["rev-parse", "--git-common-dir", ...MARQUES.flatMap((m) => ["--git-path", m])]);
   if (!o.ok) throw new Refus(raison(o, "le dépôt ne se lit pas"));
   const [commun, ...marques] = lignes(o.out).map((p) => resolve(racine, p));
@@ -89,7 +91,7 @@ async function lieux(racine: string): Promise<{ commun: string; enCours: Depot["
 }
 
 /** git, sans jamais deviner un nom d'après le poste : sans identité déclarée, il refuse. */
-async function identiteConnue(racine: string): Promise<boolean> {
+export async function identiteConnue(racine: string): Promise<boolean> {
   const [a, c] = await Promise.all(["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"].map((v) => git(racine, ["-c", "user.useConfigOnly=true", "var", v])));
   return a!.ok && c!.ok;
 }
@@ -97,7 +99,7 @@ async function identiteConnue(racine: string): Promise<boolean> {
 type Distant = { nom: string; adresse: string };
 
 /** Où cette branche s'envoie : ce que git y règle, sinon « origin », sinon le premier. */
-async function distantDe(racine: string, b: string | null): Promise<Distant | null> {
+export async function distantDe(racine: string, b: string | null): Promise<Distant | null> {
   const [liste, conf] = await Promise.all([git(racine, ["remote"]), git(racine, ["config", "--null", "--get-regexp", "^(branch\\..*\\.(pushremote|remote)|remote\\.pushdefault)$"])]);
   const noms = lignes(liste.out);
   if (!noms.length) return null;
@@ -125,7 +127,7 @@ function hote(d: Distant): { hote: string; web: string | null } {
   };
 }
 
-const suivi = (racine: string, distant: string, b: string): Promise<string | null> =>
+export const suivi = (racine: string, distant: string, b: string): Promise<string | null> =>
   git(racine, ["rev-parse", "--verify", "--quiet", `refs/remotes/${distant}/${b}`]).then(lu);
 
 /** Les commits qui partiraient : ceux que le serveur n'a pas. */
@@ -136,8 +138,8 @@ function aEnvoyer(head: string, base: string | null, distant: string): string[] 
 type Brut = { path: string; orig?: string; code: string };
 
 /** Ce que git dit changé, chemins tels quels (« -z »). */
-async function statut(racine: string): Promise<Brut[]> {
-  const o = await git(racine, ["--no-optional-locks", "status", "--porcelain=v1", "-uall", "-z"]);
+export async function statut(racine: string): Promise<Brut[]> {
+  const o = await git(racine, ["status", "--porcelain=v1", "-uall", "-z"]);
   if (!o.ok) throw new Refus(raison(o, "l'état du dépôt ne se lit pas"));
   const champs = o.out.split("\0");
   const out: Brut[] = [];
@@ -155,7 +157,7 @@ async function statut(racine: string): Promise<Brut[]> {
   return out;
 }
 
-const etatDe = (code: string): FichierDepot["etat"] =>
+export const etatDe = (code: string): FichierDepot["etat"] =>
   /U|AA|DD/.test(code) ? "conflit" : code === "??" || code[0] === "A" || code[1] === "A" ? "neuf" : code.includes("D") ? "supprimé" : code.includes("R") ? "renommé" : "modifié";
 
 /**
@@ -168,7 +170,7 @@ export const aLairSecret = (path: string): boolean => secret(path) || path.split
 const NEUFS_COMPTES = 100;
 
 async function fichiers(racine: string, head: string | null): Promise<FichierDepot[]> {
-  const [bruts, nombres] = await Promise.all([statut(racine), git(racine, ["--no-optional-locks", "-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", ...(head ? ["HEAD"] : ["--cached"]), "--numstat", "-z", "-M"])]);
+  const [bruts, nombres] = await Promise.all([statut(racine), git(racine, ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", ...(head ? ["HEAD"] : ["--cached"]), "--numstat", "-z", "-M"])]);
   const comptes = lireNumstat(nombres.ok ? nombres.out : "");
   const binaires = new Set<string>();
   const champs = nombres.out.split("\0");
@@ -189,11 +191,42 @@ async function fichiers(racine: string, head: string | null): Promise<FichierDep
   return out;
 }
 
-const HISTORIQUE = 60;
+export const HISTORIQUE = 60;
+export const HISTORIQUE_MAX = 1000;
 
-async function historique(racine: string, b: string | null, head: string | null, distant: string | null, base: string | null, defaut: string | null): Promise<LigneCommit[]> {
+type Reperes = { branches: BrancheDepot[]; etiquettes: string[]; surCommit: Map<string, { distantes: string[]; etiquettes: string[] }> };
+
+/** Les branches (d'ici, puis celles que seul le serveur a) et les étiquettes, les plus récentes d'abord. */
+async function reperes(racine: string, ici: string | null): Promise<Reperes> {
+  const o = await git(racine, ["for-each-ref", "--sort=-creatordate", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(worktreepath)%00%(symref)", "refs/heads", "refs/remotes", "refs/tags"]);
+  if (!o.ok) throw new Refus(raison(o, "les branches ne se lisent pas"));
+  const r: Reperes = { branches: [], etiquettes: [], surCommit: new Map() };
+  const sur = (sha: string) => r.surCommit.get(sha) ?? r.surCommit.set(sha, { distantes: [], etiquettes: [] }).get(sha)!;
+  const distantes: BrancheDepot[] = [];
+  for (const l of lignes(o.out)) {
+    const [ref, objet, pointe, copie, alias] = l.split("\0") as [string, string, string, string, string];
+    const sha = pointe || objet; // une étiquette annotée désigne un objet à part : le commit est derrière
+    const nom = ref.replace(/^refs\/(heads|remotes|tags)\//, "");
+    if (ref.startsWith("refs/heads/")) r.branches.push({ nom, sha, ...(copie && nom !== ici ? { ailleurs: true } : {}) });
+    else if (ref.startsWith("refs/tags/")) (r.etiquettes.push(nom), sur(sha).etiquettes.push(nom));
+    else if (!alias) (distantes.push({ nom, sha, distante: true }), sur(sha).distantes.push(nom)); // « origin/HEAD » n'est qu'un renvoi
+  }
+  const locales = new Set(r.branches.map((x) => x.nom));
+  r.branches.push(...distantes.filter((x) => !locales.has(x.nom.slice(x.nom.indexOf("/") + 1))));
+  return r;
+}
+
+async function remises(racine: string): Promise<Remise[]> {
+  const o = await git(racine, ["stash", "list", "--format=%H%x00%ct%x00%gs"]);
+  return lignes(o.out).map((l) => {
+    const [sha, quand, texte] = l.split("\0") as [string, string, string];
+    return { sha, quand: Number(quand) * 1000, texte: texte.replace(/^(WIP on|On) [^:]*: /, "") };
+  });
+}
+
+async function historique(racine: string, b: string | null, head: string | null, distant: string | null, base: string | null, defaut: string | null, { vue, combien }: VueHistorique, { surCommit }: Reperes): Promise<LigneCommit[]> {
   if (!head) return [];
-  const attente = distant ? git(racine, ["rev-list", `--max-count=${HISTORIQUE * 4}`, ...aEnvoyer(head, base, distant)]).then((o) => new Set(lignes(o.out))) : Promise.resolve(null);
+  const attente = distant ? git(racine, ["rev-list", `--max-count=${combien * 4}`, ...aEnvoyer(head, base, distant)]).then((o) => new Set(lignes(o.out))) : Promise.resolve(null);
   const locales = await git(racine, ["for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads"]);
   const branches = new Map<string, string[]>();
   const tetes = new Map<string, string>();
@@ -205,9 +238,13 @@ async function historique(racine: string, b: string | null, head: string | null,
   }
   const principale = defaut ?? (tetes.has("main") ? "main" : "master");
   const autre = b && b !== principale ? (tetes.get(principale) ?? null) : null;
-  const [log, propres, envoyes] = await Promise.all([
-    git(racine, ["log", "--topo-order", `--max-count=${HISTORIQUE}`, "--format=%H%x00%P%x00%an%x00%ct%x00%s%x01", head, "--branches", ...(distant ? [`--remotes=${distant}`] : []), "--"]),
-    autre ? git(racine, ["rev-list", `--max-count=${HISTORIQUE}`, `${autre}..${head}`]).then((o) => new Set(lignes(o.out))) : Promise.resolve(null),
+  const departs = vue === "branche" ? (base ? [base] : []) : ["--branches", ...(distant ? [`--remotes=${distant}`] : [])];
+  const entrants = base && base !== head ? git(racine, ["rev-list", `--max-count=${combien}`, `${head}..${base}`]).then((o) => new Set(lignes(o.out))) : null;
+  const [log, arrivent, dedans, propres, envoyes] = await Promise.all([
+    git(racine, ["log", "--topo-order", `--max-count=${combien}`, "--format=%H%x00%P%x00%an%x00%ct%x00%s%x01", head, ...departs, "--"]),
+    entrants,
+    git(racine, ["rev-list", `--max-count=${combien * 4}`, head]).then((o) => new Set(lignes(o.out))),
+    autre ? git(racine, ["rev-list", `--max-count=${combien}`, `${autre}..${head}`]).then((o) => new Set(lignes(o.out))) : Promise.resolve(null),
     attente,
   ]);
   return log.out
@@ -224,6 +261,9 @@ async function historique(racine: string, b: string | null, head: string | null,
       nuage: sha === base,
       attente: envoyes?.has(sha!) ?? false,
       propre: propres ? propres.has(sha!) : (envoyes?.has(sha!) ?? false),
+      ...surCommit.get(sha!),
+      ...(dedans.has(sha!) ? { ici: true } : {}),
+      ...(arrivent?.has(sha!) ? { entrant: true } : {}),
     }));
 }
 
@@ -233,7 +273,7 @@ const VIDE: Depot = { repo: false, nom: "", branche: null, principale: false, he
  * Où en est le dépôt du dossier. Lecture seule, sans verrou qui gênerait un agent.
  * `court` : la branche et ce qui attend d'être envoyé, sans les fichiers ni l'historique, rendus vides.
  */
-export async function lireDepot(cwd: string, court = false): Promise<Depot> {
+export async function lireDepot(cwd: string, court = false, vue: VueHistorique = { vue: "toutes", combien: HISTORIQUE }): Promise<Depot> {
   const racine = await racineDe(cwd);
   if (!racine) return VIDE;
   const [b, head, ou, identite] = await Promise.all([branche(racine), tete(racine), lieux(racine), identiteConnue(racine)]);
@@ -247,11 +287,18 @@ export async function lireDepot(cwd: string, court = false): Promise<Depot> {
     envoi = { base, total: Number(total.out), commits: lignes(liste.out).map((l) => ({ sha: l.split("\0")[0]!, sujet: l.split("\0")[1] ?? "" })) };
   }
   const retard = base && head && base !== head ? Number(lu(await git(racine, ["rev-list", "--count", `${head}..${base}`])) ?? 0) : 0;
-  const [liste, histoire] = court ? [[], []] : await Promise.all([fichiers(racine, head), historique(racine, b, head, d?.nom ?? null, base, defaut)]);
+  const plus = async () => {
+    const r = await reperes(racine, b);
+    const [f, h, cote, noms] = await Promise.all([fichiers(racine, head), historique(racine, b, head, d?.nom ?? null, base, defaut, { ...vue, combien: vue.combien + 1 }, r), remises(racine), git(racine, ["remote", "-v"])]);
+    // « nom⇥adresse (push) » : l'adresse d'envoi, sans rien de secret.
+    const distants = lignes(noms.out).flatMap((l) => (l.endsWith(" (push)") ? [{ nom: l.split("\t")[0]!, adresse: sansSecret(l.slice(l.indexOf("\t") + 1, -7)) }] : []));
+    return { fichiers: f, historique: h.slice(0, vue.combien), suite: h.length > vue.combien, branches: r.branches, etiquettes: r.etiquettes, remises: cote, distants };
+  };
   // Une copie isolée porte le nom de son dépôt, pas celui de son dossier.
   const gitCommun = ou.commun;
   return {
     repo: true,
+    racine: racine.replace(/\\/g, "/"),
     nom: basename(basename(gitCommun) === ".git" ? dirname(gitCommun) : racine),
     branche: b,
     principale: b !== null && (defaut ? b === defaut : b === "main" || b === "master"),
@@ -261,8 +308,7 @@ export async function lireDepot(cwd: string, court = false): Promise<Depot> {
     distant: d ? { nom: d.nom, adresse: d.adresse, ...hote(d) } : null,
     envoi,
     retard,
-    fichiers: liste,
-    historique: histoire,
+    ...(court ? { fichiers: [], historique: [] } : await plus()),
   };
 }
 
@@ -291,21 +337,31 @@ export async function marquerAgent(depot: Depot, cwd: string, ecrits: readonly s
 const liste = (chemins: string[]): string => chemins.map((p) => `:(literal)${p}`).join("\0");
 const DE_LA_LISTE = ["--pathspec-from-file=-", "--pathspec-file-nul"];
 
+/** Le dernier commit peut encore changer : il est bien celui qu'on a vu, et il n'est sur aucun serveur. */
+export async function encoreIci(racine: string, vu: string): Promise<void> {
+  if ((await tete(racine)) !== vu) throw new Refus("un autre commit est arrivé depuis : relis l'historique", true);
+  const o = await git(racine, ["branch", "--remotes", "--contains", vu]);
+  if (!o.ok) throw new Refus(raison(o, "les branches du serveur ne se lisent pas"));
+  if (o.out.trim()) throw new Refus("ce commit est déjà sur le serveur : le changer obligerait à forcer l'envoi. Fais plutôt un commit de plus, ou un commit inverse.");
+}
+
 /**
- * Un commit des seuls fichiers choisis. `git commit --only` prend leur contenu du disque et laisse dans l'index
+ * Un commit des seuls fichiers choisis. `amende` : ils rejoignent le dernier commit, celui-là ; sans fichier, seul
+ * son message change ; sans message, il garde le sien. `git commit --only` prend leur contenu du disque et laisse dans l'index
  * ce que d'autres y ont mis. Chaque chemin doit être de ceux que git dit changés : rien d'autre ne passe.
  */
-export async function commitDe(cwd: string, message: string, choisis: readonly string[]): Promise<{ commit: string }> {
+export async function commitDe(cwd: string, message: string, choisis: readonly string[], amende?: string): Promise<{ commit: string }> {
   const racine = await racineDe(cwd);
   if (!racine) throw new Refus("ce dossier n'est pas un dépôt git");
   return chacunSonTour(racine, async () => {
     const texte = message.trim();
-    if (!texte) throw new Refus("il faut un message pour le commit");
-    if (!choisis.length) throw new Refus("choisis au moins un fichier");
+    if (!texte && !(amende && choisis.length)) throw new Refus("il faut un message pour le commit");
+    if (!choisis.length && !amende) throw new Refus("choisis au moins un fichier");
     if (!(await branche(racine))) throw new Refus("aucune branche : un commit ne serait rattaché à rien. Demande à l'agent de se remettre sur une branche.");
     const op = (await lieux(racine)).enCours;
     if (op) throw new Refus(`une opération (${op}) est en cours dans ce dépôt : un commit de quelques fichiers est impossible`);
     if (!(await identiteConnue(racine))) throw new Refus("ce dépôt ne dit pas qui signe : règle user.name et user.email avant de faire un commit");
+    if (amende) await encoreIci(racine, amende);
     const changes = new Map((await statut(racine)).map((b) => [b.path, b]));
     const chemins: string[] = [];
     const neufs: string[] = [];
@@ -322,7 +378,7 @@ export async function commitDe(cwd: string, message: string, choisis: readonly s
       const a = await git(racine, ["add", "--intent-to-add", ...DE_LA_LISTE], { entree: liste(neufs), delai: 120000 });
       if (!a.ok) throw new Refus("commit impossible : " + raison(a, "git a refusé"));
     }
-    const c = await git(racine, ["commit", "--only", "-m", texte, ...DE_LA_LISTE], { entree: liste(chemins), delai: 600000 });
+    const c = await git(racine, ["commit", "--only", ...(amende ? ["--amend"] : []), ...(texte ? ["-m", texte] : ["--no-edit"]), ...(chemins.length ? DE_LA_LISTE : [])], { entree: liste(chemins), delai: 600000 });
     if (!c.ok) {
       let motif = "commit refusé : " + raison(c, "git a refusé");
       if (neufs.length) {
@@ -403,11 +459,19 @@ const DIFF_MAX = 200_000;
 
 /** Les fichiers d'un commit de l'historique, et ce qu'ils changent. */
 export async function detailCommit(cwd: string, sha: string): Promise<CommitDetail> {
-  if (!/^[0-9a-f]{7,64}$/.test(sha)) throw new Refus("commit inconnu");
+  if (!SHA.test(sha)) throw new Refus("commit inconnu");
+  return changements(cwd, sha, ["show", "--diff-merges=first-parent", "--format="], [sha]);
+}
+
+export const SHA = /^[0-9a-f]{7,64}$/;
+
+/** Les fichiers et le diff d'une commande qui en rend un. */
+export async function changements(cwd: string, sha: string, commande: string[], de: string[]): Promise<CommitDetail> {
   const racine = await racineDe(cwd);
   if (!racine) throw new Refus("ce dossier n'est pas un dépôt git");
-  const voir = ["-c", "core.quotepath=false", "show", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--format=", "-M"];
-  const [n, p] = await Promise.all([git(racine, [...voir, "--numstat", "-z", sha, "--"]), git(racine, [...voir, "--patch", sha, "--"])]);
+  const voir = ["-c", "core.quotepath=false", ...commande, "--no-ext-diff", "--no-textconv", "-M"];
+  const fin = de.includes("--") ? de : [...de, "--"];
+  const [n, p] = await Promise.all([git(racine, [...voir, "--numstat", "-z", ...fin]), git(racine, [...voir, "--patch", ...fin])]);
   if (!n.ok) throw new Refus(raison(n, "commit inconnu"));
   const champs = n.out.split("\0");
   const out: CommitDetail["fichiers"] = [];

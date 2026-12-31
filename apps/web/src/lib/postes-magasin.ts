@@ -4,8 +4,10 @@ import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import type { Project, SearchHit, Section, ServerMessage, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { appliquer, demasquer, ICI, lienPoste, lienRefus, masquer, posteVide, urlPoste, type LienPoste, type Masquee, type Poste } from "./postes.ts";
-import { lireCause, type CausePoste } from "./poste.ts";
+import { annoncerMaj, revenuDeMaj } from "./maj.ts";
+import { lireCause, passagere, type CausePoste } from "./poste.ts";
 import { useReseau } from "./reseauPrive.ts";
+import { surRetour, useCoupure, vientDeRevenir } from "./retour.ts";
 import { keep, noter, pref, usePick, useStore, type AccountProfileItem, type AccountProfilesView } from "./store.ts";
 
 type Etat = {
@@ -62,6 +64,7 @@ export function choisirPoste(id: string | null): void {
 const PING_MS = 10_000;
 const SILENCE_MS = 25_000;
 const LECTURE_MS = 15_000;
+const REPONSE_MS = 5000;
 
 class Refus extends Error {
   readonly cause: CausePoste;
@@ -96,6 +99,9 @@ class Lien {
   private retour: ReturnType<typeof setTimeout> | undefined;
   private battement: ReturnType<typeof setInterval> | undefined;
   private essais = 0;
+  /** Lectures manquées de suite. */
+  private rates = 0;
+  private couper: (() => void) | null = null;
   /** La dernière nouvelle reçue du poste. */
   private vu: number | null = null;
   /** Une lecture ou un fil remplacé ne dit plus rien. */
@@ -121,6 +127,15 @@ class Lien {
     void this.lire();
   }
 
+  /** De retour sur la page : ce fil mène-t-il encore quelque part ? */
+  verifier(): void {
+    const sock = this.ws;
+    if (sock?.readyState !== WebSocket.OPEN) return this.reessayer();
+    const depuis = Date.now();
+    sock.send(JSON.stringify({ type: "ping" }));
+    setTimeout(() => this.ws === sock && (this.vu ?? 0) < depuis && this.reessayer(), REPONSE_MS);
+  }
+
   private plusTard(): void {
     clearTimeout(this.retour);
     this.retour = setTimeout(() => void this.lire(), Math.min(8000, 400 * 2 ** this.essais++));
@@ -132,6 +147,8 @@ class Lien {
       const b = await demander<{ sessions: SessionSummary[]; sections?: Section[]; projects: Project[] }>(this.cle, "/api/bootstrap", { signal: AbortSignal.timeout(LECTURE_MS) });
       if (tour !== this.tour) return;
       this.vu = Date.now();
+      this.rates = 0;
+      revenuDeMaj(this.cle);
       changer(this.cle, () => ({ sessions: Object.fromEntries(b.sessions.map((s) => [s.id, s])), sections: b.sections ?? [], projects: b.projects, lues: true, panne: null }));
       noter(b.sessions);
       this.brancher(tour);
@@ -139,7 +156,9 @@ class Lien {
     } catch (e) {
       if (tour !== this.tour) return;
       const cause = e instanceof Refus ? e.cause : "injoignable";
-      changer(this.cle, (p) => ({ ...p, panne: { cause, detail: (e as Error).message, depuis: this.vu } }));
+      // Un raté d'un instant, ou juste au retour sur la page, n'est pas une panne : on réessaie avant de la dire.
+      const incertain = passagere(cause) && (++this.rates < 2 || vientDeRevenir());
+      if (!incertain) changer(this.cle, (p) => ({ ...p, panne: { cause, detail: (e as Error).message, depuis: this.vu } }));
       if (useStore.getState().authed) this.plusTard();
     }
   }
@@ -154,7 +173,7 @@ class Lien {
       ping();
       clearInterval(this.battement);
       // Un poste qui s'endort ne ferme rien : son silence le dit.
-      this.battement = setInterval(() => (Date.now() - dernier > SILENCE_MS ? sock.close() : void ping()), PING_MS);
+      this.battement = setInterval(() => (Date.now() - dernier > SILENCE_MS ? coupe() : void ping()), PING_MS);
     };
     sock.onmessage = (e) => {
       if (tour !== this.tour) return;
@@ -163,6 +182,7 @@ class Lien {
       const m = JSON.parse(String(e.data)) as ServerMessage;
       const connue = m.type !== "session" || Boolean(usePostes.getState().postes[this.cle]?.sessions[m.session.id]);
       changer(this.cle, (p) => appliquer(p, m));
+      if (m.type === "arret") annoncerMaj(m.relais ? ICI : this.cle);
       if (m.type === "session") noter([m.session]);
       else if (m.type === "sessions") noter(m.sessions);
       // Un compte ajouté là-bas depuis la lecture.
@@ -170,12 +190,16 @@ class Lien {
       // Un agent neuf peut vivre dans un dossier neuf : on relit les projets, sans quoi il n'aurait pas son nom.
       if (!connue) void this.relireProjets(tour);
     };
-    sock.onclose = () => {
-      if (tour !== this.tour) return;
+    const coupe = () => {
+      if (tour !== this.tour || this.ws !== sock) return;
+      this.ws = null; // un fil mort peut mettre des minutes à se dire fermé : on ne l'attend pas
+      sock.close();
       clearInterval(this.battement);
       // La relecture dira s'il répond encore : une coupure d'un instant ne montre pas de panne.
       this.plusTard();
     };
+    sock.onclose = coupe;
+    this.couper = coupe;
   }
 
   private async lireComptes(tour: number): Promise<void> {
@@ -185,7 +209,7 @@ class Lien {
       const { profiles } = await demander<AccountProfilesView>(this.cle, "/api/account-profiles", { signal: AbortSignal.timeout(LECTURE_MS) });
       if (tour === this.tour) usePostes.setState((s) => ({ comptes: { ...s.comptes, [this.cle]: profiles } }));
     } catch {
-      this.ws?.close(); // le fil se refait, et dira la panne s'il y en a une
+      this.couper?.(); // le fil se refait, et dira la panne s'il y en a une
     } finally {
       this.comptesEnLecture = false;
     }
@@ -196,7 +220,7 @@ class Lien {
       const b = await demander<{ projects: Project[] }>(this.cle, "/api/bootstrap", { signal: AbortSignal.timeout(LECTURE_MS) });
       if (tour === this.tour) changer(this.cle, (p) => ({ ...p, projects: b.projects }));
     } catch {
-      this.ws?.close(); // le fil se refait, et dira la panne s'il y en a une
+      this.couper?.(); // le fil se refait, et dira la panne s'il y en a une
     }
   }
 }
@@ -246,8 +270,9 @@ async function sonderUn(cle: string): Promise<void> {
   const lire = () => demander(cle, "/api/sections", { signal: AbortSignal.timeout(LECTURE_MS) }).then((): LienPoste => "relie", (e: unknown) => lienRefus(e instanceof Refus ? e.cause : "injoignable"));
   try {
     let lien = await lire();
-    // Un raté d'un instant n'est pas une panne : on ne la dit qu'au second.
-    if (lien === "muet" && usePostes.getState().sondes[cle] !== "muet") {
+    // Un raté d'un instant n'est pas une panne : on ne la dit qu'au second, et pas au moment où l'on revient.
+    for (let i = 0; lien === "muet" && usePostes.getState().sondes[cle] !== "muet" && (i < 1 || vientDeRevenir()); i++) {
+      if (document.visibilityState === "hidden") return; // personne ne regarde : le retour redemandera
       await new Promise((r) => setTimeout(r, RELANCE_MS));
       lien = await lire();
     }
@@ -256,6 +281,10 @@ async function sonderUn(cle: string): Promise<void> {
     enSonde.delete(cle);
   }
 }
+
+surRetour(() => {
+  for (const l of liens.values()) l.verifier();
+});
 
 /** Demande des nouvelles des postes dont aucun fil n'en donne. */
 export function sonder(): void {
@@ -285,9 +314,10 @@ export function useSonde(): void {
 export function useLiens(): Record<string, LienPoste> {
   const { remoteHosts, activeHostId, poste, connected, causeFil } = usePick("remoteHosts", "activeHostId", "poste", "connected", "causeFil");
   const { postes, sondes } = usePostes();
+  const coupure = useCoupure((s) => s.coupure);
   const reseau = useReseau((r) => r.etat?.phase ?? null);
   return Object.fromEntries(
-    remoteHosts.map((h) => [h.id, lienPoste({ affiche: h.id === activeHostId ? { poste, reseau, connecte: connected, coupe: causeFil !== null } : null, bloc: postes[h.id], sonde: sondes[h.id] })]),
+    remoteHosts.map((h) => [h.id, lienPoste({ affiche: h.id === activeHostId ? { poste, reseau, connecte: connected, coupe: causeFil !== null && coupure === "panne" } : null, bloc: postes[h.id], sonde: sondes[h.id] })]),
   );
 }
 
@@ -380,13 +410,14 @@ export function usePalettePostes() {
   const postes = usePostes((s) => s.postes);
   const hotes = useStore((s) => s.remoteHosts);
   const actif = useStore((s) => s.activeHostId);
+  const nomIci = useStore((s) => s.nomIci);
   return useMemo(() => {
-    const autres = tous ? [{ id: ICI, name: "Local" }, ...hotes].filter((h) => h.id !== (actif ?? ICI)) : [];
+    const autres = tous ? [{ id: ICI, name: nomIci }, ...hotes].filter((h) => h.id !== (actif ?? ICI)) : [];
     const cles = autres.filter((h) => !postes[h.id]?.panne).map((h) => h.id);
     return {
       /** Change quand la liste des postes à interroger change. */
       cle: cles.join(),
-      ici: tous ? { nom: hotes.find((h) => h.id === actif)?.name ?? "Local", distant: Boolean(actif) } : undefined,
+      ici: tous ? { nom: hotes.find((h) => h.id === actif)?.name ?? nomIci, distant: Boolean(actif) } : undefined,
       sessions: autres.flatMap((h) => Object.values(postes[h.id]?.sessions ?? {}).map((s) => ({ cle: h.id, nom: h.name, marque: { nom: h.name, distant: h.id !== ICI }, s }))).sort((a, b) => b.s.updatedAt - a.s.updatedAt),
       chercher: (q: string) => chercherAilleurs(cles, q),
     };

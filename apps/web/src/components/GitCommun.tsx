@@ -1,99 +1,14 @@
-// Ce que la ligne sous la saisie et l'onglet Git ont en commun : les pictogrammes, les fichiers à cocher,
-// et les deux fenêtres « Faire un commit » et « Pousser ».
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+// Ce que la ligne sous la saisie et l'onglet Git ont en commun : les deux fenêtres « Faire un commit » et « Pousser ».
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { DepotEcran, FichierDepot } from "../../../../packages/protocol/src/depot.ts";
+import type { DepotEcran } from "../../../../packages/protocol/src/depot.ts";
 import { clicDehors } from "../lib/clic-dehors.ts";
-import { cocher, commit, ecrireMessage, montreDe, pousser, useDepot, type Montre } from "../lib/depot.ts";
-import { coche, coches, s } from "../lib/depot-vue.ts";
+import { montreDe, pousser, useDepot, type Montre } from "../lib/depot.ts";
+import { s } from "../lib/depot-vue.ts";
 import { useStore } from "../lib/store.ts";
+import { Fichiers, Saisie } from "./GitChangements.tsx";
+import { Picto } from "./GitPictos.tsx";
 import "../git.css";
-
-const P = {
-  commit: "M1.8 8h3.4M10.8 8h3.4M5.2 8a2.8 2.8 0 1 0 5.6 0 2.8 2.8 0 1 0-5.6 0",
-  pousser: "M8 12.8V4M4.4 7.4L8 3.8l3.6 3.6",
-  git: "M4.8 5.4v5.2M11.4 6.6c0 2.6-6.6 1.6-6.6 4M3.2 3.8a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M3.2 12.2a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M9.8 5a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0",
-  ouvrir: "M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5",
-  ok: "M3.5 8.5l3 3 6-6.7",
-  nuage: "M4.6 12.2a2.7 2.7 0 0 1-.3-5.4 3.8 3.8 0 0 1 7.3.5 2.5 2.5 0 0 1 .2 4.9z",
-  prendre: "M8 3.2V12M4.4 8.6L8 12.2l3.6-3.6",
-  alerte: "M8 2.8l5.8 10.4H2.2zM8 6.6v3.2M8 11.6h.01",
-};
-
-export const Picto = ({ nom, t = 16 }: { nom: keyof typeof P; t?: number }) => (
-  <svg width={t} height={t} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d={P[nom]} />
-  </svg>
-);
-
-const Ligne = memo(function Ligne({ id, f, pris, voir }: { id: string; f: FichierDepot; pris: boolean; voir: (path: string) => void }) {
-  const i = f.path.lastIndexOf("/");
-  const nom = f.path.slice(i + 1);
-  return (
-    <div className={`gf ${pris ? "" : "off"}`}>
-      <button type="button" className="gk" role="checkbox" aria-checked={pris} aria-label={`Prendre ${f.path}`} disabled={f.etat === "conflit"} onClick={() => cocher(id, f.path, !pris)}>
-        <i>
-          <Picto nom="ok" t={11} />
-        </i>
-      </button>
-      <button type="button" className={`nom ${f.etat === "supprimé" ? "sup" : ""}`} title={`Voir ce qui change dans ${f.path}${f.orig ? `, ancien nom ${f.orig}` : ""}`} onClick={() => voir(f.path)}>
-        <b>{nom}</b>
-        <em>{f.path.slice(0, Math.max(0, i))}</em>
-        <span className="d">
-          {f.etat !== "modifié" && <span className="e">{f.etat === "conflit" ? "en conflit" : f.etat}</span>}
-          {f.secret && <span className="e" title="Son nom est celui d'un fichier de secrets : jamais coché d'office">secret possible</span>}
-          {f.plus ? <span className="p">+{f.plus}</span> : null}
-          {f.moins ? <span className="m">−{f.moins}</span> : null}
-        </span>
-      </button>
-    </div>
-  );
-});
-
-/** Le message, les fichiers à cocher et le bouton du commit. */
-export function Saisie({ id, depot, voir, apres }: { id: string; depot: DepotEcran; voir: (path: string) => void; apres?: () => void }) {
-  const choix = useDepot((x) => x.choix[id]);
-  const message = useDepot((x) => x.messages[id] ?? "");
-  const occupe = useDepot((x) => x.occupe[id]);
-  const n = coches(depot.fichiers, choix).length;
-  const empeche = !depot.branche
-    ? "Aucune branche : un commit ne serait rattaché à rien."
-    : depot.enCours
-      ? `Une opération (${depot.enCours}) est en cours dans ce dépôt.`
-      : !depot.identite
-        ? "Ce dépôt ne dit pas qui signe : règle user.name et user.email."
-        : null;
-  const groupe = (titre: string, agent: boolean) => {
-    const liste = depot.fichiers.filter((f) => f.agent === agent);
-    return liste.length ? (
-      <>
-        <div className="gf-t">{titre}</div>
-        {liste.map((f) => (
-          <Ligne key={f.path} id={id} f={f} pris={coche(f, choix)} voir={voir} />
-        ))}
-      </>
-    ) : null;
-  };
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void commit(id).then((ok) => ok && apres?.());
-      }}
-    >
-      <textarea className="gx" rows={2} aria-label="Message du commit" placeholder="Ce que ce travail apporte" value={message} onChange={(e) => ecrireMessage(id, e.target.value)} />
-      {groupe("Écrits par cet agent", true)}
-      {groupe("Modifiés par ailleurs", false)}
-      <div className="gb">
-        {empeche && <p className="gi mal">{empeche}</p>}
-        <button type="submit" className="gd fort plein" disabled={!n || !message.trim() || depot.travail || occupe || Boolean(empeche)}>
-          <Picto nom="commit" />
-          {n ? `Commit de ${n} fichier${s(n)}` : "Choisis au moins un fichier"}
-        </button>
-      </div>
-    </form>
-  );
-}
 
 export type Ouverte = { quoi: "commit" | "pousser"; ancre: HTMLElement };
 
@@ -140,7 +55,10 @@ export function Fenetre({ id, depot, ouverte, fermer }: { id: string; depot: Dep
           <h2>Faire un commit</h2>
           <p className="ss">{depot.branche ? `Sur la branche ${depot.branche}. ` : ""}Rien ne quitte ce poste.</p>
           <Refus id={id} geste="commit" />
-          <Saisie id={id} depot={depot} voir={(path) => (useDepot.setState({ vise: path }), set({ panel: "diff" }), fermer())} apres={fermer} />
+          <Saisie id={id} depot={depot} apres={fermer} />
+          <div className="gfs">
+            <Fichiers id={id} depot={depot} voir={(path) => (useDepot.setState({ vise: path }), set({ panel: "diff" }), fermer())} />
+          </div>
         </>
       ) : (
         <Envoi id={id} depot={depot} fermer={fermer} />

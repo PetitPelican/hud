@@ -2,7 +2,7 @@
 // Le bouton nomme le service ; un compte tient sur une ligne : son adresse, son forfait, ses deux jauges, son geste.
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import type { AccountState, ProviderId, Usage } from "../../../../packages/protocol/src/index.ts";
-import { bloqueDit, cibleConnexion, epuise, estCePoste, jaugesCompte, nomCompte, nomNouveauCompte, plusieursComptes, profilsDe, type JaugeCompte } from "../lib/comptes.ts";
+import { AVEC, bloqueDit, cibleConnexion, epuise, estCePoste, jaugesCompte, nomCompte, nomNouveauCompte, plusieursComptes, profilsDe, type JaugeCompte, NOMS_TEINTES, teinteRang } from "../lib/comptes.ts";
 import { alerteAcces, carteGithub } from "../lib/github.ts";
 import { usePick, useStore, type AccountProfileItem, type ImportPreview } from "../lib/store.ts";
 import { QuestionCompte } from "./ChoixCompte.tsx";
@@ -17,7 +17,6 @@ const LIEN = "whitespace-nowrap text-[13px] text-muted hover:text-ink disabled:o
 const DEDANS = "border-t border-line py-3 pr-4 pl-12 max-md:px-3.5";
 const CINQ_MIN = 5 * 60_000;
 
-const AVEC: Record<ProviderId, string> = { claude: "Avec ton abonnement Claude.", antigravity: "Avec ton compte Google.", opencode: "Avec ton compte OpenCode." };
 const AIDE: Record<ProviderId, string> = { claude: "https://code.claude.com/docs/en/setup", antigravity: "https://antigravity.google/download", opencode: "https://opencode.ai/docs" };
 
 function Carte({ service, etat, mot, detail, geste, children }: { service: Service; etat: "" | "ok" | "cours" | "non"; mot?: string; detail?: ReactNode; geste?: ReactNode; children?: ReactNode }) {
@@ -66,7 +65,8 @@ function Jauge({ j }: { j: JaugeCompte }) {
 
 /** Un compte connecté : adresse et forfait, jauges, geste. Les limites par modèle se déplient d'un clic sur les jauges. */
 function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait }: { p: AccountProfileItem; s: AccountState; usage: Usage | null; plusieurs: boolean; actif: boolean; conseille: boolean; onFait: () => void }) {
-  const { profileAccount, loadAccountProfiles, renommerCompte, sessions } = usePick("profileAccount", "loadAccountProfiles", "renommerCompte", "sessions");
+  const { profileAccount, loadAccountProfiles, renommerCompte, colorerCompte, sessions } = usePick("profileAccount", "loadAccountProfiles", "renommerCompte", "colorerCompte", "sessions");
+  const [couleurs, setCouleurs] = useState(false);
   const [demande, setDemande] = useState(false);
   const [bascule, setBascule] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,7 +101,11 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait }: { p: 
       <div className="grid items-center gap-x-6 gap-y-3 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)_144px] max-md:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0 text-[13px]">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            {p.provider === "claude" && plusieurs && <RondCompte id={p.id} />}
+            {p.provider === "claude" && plusieurs && (
+              <button type="button" aria-label={`Couleur du compte ${nom}`} title="Changer la couleur" aria-expanded={couleurs} onClick={() => setCouleurs(!couleurs)} className="grid h-7 w-5 shrink-0 place-items-center rounded-md hover:bg-hover pointer-coarse:h-11 pointer-coarse:w-9">
+                <RondCompte id={p.id} />
+              </button>
+            )}
             {nommer === null ? (
               <>
                 <span className="min-w-0 truncate" title={nom}>
@@ -117,6 +121,20 @@ function LigneCompte({ p, s, usage, plusieurs, actif, conseille, onFait }: { p: 
               <input autoFocus value={nommer} maxLength={40} aria-label="Nom du compte" placeholder={s.email ?? p.label} onChange={(e) => setNommer(e.target.value)} onBlur={garderNom} onKeyDown={(e) => (e.key === "Enter" ? garderNom() : e.key === "Escape" && (e.stopPropagation(), setNommer(null)))} className="w-full min-w-0 rounded-lg border border-line bg-raised px-2 py-1 text-sm" />
             )}
           </div>
+          {couleurs && (
+            <div role="group" aria-label={`Couleur du compte ${nom}`} className="flex flex-wrap items-center gap-1 py-1">
+              {NOMS_TEINTES.map((n, i) => (
+                <button key={n} type="button" aria-label={n} title={n} aria-pressed={p.teinte === i + 1} onClick={() => void colorerCompte(p.id, i + 1).then(setErreur)} className={`grid h-7 w-7 place-items-center rounded-full border pointer-coarse:h-11 pointer-coarse:w-11 ${p.teinte === i + 1 ? "border-ink" : "border-transparent hover:bg-hover"}`}>
+                  <span aria-hidden className="h-3.5 w-3.5 rounded-full" style={{ background: teinteRang(i) }} />
+                </button>
+              ))}
+              {p.teinte && (
+                <button type="button" onClick={() => void colorerCompte(p.id, null).then(setErreur)} className={LIEN}>
+                  Automatique
+                </button>
+              )}
+            </div>
+          )}
           <div className="truncate text-muted first-letter:uppercase">{[usage?.plan ?? s.method, p.nom && s.email].filter(Boolean).join(" · ")}</div>
           {bloqueDit(usage, Date.now()) && <div data-bloque className="font-medium text-bad">{bloqueDit(usage, Date.now())}</div>}
         </div>

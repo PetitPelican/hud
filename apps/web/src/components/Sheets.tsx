@@ -14,6 +14,8 @@ import { ReseauPrive } from "./ReseauPrive.tsx";
 import { adressePrivee, passerParReseau, useReseau } from "../lib/reseauPrive.ts";
 import { Marque, NOM } from "./Marque.tsx";
 import { modeLabel } from "../lib/reglages.ts";
+import { montrerSiVise } from "./ModeMasque.tsx";
+import { DIT_MAJ, useEnMaj } from "../lib/maj.ts";
 import { environment, pushHint, pushObstacle } from "../lib/push.ts";
 import type { AccountState, ExtrasInfo, ImportReport, OutputStyle, ProviderId, RemoteState, TranscriptView } from "../../../../packages/protocol/src/index.ts";
 import { pluriel } from "../../../../packages/protocol/src/mots.ts";
@@ -225,7 +227,7 @@ function SectionsSettings() {
 
 /** Onglet « Accès distant » : postes HUD distants, serveur réseau HUD, Antigravity Remote Control et Claude. */
 function RemoteSettingsTab() {
-  const { loadRemote, remoteAntigravity, remoteClaude, remoteHosts, activeHostId, loadRemoteHosts, addRemoteHost, removeRemoteHost, testRemoteHost, switchHost, changerAcces, modifierPoste, poste, boot, set } = usePick("loadRemote", "remoteAntigravity", "remoteClaude", "remoteHosts", "activeHostId", "loadRemoteHosts", "addRemoteHost", "removeRemoteHost", "testRemoteHost", "switchHost", "changerAcces", "modifierPoste", "poste", "boot", "set");
+  const { loadRemote, remoteAntigravity, remoteClaude, remoteHosts, activeHostId, loadRemoteHosts, addRemoteHost, removeRemoteHost, testRemoteHost, switchHost, changerAcces, modifierPoste, poste, boot, set, nomIci, renommerIci } = usePick("loadRemote", "remoteAntigravity", "remoteClaude", "remoteHosts", "activeHostId", "loadRemoteHosts", "addRemoteHost", "removeRemoteHost", "testRemoteHost", "switchHost", "changerAcces", "modifierPoste", "poste", "boot", "set", "nomIci", "renommerIci");
   // « Ajouter un poste » : la main est déjà dans le formulaire.
   const nomAjout = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -372,6 +374,17 @@ function RemoteSettingsTab() {
           <p className="text-xs leading-relaxed text-muted">
             Pilote un autre HUD (un autre poste Mac ou PC, par le réseau local ou un tunnel) directement depuis cette fenêtre, sans ouvrir deux applications. Le jeton reste chiffré côté disque local.
           </p>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <span className="shrink-0">Nom de ce poste</span>
+            <input
+              key={nomIci}
+              defaultValue={nomIci}
+              maxLength={60}
+              onBlur={(e) => e.target.value.trim() !== nomIci && void renommerIci(e.target.value).then(setError)}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              className="min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none focus:border-muted/50"
+            />
+          </label>
           {remoteHosts.length > 0 && (
             <div className="space-y-1.5">
               {remoteHosts.map((h) => {
@@ -924,6 +937,7 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
     return () => window.removeEventListener("keydown", k);
   }, [set]);
 
+  const maj = useEnMaj(useStore((s) => s.activeHostId));
   const sessionList = Object.values(sessions).filter((s) => !s.archived);
   const activeCount = sessionList.filter((s) => s.status === "running" || s.status === "waiting_permission" || s.status === "waiting_question").length;
 
@@ -1057,7 +1071,7 @@ export function SettingsSheet({ initialTab }: { initialTab?: SettingsTab } = {})
                   </Row>
                 </Section>
                 <Section title="Service et machine">
-                  <Row label={machine ?? "Machine du service"} hint={connected ? "Relié en temps réel" : "Injoignable : reconnexion automatique"}>
+                  <Row label={machine ?? "Machine du service"} hint={connected ? "Relié en temps réel" : maj ? DIT_MAJ : "Injoignable : reconnexion automatique"}>
                     <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${connected ? "bg-ok" : "bg-bad"}`} aria-hidden />
                   </Row>
                   <Row
@@ -1455,16 +1469,18 @@ export function DefautsAgents() {
     </Section>
 
     <Section title="Développement local">
-      <Row
-        label="Autoriser le mode de contournement des autorisations"
-        hint="Risqué : plus aucune vérification. Sans effet sur Antigravity."
-      >
-        <Toggle
+      <div ref={montrerSiVise}>
+        <Row
           label="Autoriser le mode de contournement des autorisations"
-          on={agentPrefs.allowBypassMode}
-          onChange={() => void saveAgentPrefs({ allowBypassMode: !agentPrefs.allowBypassMode })}
-        />
-      </Row>
+          hint="Risqué : plus aucune vérification. Sans effet sur Antigravity."
+        >
+          <Toggle
+            label="Autoriser le mode de contournement des autorisations"
+            on={agentPrefs.allowBypassMode}
+            onChange={() => void saveAgentPrefs({ allowBypassMode: !agentPrefs.allowBypassMode })}
+          />
+        </Row>
+      </div>
       <Row
         label="Archiver les sessions inactives"
         hint="Au repos depuis ce temps, sauf les épinglées."

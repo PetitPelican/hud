@@ -1,7 +1,11 @@
 // Le chef d'orchestre : il ouvre les sessions, lance l'agent de chacune, lui
 // passe les messages, range ce qu'il répond et tient les demandes d'autorisation
 // en attente jusqu'à ce que l'humain réponde depuis l'écran.
-import { ECOUTE_INIT, versionAnnoncee } from "./version-chargee.ts";
+import { ECOUTE_INIT, versionAnnoncee, versionPrise } from "./version-chargee.ts";
+import { gardesActives } from "./gardes.ts";
+import { copiePosee, etatOpencode, versionDe } from "./gardes-opencode.ts";
+import { findHarnaisRoot, findPython, reglagesIllisibles, runHarnais } from "./harnais.ts";
+import type { BrancherGardesResult, HarnaisAgentStatus, HarnaisOpenCode } from "../../../packages/protocol/src/index.ts";
 import { Avis } from "./avis.ts";
 import { separerAvis } from "../../../packages/protocol/src/avis.ts";
 import { antigravityTurns, claudeTurns, writeHistory, type Turn } from "./handoff.ts";
@@ -62,7 +66,8 @@ import type {
   CommandeFond,
 } from "../../../packages/protocol/src/index.ts";
 import { noticeTag, PageShelf, type SuiteCompte } from "../../../packages/protocol/src/index.ts";
-import { cleDossier, memeDossier } from "./dossier.ts";
+import { cleDossier, cleSansCasse, memeDossier } from "./dossier.ts";
+import { CLE_DOSSIERS, dossiersEnPlus, lireGarde } from "./dossiers.ts";
 import { CLE_CTO, commandesPermises, consigneCto, CTO_EN_MANUEL, type CtoGarde, gardesPosees, MANUEL, NOM_CTO } from "./cto.ts";
 import { COUPEE, type HarnaisCtoEtat, PoseCto, SANS_PREREQUIS } from "./cto-pose.ts";
 import type { AgentCommand } from "./acp.ts";
@@ -124,6 +129,8 @@ export const TURN_SILENCE_MS = 30 * 60_000;
 export const TURN_BG_SILENCE_MS = 2 * 60 * 60_000;
 /** Après l'interruption restée sans effet, le délai avant que HUD ferme la liaison (et arrête l'agent). */
 export const TURN_KILL_MS = 30_000;
+/** Des arrêts rapprochés se disent à l'agent en un seul message. */
+const ARRETS_DITS_MS = 3_000;
 /** Au plus ce temps pour arrêter les commandes d'un agent qu'on éteint : il s'éteint ensuite de toute façon. */
 const ARRET_COMMANDES_MS = 3000;
 /**
@@ -350,6 +357,8 @@ export type ManagerOptions = {
   chatsDir?: string;
   /** Où poser ce que HUD règle chez OpenCode ; sans ce dossier, OpenCode garde ses réglages. */
   opencodeDir?: string;
+  /** L'environnement d'OpenCode, où lire et poser les gardes du harnais ; sans lui, HUD n'y lit ni n'y écrit rien. */
+  opencodeEnv?: Record<string, string | undefined>;
   command?: (id: ProviderId) => ProviderCommand;
   initTimeoutMs?: number;
   /** Le délai pour rouvrir une conversation (défaut : `initTimeoutMs`, sinon REPRISE_MS). */
@@ -375,6 +384,8 @@ export type ManagerOptions = {
   turnBgSilenceMs?: number;
   /** Délai entre l'interruption sans effet et la fermeture de la liaison (défaut : TURN_KILL_MS). */
   turnKillMs?: number;
+  /** Le temps laissé à des arrêts rapprochés pour se dire ensemble à l'agent. */
+  arretsDitsMs?: number;
   /** Tous les combien relire le journal de Claude tant qu'une commande tourne en arrière-plan (défaut : JOURNAL_MS). */
   journalMs?: number;
   /** Le harnais est-il posé dans ce dossier (essais) ; par défaut, ses réglages et le registre des paquets. */
@@ -957,9 +968,47 @@ export class SessionManager extends EventEmitter {
     return this.estCto(row) && (this.live.get(row.id)?.sansGardes === true || !this.gardesLa());
   }
 
-  /** Ce que l'écran en dit : avec Antigravity ou OpenCode, le paquet posé n'arrête pas les gestes risqués. */
+  /** Ce que l'écran en dit : avec Antigravity, ou OpenCode sans les gardes vues chargées, rien n'arrête un geste risqué. */
   private sansProtections(row: SessionRow): boolean {
-    return this.estCto(row) && (row.provider !== "claude" || this.sansGardes(row));
+    if (!this.estCto(row)) return false;
+    if (row.provider === "opencode") return !this.gardesOpencode()?.chargee;
+    return row.provider !== "claude" || this.sansGardes(row);
+  }
+
+  gardesOpencode(): HarnaisOpenCode | undefined {
+    return this.opts.opencodeEnv && etatOpencode(this.opts.opencodeEnv);
+  }
+
+  /** « Poser » ou « Retirer les gardes » chez OpenCode, sur le clic de l'humain seulement : un geste à la fois. */
+  gesteOpencode(geste: "poser" | "retirer"): Promise<BrancherGardesResult> {
+    const suite = this.branchements.catch(() => {}).then(() => this.poserOpencode(geste));
+    this.branchements = suite;
+    return suite;
+  }
+
+  private async poserOpencode(geste: "poser" | "retirer"): Promise<BrancherGardesResult> {
+    const non = (raison: string): BrancherGardesResult => ({ ok: false, raison, message: null });
+    const env = this.opts.opencodeEnv;
+    if (!env) return non("HUD ne lit pas la configuration d'OpenCode sur ce service.");
+    const sait = (r: string | null): r is string => r !== null && existsSync(join(r, "py", "opencode.py"));
+    const duCompte = findHarnaisRoot(this.opts.roots, undefined, this.compteClaude());
+    // Pour retirer, la copie posée sait aussi se retirer : un paquet revenu en arrière ne bloque pas le retrait.
+    const racine = sait(duCompte) ? duCompte : geste === "retirer" && sait(copiePosee(env)) ? copiePosee(env) : null;
+    if (!racine) {
+      if (!duCompte) return non("Le paquet harnais est introuvable sur ce poste.");
+      return non(`Le paquet harnais de ce compte (${versionDe(duCompte) ?? "version illisible"}) ne sait pas garder OpenCode : il faut la 1.5.0 ou plus.`);
+    }
+    if (!findPython()) return non("Python est introuvable sur ce poste : les gardes ne pourraient pas tourner.");
+    const propres = Object.fromEntries(["HOME", "USERPROFILE", "XDG_CONFIG_HOME"].flatMap((k) => (env[k] ? [[k, env[k]!]] : [])));
+    const r = await runHarnais(racine, ["opencode", ...(geste === "retirer" ? ["--retire"] : []), "--go"], { cwd: homedir(), env: propres, timeoutMs: 60_000 });
+    // La session CTO sur OpenCode change d'état avec la pose : la liste le dit sans attendre son prochain message.
+    for (const s of this.store.listSessions()) if (s.provider === "opencode" && this.estCto(s)) this.emit("session", this.show(s));
+    if (!r.ok) return non(`La commande du harnais a échoué : ${(r.stderr || r.stdout).trim().slice(-400) || `code ${r.code}`}`);
+    const apres = etatOpencode(env);
+    if (geste === "poser" && !apres.posee) return non("La commande a répondu, mais les gardes ne sont pas posées chez OpenCode.");
+    if (geste === "retirer" && apres.posee) return non("La commande a répondu, mais les gardes sont toujours chez OpenCode.");
+    const message = geste === "poser" ? "Gardes posées pour tous les agents OpenCode de cet ordinateur. Leur chargement se verra à la prochaine session OpenCode." : "Gardes retirées d'OpenCode : plus aucun de ses agents n'est retenu par le harnais.";
+    return { ok: true, raison: null, message };
   }
 
   private sansGardesDisque(row: SessionRow): boolean {
@@ -1045,6 +1094,86 @@ export class SessionManager extends EventEmitter {
     // Un CTO sans harnais l'attend déjà : il le reçoit du même clic. Les autres agents ne sont pas touchés.
     void this.pose.demander(sondes, true).catch((e: Error) => console.warn("harnais du CTO non posé :", e.message));
     return { ...prerequis, harnais: this.etatPaquet() };
+  }
+
+  /** Branche les gardes du harnais sur des agents que HUD vient de créer. Rend ce qui manque, dit à l'humain ; `null` : rien. */
+  async inscrireHarnais(agents: { name: string; cwd: string }[]): Promise<string | null> {
+    const claude = await this.claudeSeul();
+    const dit = (noms: string[], pourquoi: string) => `Les gardes du harnais ne sont pas actives pour ${noms.join(", ")} : ${pourquoi}`;
+    if (typeof claude === "string") return dit(agents.map((a) => a.name), claude);
+    // Sur le compte que ces agents prendront en démarrant : chaque compte a son registre.
+    const compte = this.opts.compteActif?.();
+    const manques = await this.paquet.inscrireTous(compte ? { ...claude, env: { ...(claude.env ?? process.env), CLAUDE_CONFIG_DIR: compte } } : claude, agents.map((a) => a.cwd));
+    if (!manques.length) return null;
+    const { raison, detail } = manques[0]!.cause;
+    return dit(agents.filter((a) => manques.some((m) => m.dossier === a.cwd)).map((a) => a.name), detail ? `${raison} (${detail})` : raison);
+  }
+
+  /** Le dossier du compte Claude actif, celui qu'une session neuve prend ; vide : celui de la machine. */
+  compteClaude(): string {
+    if (this.opts.compteActif) return this.opts.compteActif() ?? "";
+    const cmd = this.command("claude");
+    return (cmd.ok && cmd.cmd.env?.CLAUDE_CONFIG_DIR) || "";
+  }
+
+  private sessionsClaude(): SessionRow[] {
+    return this.store.listSessions().filter((s) => s.provider === "claude" && s.kind !== "chat" && !s.archived);
+  }
+
+  /** Les comptes sur lesquels cet agent démarre : l'actif pour une session neuve, et celui de chacune des siennes. */
+  private comptesDe(cwd: string, actif = this.compteClaude(), sessions = this.sessionsClaude()): string[] {
+    const siens = sessions.filter((s) => memeDossier(s.cwd, cwd)).map((s) => this.onAccount(s.id, { CLAUDE_CONFIG_DIR: actif }).CLAUDE_CONFIG_DIR ?? "");
+    return [...new Set([actif, ...siens])];
+  }
+
+  /** Dit de chaque agent si ses gardes manquent. Le CTO a sa propre pose. */
+  avecGardes(agents: HarnaisAgentStatus[]): HarnaisAgentStatus[] {
+    const cto = this.dossierCto();
+    // Lus une fois pour tout le parc : cette lecture se fait sur le fil du service.
+    const actif = this.compteClaude();
+    const sessions = this.sessionsClaude();
+    return agents.map((a) => {
+      if (cto && memeDossier(a.cwd, cto)) return a;
+      const comptes = this.comptesDe(a.cwd, actif, sessions);
+      const gardesManquantes = !comptes.every((c) => gardesActives(a.cwd, c));
+      return { ...a, gardesManquantes, harnaisVersion: a.harnaisVersion ?? (gardesManquantes ? null : versionPrise(a.cwd, comptes[0]!)) };
+    });
+  }
+
+  private branchements: Promise<unknown> = Promise.resolve();
+
+  /** « Brancher les gardes », sur le clic de l'humain : un à la fois, ils partagent les registres des comptes. */
+  brancherGardes(cwd: string): Promise<BrancherGardesResult> {
+    const suite = this.branchements.catch(() => {}).then(() => this.brancher(cwd));
+    this.branchements = suite;
+    return suite;
+  }
+
+  /** Inscrit le paquet pour ce dossier, sans toucher à ses consignes. */
+  private async brancher(cwd: string): Promise<BrancherGardesResult> {
+    const non = (raison: string): BrancherGardesResult => ({ ok: false, raison, message: null });
+    const cto = this.dossierCto();
+    if (cto && memeDossier(cwd, cto)) return non("Les gardes du CTO se posent depuis sa conversation.");
+    // Claude réécrit les réglages à l'inscription : illisibles, ce qu'ils portent serait perdu.
+    const illisible = reglagesIllisibles([join(cwd, ".claude", "settings.json"), join(cwd, ".claude", "settings.local.json")]);
+    if (illisible) return non(illisible);
+    if (!findPython()) return non("Python est introuvable sur ce poste : les gardes ne pourraient pas tourner.");
+    const claude = await this.claudeSeul();
+    if (typeof claude === "string") return non(`Claude Code n'a pas pu être lancé : ${claude}`);
+    const comptes = this.comptesDe(cwd);
+    const ditCause = (c: Cause) => non(c.detail ? `${c.raison} (${c.detail})` : c.raison);
+    for (const compte of comptes) {
+      const { CLAUDE_CONFIG_DIR: _, ...env } = claude.env ?? process.env;
+      const agent = { ...claude, env: compte ? { ...env, CLAUDE_CONFIG_DIR: compte } : env };
+      const absent = await this.paquet.obtenir(agent);
+      if (absent) return ditCause(absent);
+      const [manque] = await this.paquet.inscrireTous(agent, [cwd]);
+      if (manque) return ditCause(manque.cause);
+    }
+    if (!comptes.every((c) => gardesActives(cwd, c)))
+      return non("L'inscription est faite, mais les gardes restent inactives : un réglage de ce dossier (.claude/settings.local.json) ou du compte coupe le paquet.");
+    const ouvertes = this.sessionsClaude().some((s) => memeDossier(s.cwd, cwd) && this.live.has(s.id));
+    return { ok: true, raison: null, message: `Gardes branchées pour ${basename(cwd)}.${ouvertes ? " Sa conversation ouverte les prendra après « Redémarrer »." : ""}` };
   }
 
   /** Pose le harnais chez le CTO ; `seule` : à sa création, sans clic, si le paquet est déjà là ou en route. */
@@ -1766,6 +1895,9 @@ export class SessionManager extends EventEmitter {
         }
         live.lastUpdate = Date.now(); // un sous-agent qui avance est aussi un signe de vie de son agent
         if (live.paralleles.prendre(params?.sessionId, u, () => this.suivreJournal(id, live))) return;
+        // Après une reprise, le connecteur redit le modèle de sous-agents d'avant, que HUD ne connaît plus : ce n'est
+        // pas celui de l'agent. Le 31/12, deux agents en Opus se sont ainsi affichés en Haiku.
+        if (u?.sessionUpdate === "config_option_update" && ((sid && params?.sessionId !== sid) || u._meta?.claudeCode?.parentToolUseId)) return;
         this.onUpdate(id, row.provider, live, u);
       };
       conn.on("notification", (method: string, params: any) => {
@@ -1778,12 +1910,15 @@ export class SessionManager extends EventEmitter {
       const nom = row.titleFixed && row.title ? { options: { extraArgs: { name: row.title } } } : {};
       // La consigne du CTO s'ajoute à celle de Claude, sans fichier ; elle part avec le processus.
       const named = row.provider === "claude" ? { _meta: { claudeCode: { emitRawSDKMessages: ECOUTE_INIT, ...nom }, ...(consigne ? { systemPrompt: { append: consigne } } : {}) } } : {};
+      // Les dossiers rattachés à cet agent : seulement à un moteur qui les annonce (champ du protocole).
+      const enPlus = init?.agentCapabilities?.sessionCapabilities?.additionalDirectories ? this.dossiersDe(row) : [];
+      const dossiers = enPlus.length ? { additionalDirectories: enPlus } : {};
       if (sid && canLoad) {
         try {
           replaying = true;
           // Le fil a déjà la conversation : un agent qui sait la reprendre sans la redire le fait ainsi.
           const methode = !past && init?.agentCapabilities?.sessionCapabilities?.resume ? "session/resume" : "session/load";
-          res = await conn.request<any>(methode, { sessionId: sid, cwd: row.cwd, mcpServers: this.mcpServers(row), ...named }, this.opts.repriseTimeoutMs ?? this.opts.initTimeoutMs ?? REPRISE_MS);
+          res = await conn.request<any>(methode, { sessionId: sid, cwd: row.cwd, mcpServers: this.mcpServers(row), ...dossiers, ...named }, this.opts.repriseTimeoutMs ?? this.opts.initTimeoutMs ?? REPRISE_MS);
           if (this.stopped || this.removed.has(id)) throw new Error("session fermée");
           if (past) for (const m of past.messages()) this.emitEvent(id, row.provider, "history", m);
         } catch (e) {
@@ -1804,7 +1939,7 @@ export class SessionManager extends EventEmitter {
         sid = null;
       }
       if (!sid) {
-        res = await conn.request<any>("session/new", { cwd: row.cwd, mcpServers: this.mcpServers(row), ...named }, t);
+        res = await conn.request<any>("session/new", { cwd: row.cwd, mcpServers: this.mcpServers(row), ...dossiers, ...named }, t);
         if (this.stopped || this.removed.has(id)) throw new Error("session fermée");
         sid = res?.sessionId;
         if (typeof sid !== "string" || !sid) throw new Error("l'agent n'a pas donné d'identifiant de session");
@@ -2081,6 +2216,72 @@ export class SessionManager extends EventEmitter {
     return { relances: arretes, echecs, sessionId: recente?.id ?? null };
   }
 
+  /** Les conversations de code tenues dans ce dossier ou plus bas ; une copie isolée compte pour son dossier d'origine. */
+  private sessionsSous(dossier: string): SessionRow[] {
+    const base = cleSansCasse(dossier);
+    return this.store.listSessions().filter((r) => {
+      if (r.kind === "chat") return false;
+      const c = cleSansCasse(r.worktree?.origin ?? r.cwd);
+      return c === base || c.startsWith(base + "/");
+    });
+  }
+
+  /** Pourquoi ce dossier ne peut pas partir maintenant : quelqu'un y travaille ou attend. `null` : tout y est au repos. */
+  dossierOccupe(dossier: string): string | null {
+    if (this.stopped || this.draining) return "HUD est en train de s'arrêter.";
+    if (this.fige(dossier)) return "Son profil est en train de changer : attends un instant.";
+    // Rattaché ou non, ce qui travaille chez l'agent principal peut toucher ce dossier.
+    const garde = lireGarde(this.store.getSetting(CLE_DOSSIERS));
+    const principaux = Object.entries(garde.rattaches).filter(([d]) => memeDossier(d, dossier)).map(([, p]) => p);
+    const rows = [...this.sessionsSous(dossier), ...principaux.flatMap((p) => this.sessionsDu(p))];
+    for (const r of rows) {
+      if (this.outside.has(r.id)) return "Il est ouvert dans un terminal, hors de HUD : ferme-le d'abord.";
+      const attend = r.status.startsWith("waiting") || this.connecting.has(r.id) || this.departs.has(r.id) || this.hudTurns.has(r.id);
+      if (attend || (!r.archived && this.raisonOccupee(r, "au travail"))) return "Il travaille ou attend ta réponse : réponds-lui, ou attends la fin.";
+      if (this.live.get(r.id)?.paralleles.commandes().some((c) => c.suivie)) return "Une de ses commandes tourne encore : attends sa fin ou arrête-la.";
+    }
+    return null;
+  }
+
+  /**
+   * Éteint les agents au repos de ce dossier, fait `geste`, puis archive leurs conversations : rien n'en est effacé.
+   * Le geste raté, rien n'est archivé, et ils reprendront à leur prochain message.
+   */
+  async retirerDossier(dossier: string, geste: (ids: string[]) => Promise<void>): Promise<void> {
+    const non = this.dossierOccupe(dossier);
+    if (non) throw new Error(non);
+    const rows = this.sessionsSous(dossier);
+    // Contrôle et fermeture aux départs sans rien attendre entre les deux.
+    let finir = () => {};
+    const attente = new Promise<void>((r) => (finir = r));
+    const figes = [...new Set([dossier, ...rows.map((r) => r.cwd)])];
+    for (const d of figes) this.figes.set(d, attente);
+    try {
+      const fins: Promise<boolean>[] = [];
+      for (const r of rows) {
+        const live = this.live.get(r.id);
+        if (!live || live.conn.isClosed) continue;
+        clearTimeout(live.idleTimer);
+        this.unwatch(r.id);
+        this.live.delete(r.id);
+        live.conn.close();
+        fins.push(Promise.race([live.conn.done.then(() => true), new Promise<boolean>((ok) => setTimeout(() => ok(false), 8000).unref())]));
+      }
+      if ((await Promise.all(fins)).includes(false)) throw new Error("Son agent ne s'est pas arrêté : rien n'est changé, réessaie.");
+      await geste(rows.map((r) => r.id));
+      for (const r of rows) if (!r.archived) this.touch(r.id, { archived: true, status: "idle" });
+    } finally {
+      for (const d of figes) this.figes.delete(d);
+      finir();
+    }
+  }
+
+  /** Les autres dossiers de l'agent de cette conversation, pour le moteur qui sait les prendre. */
+  private dossiersDe(row: SessionRow): string[] {
+    if (row.kind === "chat" || row.provider !== "claude") return [];
+    return dossiersEnPlus(row.worktree?.origin ?? row.cwd, lireGarde(this.store.getSetting(CLE_DOSSIERS)), this.opts.roots);
+  }
+
   lireReglage<T>(cle: string): T | null {
     return this.store.getSetting<T>(cle);
   }
@@ -2265,9 +2466,14 @@ export class SessionManager extends EventEmitter {
    * réponse ne viendra dire la fin de ce tour ; un chien de garde la guette.
    */
   private watchOutside(id: string, live: Live): void {
-    const delai = this.opts.outsideTurnIdleMs ?? OUTSIDE_TURN_IDLE_MS;
+    const delai = this.silenceHors(id, live);
     if (delai <= 0 || this.watchdogs.has(id) || this.hudTurnInFlight(id, live)) return;
     this.armWatchdog(id, live, delai);
+  }
+
+  /** Un tour dont l'agent annonce la fin a droit au silence d'un tour de HUD ; les autres, à trois minutes. */
+  private silenceHors(id: string, live: Live): number {
+    return live.paralleles.enTourSeul() ? this.turnSilenceLimit(id, live) : (this.opts.outsideTurnIdleMs ?? OUTSIDE_TURN_IDLE_MS);
   }
 
   private armWatchdog(id: string, live: Live, ms: number): void {
@@ -2287,7 +2493,8 @@ export class SessionManager extends EventEmitter {
     if (this.hudTurnInFlight(id, live)) return; // le tour de HUD a pris la suite : sa réponse fera foi
     const row = this.store.getSession(id);
     if (!row || !this.inTurn(row)) return; // déjà au repos
-    const delai = this.opts.outsideTurnIdleMs ?? OUTSIDE_TURN_IDLE_MS;
+    const delai = this.silenceHors(id, live);
+    if (delai <= 0) return;
     // Une demande ouverte attend l'humain, pas l'agent : elle n'est jamais balayée.
     if (live.pending.size || live.asks.size) return this.armWatchdog(id, live, delai);
     const quiet = Date.now() - live.lastUpdate;
@@ -2302,10 +2509,12 @@ export class SessionManager extends EventEmitter {
   private outsideTurnEnded(id: string, live: Live, why: "signal" | "silence"): void {
     if (this.stopped || this.removed.has(id) || this.live.get(id) !== live || this.hudTurnInFlight(id, live)) return;
     if (live.pending.size || live.asks.size) return;
+    if (why === "signal" && live.paralleles.enTourSeul()) return; // ce tour-là annonce lui-même sa fin
     const row = this.store.getSession(id);
     if (!row || !this.inTurn(row)) return;
     this.unwatch(id);
-    const delai = this.opts.outsideTurnIdleMs ?? OUTSIDE_TURN_IDLE_MS;
+    const delai = this.silenceHors(id, live);
+    live.paralleles.oublierToursSeuls();
     const text =
       why === "signal"
         ? "L'agent a fini un tour lancé hors de HUD (message d'une autre session ou tâche de fond) : la session revient au repos, les messages en attente partent."
@@ -2328,7 +2537,10 @@ export class SessionManager extends EventEmitter {
     const permis = this.agentPrefs().allowBypassMode;
     // Le CTO sans ses gardes : aucun « oui » qui vaille pour la suite, et un plan approuvé reste en Manuel.
     const restreint = live.sansGardes === true;
-    const options = permissionOptions(req.params?.options)
+    const offertes = permissionOptions(req.params?.options);
+    // Une demande de garde n'offre pas « toujours », et OpenCode n'en transmet pas le motif par ce protocole (2.6.7).
+    const sansMotif = provider === "opencode" && !offertes.some((o) => o.kind === "allow_always") && Boolean(this.gardesOpencode()?.posee);
+    const options = offertes
       .filter((o) => permis || !plan || !PLAN_SANS_GARDE.test(o.optionId))
       .filter((o) => !restreint || (plan ? !o.kind.startsWith("allow") || o.optionId === "exit-plan-default" : o.kind !== "allow_always"));
     const key = permissionKey(tc);
@@ -2354,6 +2566,7 @@ export class SessionManager extends EventEmitter {
       ...(live.paralleles.nom(req.params?.sessionId) ? { subagent: live.paralleles.nom(req.params?.sessionId) } : {}),
       ...(origin.nature === "garde" ? { guard: origin.motif || "une garde demande ton accord" } : {}),
       ...(plan ? { plan } : {}),
+      ...(sansMotif ? { sansMotif } : {}),
     };
     const row = this.store.getSession(id);
     // Une conversation refuse d'elle-même ce qui sort de son rôle ; l'écran montre la demande et le refus.
@@ -2434,8 +2647,34 @@ export class SessionManager extends EventEmitter {
         const vrai = models.find((m) => m.id === "default")?.description;
         return models.find((m) => m.id !== "default" && m.name === vrai)?.name;
       },
+      (ouvert) => {
+        const live = this.live.get(id);
+        if (live?.paralleles === p) (ouvert ? this.tourSeulOuvert(id, live) : this.tourSeulFini(id, live));
+      },
     );
     return p;
+  }
+
+  /**
+   * L'agent s'est mis au travail de lui-même (sa commande de fond a fini, sa surveillance a vu quelque chose) : sans
+   * cela il s'affichait au repos, et l'installation de HUD pouvait le couper en plein travail (31/12).
+   */
+  private tourSeulOuvert(id: string, live: Live): void {
+    if (this.stopped || this.removed.has(id) || this.hudTurnInFlight(id, live)) return;
+    this.touch(id, { status: this.busy(live) });
+    this.unwatch(id); // un délai déjà armé serait celui d'un tour sans fin annoncée
+    this.watchOutside(id, live);
+  }
+
+  /** Ce tour est fini, l'agent l'a dit : la session revient au repos et la file repart. */
+  private tourSeulFini(id: string, live: Live): void {
+    if (this.stopped || this.removed.has(id) || this.hudTurnInFlight(id, live) || live.pending.size || live.asks.size) return;
+    const row = this.store.getSession(id);
+    if (!row || !this.inTurn(row)) return;
+    this.unwatch(id);
+    this.touch(id, { status: this.rest(id) });
+    this.suivreCompte(id);
+    void this.next(id);
   }
 
   private garderVifs(id: string, p: Paralleles | null): void {
@@ -2504,12 +2743,13 @@ export class SessionManager extends EventEmitter {
   }
 
   /** Arrête une commande en arrière-plan, et elle seule. Rejette si l'agent n'a pas pu : elle tourne encore. */
-  private async arreterCommande(live: Live, commande: string): Promise<void> {
+  private async arreterCommande(id: string, live: Live, commande: string): Promise<void> {
     try {
       const r = await live.conn.request<{ stopped?: boolean }>("_session/async_task/stop", { sessionId: live.providerSessionId, asyncTaskId: commande }, this.opts.turnKillMs ?? TURN_KILL_MS);
       // « stopped » faux : pour l'agent elle ne tournait déjà plus ; ce n'est pas l'humain qui l'a arrêtée.
       if (!r?.stopped) live.paralleles.arretRefuse(commande);
       live.paralleles.commandeFinie(commande, "cancelled");
+      if (r?.stopped) this.direArret(id, live, commande);
     } catch (e) {
       live.paralleles.arretRefuse(commande);
       throw new Error(`cette commande n'a pas pu être arrêtée : ${(e as Error).message}`);
@@ -2519,13 +2759,45 @@ export class SessionManager extends EventEmitter {
   /** Arrête un sous-agent ou une commande en arrière-plan, et lui seul. Un sous-agent sans réponse est tenu pour arrêté. */
   cancelSubagent(id: string, sousAgent: string): void | Promise<void> {
     const live = this.live.get(id);
-    if (live?.paralleles.demanderArretCommande(sousAgent)) return this.arreterCommande(live, sousAgent);
+    if (live?.paralleles.demanderArretCommande(sousAgent)) return this.arreterCommande(id, live, sousAgent);
     if (!live?.paralleles.demanderArret(sousAgent)) throw new Error("ce sous-agent ne travaille plus");
     live.conn.notify("session/cancel", { sessionId: sousAgent });
+    this.direArret(id, live, sousAgent);
     const t = setTimeout(() => {
       if (!this.stopped && !this.removed.has(id)) live.paralleles.arreteSansReponse(sousAgent);
     }, this.opts.turnKillMs ?? TURN_KILL_MS);
     t.unref?.();
+  }
+
+  /** Ce que l'humain vient d'arrêter, par session, et pas encore dit à son agent. */
+  private readonly arretsADire = new Map<string, { noms: string[]; timer: NodeJS.Timeout }>();
+
+  /**
+   * L'humain a arrêté ce que l'agent menait en parallèle : HUD le lui dit tout de suite (l'humain, 31/12 : « j'ai
+   * arrêté un de tes process mais tu n'as pas été prévenu »). Mesuré avec Claude ce jour-là : au repos, il ne
+   * l'apprenait qu'au message suivant ; au travail, aussitôt, mais sans savoir de qui.
+   */
+  private direArret(id: string, live: Live, quoi: string): void {
+    const avant = this.arretsADire.get(id);
+    clearTimeout(avant?.timer);
+    const noms = [...(avant?.noms ?? []), live.paralleles.titre(quoi) ?? "une commande"];
+    const timer = setTimeout(() => {
+      this.arretsADire.delete(id);
+      void this.envoyerArrets(id, noms).catch(() => {
+        /* dit au fil de la session par un événement d'erreur */
+      });
+    }, this.opts.arretsDitsMs ?? ARRETS_DITS_MS);
+    timer.unref?.();
+    this.arretsADire.set(id, { noms, timer });
+  }
+
+  private async envoyerArrets(id: string, noms: string[]): Promise<void> {
+    const row = this.store.getSession(id);
+    if (!row || row.archived || this.stopped || this.removed.has(id)) return;
+    const from: From = { id: "hud", title: "HUD", kind: "message" };
+    const liste = noms.map((n) => `« ${n} »`).join(", ");
+    const texte = `L'humain vient d'arrêter depuis HUD : ${liste}. Ne relance rien de cela sans qu'il le demande. Dis-lui en une ou deux phrases ce que cet arrêt laisse en suspens, puis continue ce qui n'en dépend pas.`;
+    if (!(await this.steer(id, row, texte, from, false))) await this.prompt(id, texte, [], from);
   }
 
   /** La fin de ce qu'une commande en arrière-plan a écrit ; `null` si elle est inconnue ou son fichier parti. */
@@ -3825,6 +4097,8 @@ export class SessionManager extends EventEmitter {
         this.hudTurns.delete(id);
         clearTimeout(this.turnGuards.get(id));
         this.turnGuards.delete(id);
+        // Il a pu enchaîner sur un tour à lui avant que HUD ait rangé celui-ci.
+        if (this.live.get(id) === activeLive && activeLive.paralleles.enTourSeul()) this.tourSeulOuvert(id, activeLive);
         if (shouldRecycle && !this.stopped && !this.removed.has(id)) {
           activeLive.recycling = true;
           if (this.live.get(id) === activeLive) this.live.delete(id);
@@ -4692,7 +4966,8 @@ export class SessionManager extends EventEmitter {
     // Rien d'elle ne reste en mémoire ; son agent, s'il démarrait, s'arrête de lui-même en la voyant retirée.
     clearTimeout(this.turnGuards.get(id));
     clearTimeout(this.watchdogs.get(id));
-    for (const m of [this.live, this.queues, this.pausedQueues, this.rebonds, this.envoiSeul, this.starting, this.contextCache, this.turnFrom, this.hudTurns, this.watchdogs, this.turnGuards, this.receiving, this.notes, this.sentPrefs, this.replies, this.written, this.background, this.gestes, this.echoes]) m.delete(id);
+    clearTimeout(this.arretsADire.get(id)?.timer);
+    for (const m of [this.arretsADire, this.live, this.queues, this.pausedQueues, this.rebonds, this.envoiSeul, this.starting, this.contextCache, this.turnFrom, this.hudTurns, this.watchdogs, this.turnGuards, this.receiving, this.notes, this.sentPrefs, this.replies, this.written, this.background, this.gestes, this.echoes]) m.delete(id);
     this.garde?.dire(id, null, null);
     if (this.opts.attachmentsDir) removeImages(this.opts.attachmentsDir, id);
     if (this.opts.opencodeDir) rmSync(join(this.opts.opencodeDir, `${id}.json`), { force: true });

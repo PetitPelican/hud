@@ -1,6 +1,7 @@
 // L'assemblage : barre latérale, conversation, barre de saisie, panneau latéral.
 import { PosteDistant } from "./components/PosteDistant.tsx";
 import { direPoste } from "./lib/poste.ts";
+import { coupureDeMaj, DIT_MAJ, useEnMaj } from "./lib/maj.ts";
 import { ChoixPoste, MarquePosteOuvert } from "./components/MarquePoste.tsx";
 import { Marque } from "./components/Marque.tsx";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -10,7 +11,7 @@ import { PointAttente, useAttenteMasquee } from "./components/Conversations.tsx"
 import { ApercuPanneau } from "./components/ApercuPanneau.tsx";
 import { Composer, PROVIDER } from "./components/Composer.tsx";
 import { FilePanel } from "./components/FilePanel.tsx";
-import { Backlog } from "./components/Backlog.tsx";
+import { PlanPanneau } from "./components/PlanPanneau.tsx";
 import { GitOnglet } from "./components/GitOnglet.tsx";
 import { FilesPanel } from "./components/FilesPanel.tsx";
 import { MoreMenu } from "./components/Menu.tsx";
@@ -40,12 +41,27 @@ import { useReleveServices, useServices } from "./lib/services.ts";
 import type { HarnaisParcours, ProviderId } from "../../../packages/protocol/src/index.ts";
 import { etatParcours } from "./lib/parcours.ts";
 import { icone, iconeAccueil } from "./lib/logo.ts";
+import { useEntete } from "./lib/entete.ts";
+import { suivreFil, useCoupure } from "./lib/retour.ts";
+
+/** Une condition de taille de fenêtre, suivie en direct. */
+function useEcran(condition: string): boolean {
+  const [vrai, setVrai] = useState(() => window.matchMedia(condition).matches);
+  useEffect(() => {
+    const m = window.matchMedia(condition);
+    const suivre = () => setVrai(m.matches);
+    suivre();
+    m.addEventListener("change", suivre);
+    return () => m.removeEventListener("change", suivre);
+  }, [condition]);
+  return vrai;
+}
 
 export function App() {
   const { rename, archive, pin, step } = usePick("rename", "archive", "pin", "step");
   const [naming, setNaming] = useState<string | null>(null);
   const { utilisables, aucun, etat: etatService } = useServices();
-  const { authed, boot, activeId, splitId, sessions, panel, viewing, openFiles, activeFile, sidebar, theme, compact, logo, notice, set, providers, draftProvider, draftChat, toggleRail, connected, sheet, tab, poste, closeAllFiles } = usePick("authed", "boot", "activeId", "splitId", "sessions", "panel", "viewing", "openFiles", "activeFile", "sidebar", "theme", "compact", "logo", "notice", "set", "providers", "draftProvider", "draftChat", "toggleRail", "connected", "sheet", "tab", "poste", "closeAllFiles");
+  const { authed, boot, activeId, splitId, sessions, panel, viewing, openFiles, activeFile, centerLayout, sidebar, theme, compact, logo, notice, set, providers, draftProvider, draftChat, toggleRail, connected, sheet, tab, poste, closeAllFiles } = usePick("authed", "boot", "activeId", "splitId", "sessions", "panel", "viewing", "openFiles", "activeFile", "centerLayout", "sidebar", "theme", "compact", "logo", "notice", "set", "providers", "draftProvider", "draftChat", "toggleRail", "connected", "sheet", "tab", "poste", "closeAllFiles");
   const activeHostId = useStore((s) => s.activeHostId);
   const compte = useEntreeCompte(activeId ? sessions[activeId] : null);
   // L'application de bureau le lit : une réponse du poste affiché ne se notifie pas, celle d'un autre si.
@@ -53,16 +69,14 @@ export function App() {
   // Le mode Atelier : sa page au centre, ni session ni panneau de session.
   const atelier = tab === "atelier" && !poste;
   const causeFil = useStore((s) => s.causeFil);
+  const maj = useEnMaj(useStore((s) => s.activeHostId)) && coupureDeMaj(causeFil);
   const nomPoste = useStore((s) => s.remoteHosts.find((h) => h.id === s.activeHostId)?.name ?? "Le poste distant");
   const attente = useAttenteMasquee();
   const [palette, setPalette] = useState(false);
   // Une coupure d'un instant ne se dit pas : le fil se rebranche seul. Au-delà, on le dit.
-  const [lost, setLost] = useState(false);
-  useEffect(() => {
-    if (connected || !authed) return setLost(false);
-    const t = setTimeout(() => setLost(true), 2500);
-    return () => clearTimeout(t);
-  }, [connected, authed]);
+  // Au retour sur la page, on se rebranche d'abord : la panne ne se dit que si ça ne vient pas.
+  const coupure = useCoupure((s) => s.coupure);
+  useEffect(() => suivreFil(authed === true && !connected), [connected, authed]);
 
   useEffect(() => void boot(), [boot]);
   useEffect(() => void (authed && chargerLeReste()), [authed]);
@@ -132,18 +146,16 @@ export function App() {
   const running = tl.running || session?.status === "running" || session?.status === "waiting_permission";
   // Le panneau des modifications se relit à chaque outil fini et à chaque fin de tour.
   const tick = useMemo(() => tl.items.reduce((n, it) => n + (it.kind === "tools" ? it.tools.filter((t) => t.status === "completed").length : it.kind === "turn_end" ? 1 : 0), 0) + tl.agents.reduce((n, a) => n + a.gestes.filter((t) => t.status === "completed").length, 0), [tl]);
-  // Un fichier ouvert vient à droite, à la place du Suivi ; les autres panneaux restent à côté de lui.
+  // Un fichier ouvert vient au milieu, sur la conversation, et la barre de droite ne bouge pas. Placé à côté, il prend la
+  // place du Suivi. Sous 1024 px, une seule colonne tient : il la couvre.
   const apercu = Boolean(session && activeFile && openFiles.length) && !atelier;
-  const droit = apercu && panel === "rail" ? null : panel;
+  const large = useEcran("(width >= 1024px)");
+  const auMilieu = apercu && large && centerLayout === "milieu";
+  const droit = apercu && !auMilieu && panel === "rail" ? null : panel;
   // Avec un autre panneau en plus, la conversation ne tient à côté qu'à partir de 1400 px.
-  const masque = atelier ? "" : apercu && droit ? "hidden min-[1400px]:flex min-[1400px]:min-w-[20rem]" : apercu ? "hidden lg:flex lg:min-w-[20rem]" : droit ? "hidden lg:flex" : "";
-  const [etroit, setEtroit] = useState(() => window.matchMedia("(width < 1400px)").matches);
-  useEffect(() => {
-    const m = window.matchMedia("(width < 1400px)");
-    const suivre = () => setEtroit(m.matches);
-    m.addEventListener("change", suivre);
-    return () => m.removeEventListener("change", suivre);
-  }, []);
+  const masque = atelier ? "" : auMilieu ? "" : apercu && droit ? "hidden min-[1400px]:flex min-[1400px]:min-w-[20rem]" : apercu ? "hidden lg:flex lg:min-w-[20rem]" : droit ? "hidden lg:flex" : "";
+  const etroit = useEcran("(width < 1400px)");
+  const { entete, panneauxAuMenu } = useEntete();
   // Étape de parcours en cours pour la session active (bandeau discret sous l'en-tête).
   const [parcours, setParcours] = useState<HarnaisParcours | null>(null);
   const loadHarnaisAgent = useStore((s) => s.loadHarnaisAgent);
@@ -196,7 +208,7 @@ export function App() {
         </>
       )}
       <main inert={premier} className={`flex min-w-0 flex-1 flex-col ${masque}`}>
-        <header className={`bar flex shrink-0 items-center gap-2 px-3 max-[400px]:gap-1 max-[400px]:px-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 ${atelier && sidebar ? "md:hidden" : ""} ${poste ? "max-md:hidden" : ""}`}>
+        <header ref={entete} className={`group/tete bar flex shrink-0 items-center gap-2 px-3 max-[400px]:gap-1 max-[400px]:px-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 ${atelier && sidebar ? "md:hidden" : ""} ${poste ? "max-md:hidden" : ""}`}>
           {/* Au téléphone, la page d'une entrée de l'atelier ramène à celle d'où l'on vient. */}
           {atelier && (
             <span className="contents md:hidden">
@@ -220,7 +232,7 @@ export function App() {
           {session && !atelier && !poste && (
             <>
               {/* Sous 400 px, sa place va au nom : le service se lit dans son menu, sous la saisie. */}
-              <Marque service={session.provider} className="max-[400px]:hidden" />
+              <Marque service={session.provider} className="max-[400px]:hidden group-data-[nu]/tete:hidden" />
               {naming === null ? (
                 // Au téléphone, le compte passe sous le nom : côte à côte, les deux se coupaient.
                 <div className="flex min-w-0 items-center gap-1 max-md:flex-col max-md:items-start max-md:gap-0">
@@ -250,6 +262,14 @@ export function App() {
                   label="Actions sur la session"
                   className="grid h-8 w-8 shrink-0"
                   items={[
+                    // En-tête trop étroit pour eux et le nom : les trois panneaux passent ici.
+                    ...(panneauxAuMenu && session.kind !== "chat" && !droit
+                      ? [
+                          { label: "Fichiers", icone: "fichiers" as const, run: () => set({ panel: panel === "files" ? null : "files" }) },
+                          { label: "Fichiers modifiés", icone: "modifies" as const, run: () => set({ panel: panel === "diff" ? null : "diff" }) },
+                          { label: "Terminal", icone: "terminal" as const, run: () => useStore.getState().toggleTerminal() },
+                        ]
+                      : []),
                     { label: "Renommer", icone: "renommer", run: () => setNaming(session.title) },
                     ...(session.kind === "chat" ? [] : [{ label: "Réglages de l'agent…", aide: aide("reglages-agent"), icone: "reglages" as const, run: () => set({ sheet: "agent", reglagesAgent: { cwd: session.cwd, partie: null } }) }]),
                     ...compte,
@@ -293,7 +313,7 @@ export function App() {
               </span>
               {/* Barre ouverte, ils répéteraient ses onglets ; au téléphone, ils prendraient la place du nom. */}
               {session.kind !== "chat" && !droit && (
-                <span className="hidden items-center md:flex">
+                <span className="hidden items-center md:flex group-data-[menu]/tete:hidden">
                   <button
                     onClick={() => set({ panel: panel === "files" ? null : "files" })}
                     aria-pressed={panel === "files"}
@@ -363,16 +383,23 @@ export function App() {
             </button>
           </div>
         )}
-        {lost && !poste && (
-          <div role="status" className="mx-3 mb-1 shrink-0 rounded-xl border border-bad/40 bg-raised px-4 py-2 text-sm">
-            <span className="mr-2 inline-block h-2 w-2 rounded-full bg-bad" aria-hidden />
-            {causeFil === "hors-ligne" || causeFil === "non-publie" || causeFil === "muet"
+        {coupure && !poste && (
+          <div role="status" className={`mx-3 mb-1 shrink-0 rounded-xl border bg-raised px-4 py-2 text-sm ${maj || coupure === "reprise" ? "border-line" : "border-bad/40"}`}>
+            <span className={`mr-2 inline-block h-2 w-2 rounded-full ${maj || coupure === "reprise" ? "bg-accent" : "bg-bad"}`} aria-hidden />
+            {maj
+              ? `${DIT_MAJ}.`
+              : coupure === "reprise"
+              ? "Reconnexion…"
+              : causeFil === "hors-ligne" || causeFil === "non-publie" || causeFil === "muet"
               ? `${direPoste(causeFil, nomPoste).titre}. ${direPoste(causeFil, nomPoste).texte}`
               : "Le service ne répond plus. L'écran se rebranche dès qu'il revient."}
           </div>
         )}
         {poste ? <PosteDistant /> : atelier ? <AtelierPage /> : (
           <div className="flex min-h-0 flex-1 flex-col">
+            <div className="relative flex min-h-0 flex-1 flex-col">
+            {/* Couverte, la conversation garde sa place de lecture et ne prend plus le clavier. */}
+            <div inert={auMilieu} className="flex min-h-0 flex-1 flex-col">
             {accueilCto ? (
               <AccueilCto key={accueilCto.id} session={accueilCto} harnais={tl.items.find((it) => it.kind === "harnais")} />
             ) : session || tl.items.length ? (
@@ -402,17 +429,20 @@ export function App() {
                 </div>
               </div>
             )}
+            </div>
+            {auMilieu && session && garde("apercu " + activeFile, null, <ApercuPanneau sessionId={session.id} tick={tick} milieu />)}
+            </div>
             {!(neuve && aucun) && <Composer session={session} running={Boolean(running)} pending={tl.pending} asks={tl.asks} agents={tl.agents} commandes={tl.commandes} suggestion={tl.suggestion} queued={tl.queued} queuePaused={tl.queuePaused} liveUsage={tl.usage} />}
           </div>
         )}
       </main>
       {other && !panel && !apercu && !atelier && <Beside key={other.id} session={other} />}
-      {apercu && session && garde("apercu " + activeFile, null, <ApercuPanneau sessionId={session.id} tick={tick} seul={Boolean(droit) && etroit} />)}
+      {apercu && !auMilieu && session && garde("apercu " + activeFile, null, <ApercuPanneau sessionId={session.id} tick={tick} seul={Boolean(droit) && etroit} />)}
       {panel === "files" && session && !atelier && garde("files " + session.id, "files", <FilesPanel sessionId={session.id} tick={tick} />)}
       {panel === "diff" && session && !atelier && garde("diff " + session.id, "diff", <GitPanel sessionId={session.id} tick={tick} />)}
       {panel === "git" && session && session.kind !== "chat" && !atelier && garde("git " + session.id, "git", <GitOnglet session={session} />)}
       {droit === "rail" && session && !atelier && garde("rail " + session.id, "rail", <Rail session={session} tl={tl} tick={tick} />)}
-      {panel === "backlog" && session && !atelier && garde("backlog " + session.id, "backlog", <Backlog session={session} />)}
+      {panel === "plan" && session && !atelier && garde("plan " + session.id, "plan", <PlanPanneau session={session} />)}
       {panel === "terminal" && session && !atelier && garde("terminal " + session.id, "terminal", <TerminalPanel session={session} />)}
       {panel === "file" && session && !atelier && viewing && garde("file " + session.id + viewing, null, <FilePanel sessionId={session.id} path={viewing} tick={tick} />)}
       {palette && <Palette onClose={() => setPalette(false)} />}

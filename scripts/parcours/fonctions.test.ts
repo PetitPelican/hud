@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { relayToken } from "../../apps/daemon/src/relay.ts";
 import { SCHEMA_VERSION } from "../../apps/daemon/src/benchmarks.ts";
-import { attendre, demarrerHud, ETROIT, JETON, jouer, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
+import { attendre, demarrerHud, ETROIT, JETON, jouer, mettreACote, ORDINATEUR, session, TELEPHONE, type Hud, type Page } from "./banc.ts";
 
 let hud: Hud;
 let projet: string;
@@ -40,6 +40,7 @@ const aJugerDans = async (p: Page, noms: string[]) => {
   await envoyer(p, "bonjour");
   await libre(p);
   for (const n of noms) await montrerFichier(id, `${n.toLowerCase()}.html`, n);
+  if (await p.lire<boolean>("innerWidth >= 1024")) await mettreACote(p);
   await attendre("les cartes à juger", () => p.lire<boolean>(`${JSON.stringify(noms)}.every((n) => document.querySelector('[data-fil] [aria-label="Valider ' + n + '"]'))`));
 };
 /** Où est la main : son nom pour un lecteur d'écran, et si le clavier la voit. */
@@ -106,6 +107,12 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       await montrer("accueil.html", "Accueil");
       await attendre("les boutons au pied de l'aperçu", () => p.lire<boolean>(`Boolean(document.querySelector('${apercu} footer [aria-label="Valider Accueil"]'))`));
       await fermerApercu();
+      if (ou !== "téléphone") {
+        // Au milieu, l'avis se donne au pied de l'aperçu ; pour la suite, les cartes du fil, à côté.
+        await p.cliquer("Valider Accueil", `${apercu} footer button`);
+        await p.cliquer("Annuler l'avis sur Accueil", `${apercu} footer button`);
+        await mettreACote(p);
+      }
       const avant = await bulles(p);
       // Une carte seule : notée, rien ne part.
       await p.cliquer("Valider Accueil");
@@ -243,6 +250,26 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       assert.ok(!(await p.texte()).includes("ProjetZephyr"), "les mots ne restent pas à l'écran");
     }));
 }
+
+for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
+  test(`${ou} : les épinglés se plient d'un clic, et le restent après un rechargement`, () =>
+    jouer(hud, `epingles ${ou}`, taille, async (p) => {
+      const url = await session(hud, projet);
+      const id = /[0-9a-f-]{36}/.exec(url)![0];
+      const epingler = (pinned: boolean) => fetch(`${hud.base}/api/sessions/${id}`, { method: "PATCH", headers: { "content-type": "application/json", authorization: `Bearer ${JETON}` }, body: JSON.stringify({ pinned }) });
+      assert.equal((await epingler(true)).status, 200);
+      const lignes = () => p.lire<number>("document.querySelectorAll('[aria-label=\"Épinglés\"] [data-sid]').length");
+      await p.aller(hud.base + "/");
+      await attendre("l'épinglé", async () => (await lignes()) === 1);
+      await p.cliquer(/^Épinglés/);
+      await attendre("la section pliée", async () => (await lignes()) === 0);
+      await p.aller(hud.base + "/");
+      await p.voir("Épinglés");
+      assert.equal(await lignes(), 0);
+      await p.cliquer(/^Épinglés/);
+      await attendre("la section dépliée", async () => (await lignes()) === 1);
+      assert.equal((await epingler(false)).status, 200);
+    }));
 
 test("ordinateur : les avis se donnent au clavier, la main ne se perd pas", () =>
   jouer(hud, "avis clavier", ORDINATEUR, async (p) => {
@@ -402,7 +429,7 @@ test("ordinateur : faire un commit des fichiers choisis, puis le pousser", () =>
     await p.cliquer("Git", onglet);
     await p.cliquer("Prendre page.txt", "[role=checkbox]");
     await p.ecrire("Message du commit", "La page dit deux");
-    await p.cliquer("Commit de 1 fichier", "button[type=submit]");
+    await p.cliquer("Commit d'un fichier", "button[type=submit]");
     await attendre("le commit", () => git("log", "-1", "--format=%s") === "La page dit deux");
     assert.equal(git("show", "--name-only", "--format=", "HEAD"), "page.txt", "seul le fichier coché est pris");
     assert.notEqual(git("rev-parse", "HEAD"), git("--git-dir", serveur, "rev-parse", "main"), "rien n'est parti avant qu'on pousse");
@@ -413,18 +440,85 @@ test("ordinateur : faire un commit des fichiers choisis, puis le pousser", () =>
   }));
 
 for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
+  test(`${ou} : une branche neuve, un commit défait puis refait, un travail mis de côté puis repris, tout depuis l'onglet Git`, () =>
+    jouer(hud, `git gestes ${ou}`, taille, async (p) => {
+      const depot = join(hud.projets, `Depot-${ou.slice(0, 3)}`);
+      mkdirSync(join(depot, "src"), { recursive: true });
+      const git = (...a: string[]) => execFileSync("git", ["-c", "core.autocrlf=false", ...a], { cwd: depot, encoding: "utf8" }).trim();
+      git("init", "-q", "-b", "main");
+      git("config", "user.name", "Essai");
+      git("config", "user.email", "essai@example.invalid");
+      // HUD lit ce dépôt sans les réglages de l'essai : les fins de ligne se règlent dans le dépôt même.
+      git("config", "core.autocrlf", "false");
+      for (const n of ["un", "deux"]) {
+        writeFileSync(join(depot, "src", "page.txt"), n + "\n");
+        git("add", ".");
+        git("commit", "-q", "-m", `La page dit ${n}`);
+      }
+      writeFileSync(join(depot, "src", "page.txt"), "trois\n");
+      await p.aller(await session(hud, depot));
+      if (taille.tactile) await p.cliquer("Afficher ou masquer les détails de la session");
+      await p.cliquer("Git", onglet);
+      // Au téléphone, le graphe naît plié : les fichiers d'abord.
+      if (taille.tactile) await p.cliquer(/^Graphe/);
+      await p.voir("La page dit deux");
+      const menu = async (ou: string | RegExp, choix: string | RegExp) => {
+        await p.cliquer(ou);
+        await p.cliquer(choix, "[role=menuitem]");
+      };
+
+      await menu(/^Branche /, "Nouvelle branche…");
+      await p.ecrire("Nom", "pas possible");
+      await p.cliquer("Créer", "[role=dialog] button");
+      await p.voir("n'est pas un nom possible");
+      await p.touche("Escape");
+      await menu(/^Branche /, "Nouvelle branche…");
+      await p.ecrire("Nom", "essai");
+      await p.cliquer("Créer", "[role=dialog] button");
+      await attendre("la branche", () => git("symbolic-ref", "--short", "HEAD") === "essai");
+      await attendre("la fenêtre fermée", () => p.lire<boolean>("!document.querySelector('[role=dialog]')"));
+
+      // Un fichier déplié montre ses lignes sur place.
+      await p.cliquer(/page\.txt/, ".gf .nom");
+      await p.voir("+trois");
+      await p.cliquer(/page\.txt/, ".gf .nom");
+
+      await menu("Autres façons de faire un commit", /^Défaire le dernier commit/);
+      await attendre("le commit défait", () => git("log", "-1", "--format=%s") === "La page dit un");
+      assert.equal(readFileSync(join(depot, "src", "page.txt"), "utf8"), "trois\n", "les fichiers n'ont pas bougé");
+      await attendre("son message revenu", () => p.lire<boolean>("document.querySelector('[aria-label=\"Message du commit\"]')?.value === 'La page dit deux'"));
+
+      await p.cliquer("Prendre src/page.txt", "[role=checkbox]");
+      await menu("Autres gestes Git", /^Mettre de côté les fichiers cochés/);
+      await p.cliquer("Mettre de côté", "[role=dialog] button");
+      await attendre("le dossier propre", () => git("--no-optional-locks", "status", "--porcelain") === "");
+      await p.voir("Mis de côté");
+      // Ses gestes se montrent quand on est sur sa ligne : on l'ouvre pour voir ce qu'elle contient, puis on la reprend.
+      await p.cliquer(/^1 fichier/, "button[aria-expanded]");
+      await p.voir("page.txt");
+      await menu("Gestes sur « 1 fichier »", "Reprendre");
+      await attendre("le travail revenu", () => readFileSync(join(depot, "src", "page.txt"), "utf8") === "trois\n");
+      assert.equal(git("stash", "list"), "");
+      assert.deepEqual(await p.debords(), []);
+    }));
+
+for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
   test(`${ou} : répondre à une question de l'agent depuis le Backlog`, () =>
     jouer(hud, `backlog ${ou}`, taille, async (p) => {
       await p.aller(await session(hud, projet));
       await envoyer(p, "question claude");
       await p.voir("L'agent te pose une question");
       if (taille.tactile) await p.cliquer("Afficher ou masquer les détails de la session");
-      await p.cliquer("Backlog : une question attend ta réponse", onglet);
-      const ici = "aside[aria-label=Backlog] button";
+      await p.cliquer("Suivi : une question attend ta réponse", onglet);
+      const ici = "section[aria-label=Backlog] button";
+      // Plié, il garde la première question en vue ; déplié, on y répond.
+      await p.cliquer(/^Backlog/, ici);
+      await attendre("le Backlog plié", () => p.lire<boolean>(`document.querySelectorAll(${JSON.stringify(ici)}).length === 1 && document.querySelector(${JSON.stringify(ici)}).innerText.includes('Quelle couleur')`));
+      await p.cliquer(/^Backlog/, ici);
       await p.cliquer(/^Quelle couleur/, ici);
       // Une question à choix unique : un clic envoie, comme sur la carte.
       await p.cliquer(/^. Vert$/, ici);
-      await p.voir("Aucune question en attente");
+      await attendre("plus de question, plus de Backlog", () => p.lire<boolean>("!document.querySelector('section[aria-label=Backlog]')"));
       if (taille.tactile) await p.cliquer("Fermer");
       await p.voir("Vert");
       await libre(p);
@@ -443,9 +537,9 @@ test("ordinateur : une question notée dans la todo de l'agent s'ouvre dans le B
     assert.equal(await p.lire<number>(`[...document.querySelectorAll('aside button')].filter((b) => b.offsetParent && b.innerText.includes('Quelle couleur ?')).length`), 1);
     await p.cliquer("Tout voir");
     await p.cliquer(/^Quelle couleur \?/, "aside button[aria-expanded]");
-    await attendre("le Backlog ouvert", () => p.lire<boolean>(`Boolean(document.querySelector('aside[aria-label=Backlog]')?.offsetWidth)`));
-    await p.cliquer(/^. Vert$/, "aside[aria-label=Backlog] button");
-    await p.voir("Aucune question en attente");
+    await attendre("le Backlog ouvert", () => p.lire<boolean>(`Boolean(document.querySelector('section[aria-label=Backlog]')?.offsetWidth)`));
+    await p.cliquer(/^. Vert$/, "section[aria-label=Backlog] button");
+    await attendre("plus de question, plus de Backlog", () => p.lire<boolean>("!document.querySelector('section[aria-label=Backlog]')"));
     await libre(p);
   }));
 
@@ -518,6 +612,34 @@ for (const [liste, FAKE_MODELES] of [["longue", "Opus 9.2,Opus 9.1,Opus 9,Opus 8
     }
   });
 
+// L'humain, 31/12 : la longue liste des rôles d'un paquet ne laissait qu'un trait à celle des modèles.
+for (const [liste, FAKE_MODELES] of [["longue", "Opus 9.2,Opus 9.1,Opus 9,Opus 8.4,Opus 8.3,Opus 8.2,Opus 8.1,Opus 8,Opus 7"], ["courte", "Opus 9.2,Sonnet 9.2"]] as const)
+  test(`liste ${liste} : une longue liste de rôles reste repliée, et les modèles gardent leur place`, async () => {
+    const roles = ["archi-dette", "archi-donnees", "archi-structure", "fiabilite-code", "fiabilite-donnees", "fiabilite-filets", "fiabilite-livraison", "qualite-accessibilite", "qualite-interface", "qualite-textes"];
+    const deux = await demarrerHud({ env: { FAKE_CONFIG: "1", FAKE_MODELES, FAKE_ROLES: roles.join(",") } });
+    try {
+      for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
+        await jouer(deux, `rôles repliés ${liste} ${ou}`, taille, async (p) => {
+          await p.aller(await session(deux, join(deux.projets, "Projet-essai")));
+          await envoyer(p, "bonjour");
+          await libre(p);
+          await p.cliquer(/^Modèle : /);
+          await p.voir("Agent");
+          const role = () => p.lire<boolean>(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "archi-dette" && b.getClientRects().length > 0)`);
+          // La hauteur du premier modèle réellement visible dans sa liste, pas seulement présente dans la page.
+          const place = () => p.lire<number>(`(() => { const l = document.querySelector("[data-groupes]"); return l ? l.clientHeight : 999; })()`);
+          assert.equal(await role(), false, "repliée à l'ouverture");
+          assert.ok((await place()) >= 110, `${await place()} px pour les modèles`);
+          await p.cliquer(/^Agent/, "[role=dialog] button, [role=menu] button");
+          await attendre("les rôles dépliés", role);
+          assert.ok((await place()) >= 110, `rôles dépliés : ${await place()} px pour les modèles`);
+          assert.deepEqual(await p.debords(), []);
+        });
+    } finally {
+      await deux.fermer();
+    }
+  });
+
 // L'humain, 30/12 : « il y en a trop de proposés, on veut juste les dernières versions, et sinon on va dans plus de modèles ».
 test("beaucoup de versions : les dernières d'emblée, le reste sous « Plus de modèles », au menu comme dans l'Atelier", async () => {
   const noms = ["Opus 9.2", "Sonnet 9.2", "Haiku 9.1", "Opus 9.1", "Sonnet 9.1", "Haiku 9", "Opus 9", "Sonnet 9", "Opus 8.4", "Opus 8.3"];
@@ -562,9 +684,10 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["fenêtre étroite", ET
   test(`${ou} : chaque page de l'Atelier s'ouvre et tient`, () =>
     jouer(hud, `atelier ${ou}`, taille, async (p) => {
       await ouvrirAtelier(p);
-      for (const page of ["Agents", "Outils", "Modèles", "Sauvegarde", "Entretien", "Avancé"]) {
+      for (const page of ["Agents", "Outils", "Modèles", "Consommation", "Sauvegarde", "Entretien", "Avancé"]) {
         // Au téléphone, la tuile dit son compte avant son nom, une fois qu'il est lu.
-        await p.cliquer(new RegExp(`^(\\d+ |! )?${page}`));
+        // La jauge du haut porte aussi le mot « Consommation » : on vise l'entrée du sommaire.
+        await p.cliquer(new RegExp(`^(\\d+ |! )?${page}`), "[data-aide^=atelier-]");
         await attendre(`la page ${page}`, () => p.lire<boolean>(`[...document.querySelectorAll('h1')].some((h) => h.checkVisibility() && h.innerText.trim() === ${JSON.stringify(page)})`));
         const d = await p.debords();
         assert.deepEqual(d, [], `${page} déborde`);
@@ -585,7 +708,15 @@ for (const largeur of [1280, 1440])
       await p.aller(adresse);
       await p.cliquer(/^Ouvrir /, "[data-livrable] button");
       assert.deepEqual(await p.debords(), [], "aperçu ouvert");
-      await p.cliquer(/^Fichiers/);
+      await p.cliquer("À côté de la conversation");
+      assert.deepEqual(await p.debords(), [], "aperçu placé à côté");
+      // L'en-tête se mesure à l'image qui suit : à 1280 il replie ses trois panneaux dans « … »,
+      // à 1440 il les garde. On attend cet état avant de chercher le bouton.
+      if (largeur === 1280) {
+        await attendre("les panneaux repliés dans le menu", () => p.lire<boolean>(`Boolean(document.querySelector('[class~="group/tete"][data-menu]'))`));
+        await p.cliquer("Actions sur la session");
+        await p.cliquer(/^Fichiers$/);
+      } else await p.cliquer(/^Fichiers/);
       await attendre("les deux colonnes ouvertes", () => p.lire<boolean>(`Boolean(document.querySelector('aside[aria-label="Fichier ouvert"]')) && Boolean(document.querySelector('[role=tab][aria-selected=true][aria-label^="Fichiers"]'))`));
       // À 1280, trois colonnes n'entrent pas : l'aperçu prend la place du fil. À 1440, le fil reste, étroit.
       assert.equal(await p.lire<boolean>(`(document.querySelector('[data-fil]')?.clientWidth ?? 0) > 0`), largeur === 1440);
@@ -601,6 +732,10 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       writeFileSync(join(hud.donnees, "benchmarks-cache.json"), JSON.stringify({ schemaVersion: SCHEMA_VERSION, indexVersion: "essai", updatedAt: Date.now(), source: "aa", note: null, entries: [note("a", "claude", "Essai A", "Claude Essai Grand", "high", 70, 1.25), note("a2", "claude", "Essai A", "Claude Essai Grand", "low", 55, 0.4), note("b", "antigravity", "Essai B", "Gemini Essai Très Long Nom", null, 69, 0.005)] }));
       await ouvrirAtelier(p);
       await p.cliquer(/^(\d+ |! )?Modèles/);
+      // Au téléphone, la page s'ouvre sur le classement : les courbes y sont illisibles.
+      const vue = await attendre("la vue de départ", () => p.lire<string | null>(`document.querySelector('[data-vue][aria-pressed=true]')?.dataset.vue ?? null`));
+      assert.equal(vue, taille.tactile ? "classement" : "courbes");
+      if (taille.tactile) await p.cliquer("Courbes");
       const point = (id: string) => `document.querySelector('[data-point="${id}"]')`;
       await attendre("les courbes", () => p.lire<boolean>(`Boolean(${point("a2")})`));
       // Au clavier : un point se choisit avec Entrée, sa phrase et sa bande arrivent.
@@ -753,3 +888,47 @@ test("un agent au travail s'anime à la couleur de son moteur, dans les deux th�
     await trois.fermer();
   }
 });
+
+for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHONE]] as const)
+  test(`${ou} : plusieurs plans s'enchaînent, se plient et changent d'ordre dans le fichier`, () =>
+    jouer(hud, `plans ${ou}`, taille, async (p) => {
+      const agent = join(hud.projets, `Plans-${taille.largeur}`);
+      const fichier = join(agent, "plan.md");
+      mkdirSync(agent, { recursive: true });
+      writeFileSync(fichier, "# Plan — Fondations\n\n## Vague 1\n- [x] 1.1 (Beta) Creuser\n\n# Plan — Murs\n\n## Vague 1\n- [~] 1.1 (Beta) Monter\n- [ ] 1.2 (Beta) Percer\n  attend → la taille des fenêtres\n\n# Plan — Toit\n\n## Vague 1\n- [ ] 1.1 (Beta) Couvrir\n");
+      await p.aller(await session(hud, agent));
+      if (taille.tactile) await p.cliquer("Afficher ou masquer les détails de la session");
+      await p.cliquer("Plan", onglet);
+      const plans = () => p.lire<string>(`[...document.querySelectorAll('[data-plan]')].map((e) => e.dataset.plan + (e.querySelector('button[aria-expanded]').ariaExpanded === 'true' ? '+' : '-')).join(' ')`);
+      const vois = (attendu: string) => attendre(`les plans « ${attendu} »`, async () => (await plans()) === attendu);
+      await vois("Fondations- Murs+ Toit-");
+      await p.cliquer("Passer « Toit » avant");
+      await vois("Fondations- Toit+ Murs-");
+      assert.match(readFileSync(fichier, "utf8"), /Fondations[^]*Toit[^]*Murs[^]*la taille des fenêtres/);
+      await p.voir("1 t'attend");
+      await p.cliquer("Tout plier");
+      await vois("Fondations- Toit- Murs-");
+      await p.cliquer(/^Murs/, "[data-plan] button[aria-expanded]");
+      await vois("Fondations- Toit- Murs+");
+      assert.deepEqual(await p.debords(), []);
+    }));
+
+test("ordinateur : un fichier cliqué dans l'arborescence s'ouvre au milieu, la saisie et l'arborescence restent", () =>
+  jouer(hud, "fichier au milieu", ORDINATEUR, async (p) => {
+    writeFileSync(join(projet, "note.txt"), "une note à lire\n");
+    await p.aller(await session(hud, projet));
+    await p.cliquer(/^Fichiers/, onglet);
+    await p.cliquer(/^note\.txt/);
+    await p.voir("une note à lire");
+    const aside = `document.querySelector('aside[aria-label="Fichier ouvert"]')`;
+    const place = () => p.lire<string>(`${aside}?.dataset.apercu ?? "fermé"`);
+    assert.equal(await place(), "milieu");
+    // Ce qui est sous le milieu de la saisie et de l'arborescence est bien elles, pas le fichier.
+    assert.deepEqual(await p.lire<boolean[]>(`['[aria-label="Message à l\\'agent"]', '[role=tab][aria-selected=true][aria-label^="Fichiers"]'].map((s) => { const e = document.querySelector(s), r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })`), [true, true]);
+    await p.cliquer("Plein écran");
+    await attendre("le plein écran", async () => (await place()) === "plein");
+    await p.cliquer("Fermer", "aside[aria-label='Fichier ouvert'] button");
+    await attendre("le fichier fermé", async () => (await place()) === "fermé");
+    await p.cliquer(/^note\.txt/);
+    await attendre("de nouveau au milieu, pas en plein écran", async () => (await place()) === "milieu");
+  }));

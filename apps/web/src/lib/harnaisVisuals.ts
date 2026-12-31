@@ -159,7 +159,7 @@ const POINT_NEUTRE = "M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z";
 const SKILL_LABELS: Record<string, string> = {
   parcours: "Parcours",
   "powerbi-pilote": "Rapport BI de A à Z",
-  "agentic-adopte": "Mettre un projet au harnais",
+  "agentic-adopte": "Préparer un projet",
   "agentic-agents": "Former une équipe d'agents",
   "agentic-clean": "Ménage d'un projet",
   "agentic-init": "Monter un atelier",

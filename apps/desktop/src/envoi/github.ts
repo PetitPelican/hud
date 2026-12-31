@@ -16,6 +16,8 @@ export type Lien = { ok: true; depot: Depot; installation: number } | { ok: fals
 
 /** L'app n'existe plus sur GitHub, ou sa clé n'y vaut plus rien : il faut relier de nouveau. */
 export class AppMorte extends Error {}
+/** Pourquoi une app déjà créée n'est pas reprise, dit à l'humain. */
+export class Refus extends Error {}
 /** Le dépôt sert à autre chose que la sauvegarde. */
 class DepotPris extends Error {}
 
@@ -42,6 +44,9 @@ export function lireDepot(o: unknown): Depot | null {
 
 /** Un dépôt neuf, déjà nommé et privé : il reste à le créer. */
 export const PAGE_NOUVEAU_DEPOT = "https://github.com/new?name=hud-sauvegarde&visibility=private";
+
+/** Les apps du compte : là où l'on relève l'App ID et crée une clé. */
+export const PAGE_APPS = "https://github.com/settings/apps";
 
 export const pageReglagesApp = (a: App): string => `https://github.com/settings/apps/${a.slug}`;
 export const pageInstallation = (a: App): string => `https://github.com/apps/${a.slug}/installations/new`;
@@ -95,6 +100,12 @@ export function pageCreation(state: string, suffixe: string, retour: string): st
   );
 }
 
+/** Écrire le contenu, lire la description, et rien d'autre : une clé plus puissante n'a rien à faire dans HUD. */
+function droitsPrevus(p: unknown): boolean {
+  const droits = Object.entries((p && typeof p === "object" ? p : {}) as Record<string, unknown>).filter(([, v]) => v);
+  return droits.some(([k]) => k === "contents") && droits.every(([k, v]) => (k === "contents" && v === "write") || (k === "metadata" && v === "read"));
+}
+
 export class Github {
   private readonly f: typeof fetch;
   constructor(f: typeof fetch = fetch) {
@@ -118,9 +129,9 @@ export class Github {
     return lu(await this.demander(chemin, jeton), chemin);
   }
 
-  /** Parle au nom de l'app, par une preuve signée de sa clé et valable quelques minutes. */
-  private async app(app: App, cle: string, chemin: string, method = "GET", corps?: object): Promise<Record<string, unknown>> {
-    const essai = () => this.demander(chemin, preuve(app.client_id, cle, Date.now() / 1000 + this.ecart), method, corps);
+  /** Une demande prouvée par la clé ; refusée pour une horloge décalée, elle est refaite à l'heure de GitHub. */
+  private async signer(iss: string | number, cle: string, chemin: string, method = "GET", corps?: object): Promise<Response> {
+    const essai = () => this.demander(chemin, preuve(iss, cle, Date.now() / 1000 + this.ecart), method, corps);
     let r = await essai();
     if (r.status === 401) {
       const ecart = Date.parse(r.headers.get("date") ?? "") / 1000 - Date.now() / 1000;
@@ -129,6 +140,12 @@ export class Github {
         r = await essai();
       }
     }
+    return r;
+  }
+
+  /** Parle au nom de l'app, par une preuve signée de sa clé et valable quelques minutes. */
+  private async app(app: App, cle: string, chemin: string, method = "GET", corps?: object): Promise<Record<string, unknown>> {
+    const r = await this.signer(app.client_id, cle, chemin, method, corps);
     if (r.status === 401 || (r.status === 404 && chemin === "/app")) throw new AppMorte(`« ${app.slug} » n'existe plus sur GitHub, ou sa clé a été retirée.`);
     return lu(r, chemin);
   }
@@ -202,6 +219,35 @@ export class Github {
     return { app, cle };
   }
 
+  // ── reprendre une app déjà créée ──
+
+  /**
+   * L'humain donne le numéro de son app et une clé neuve. Rien n'est repris sans que GitHub confirme que cette clé
+   * est celle de ce numéro, sur un compte personnel, avec le seul droit prévu : la page des apps les montre toutes, et
+   * la clé d'une autre app ne doit être ni gardée ni effacée. L'installation et le dépôt se vérifient ensuite (`lien`).
+   */
+  async reprendreApp(id: number, cle: string): Promise<App> {
+    if (!entier(id)) throw new Refus("Écris d'abord l'App ID : le numéro affiché sur la page de ton app.");
+    if (!lireCle(cle)) throw new Refus("Ce fichier ne porte pas une clé d'app lisible. Choisis le fichier .pem que GitHub vient de te faire télécharger.");
+    let r: Response;
+    let o: { id?: unknown; slug?: unknown; client_id?: unknown; owner?: { login?: unknown; type?: unknown } | null; permissions?: unknown };
+    try {
+      r = await this.signer(id, cle, "/app");
+      o = r.ok ? ((await r.json()) as typeof o) : {};
+    } catch {
+      throw new Refus("GitHub ne répond pas. Vérifie le réseau, puis choisis de nouveau le fichier.");
+    }
+    if (r.status === 404) throw new Refus("GitHub ne connaît aucune app sous ce numéro. Vérifie l'App ID.");
+    if (r.status === 401) throw new Refus("GitHub refuse cette clé pour ce numéro. Vérifie l'App ID, et que la clé vient bien de cette app.");
+    if (!r.ok) throw new Refus(`GitHub répond ${r.status}. Réessaie dans un moment.`);
+    if (o.id !== id) throw new Refus("Cette clé est celle d'une autre app.");
+    if (o.owner?.type !== "User") throw new Refus("Cette app est celle d'une organisation : il faut une app de ton compte personnel.");
+    if (!droitsPrevus(o.permissions)) throw new Refus("Cette app n'a pas exactement le droit prévu : écrire le contenu d'un dépôt, rien d'autre. HUD n'a rien gardé ni effacé.");
+    const app = lireApp({ id: o.id, slug: o.slug, client_id: o.client_id, owner: o.owner.login });
+    if (!app) throw new Refus("GitHub a rendu une app incomplète.");
+    return app;
+  }
+
   // ── le lien : l'app, son installation, son dépôt ──
 
   /**
@@ -222,8 +268,7 @@ export class Github {
     const regler = pageInstallee(un.id);
     if (String(un.account?.login ?? "").toLowerCase() !== app.owner.toLowerCase()) return non(`L'app est installée sur ${String(un.account?.login ?? "?")}, pas sur ${app.owner}.`, regler);
     if (un.suspended_at) return non("L'app est suspendue sur GitHub.", regler);
-    const droits = Object.entries(un.permissions ?? {}).filter(([, v]) => v);
-    if (un.permissions?.contents !== "write" || droits.some(([k, v]) => !(k === "contents" && v === "write") && !(k === "metadata" && v === "read")))
+    if (!droitsPrevus(un.permissions))
       return { ...non("L'app n'a pas exactement le droit prévu : écrire le contenu du dépôt, rien d'autre.", pageReglagesApp(app) + "/permissions"), droits: true };
     if (un.repository_selection !== "selected") return non("L'app a accès à tous tes dépôts : choisis-en un seul.", regler);
     const jeton = await this.jeton(app, cle, un.id, { permissions: { contents: "read", metadata: "read" } });
@@ -318,10 +363,10 @@ async function lu(r: Response, chemin: string): Promise<Record<string, unknown>>
 }
 
 /** La preuve signée qu'on est l'app : une minute d'avance pour les horloges, neuf de validité (dix au plus chez GitHub). */
-function preuve(client: string, cle: string, maintenant: number): string {
+function preuve(iss: string | number, cle: string, maintenant: number): string {
   const b = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const t = Math.floor(maintenant);
-  const corps = `${b({ alg: "RS256", typ: "JWT" })}.${b({ iat: t - 60, exp: t + 540, iss: client })}`;
+  const corps = `${b({ alg: "RS256", typ: "JWT" })}.${b({ iat: t - 60, exp: t + 540, iss })}`;
   return `${corps}.${sign("RSA-SHA256", Buffer.from(corps), cle).toString("base64url")}`;
 }
 

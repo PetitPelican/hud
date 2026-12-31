@@ -5,7 +5,8 @@ import { Nom } from "./Menu.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clicDehors } from "../lib/clic-dehors.ts";
 import { completeCommand, shortDescription } from "../lib/commands.ts";
-import { modeLabel } from "../lib/reglages.ts";
+import { modeLabel, modesDuMenu } from "../lib/reglages.ts";
+import { ModeMasque } from "./ModeMasque.tsx";
 import { usePick, useStore } from "../lib/store.ts";
 import type { ExtrasInfo, ProviderId, SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { useSorteOutils } from "../lib/outils-onglet.ts";
@@ -562,9 +563,7 @@ export function PlusMenu({
 
               {sub === "mode" && session && (
                 <div className="min-h-0 space-y-0.5 overflow-x-hidden overflow-y-auto">
-                  {session.modes
-                    .filter((m) => !modeLabel(m).danger || m.id === session.mode || useStore.getState().agentPrefs.allowBypassMode)
-                    .map((m) => {
+                  {modesDuMenu(session.modes, session.mode, useStore.getState().agentPrefs.allowBypassMode).montres.map((m) => {
                       const l = modeLabel(m);
                     const checked = m.id === session.mode;
                     return (
@@ -591,6 +590,7 @@ export function PlusMenu({
                       </button>
                     );
                   })}
+                  <ModeMasque noms={modesDuMenu(session.modes, session.mode, useStore.getState().agentPrefs.allowBypassMode).masques} close={close} />
                 </div>
               )}
             </div>

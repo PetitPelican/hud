@@ -31,6 +31,24 @@ GitHub **privé**, à toi.
 
 La clé de cet accès reste sur ton ordinateur, protégée par Windows. Elle n'ouvre que ce dépôt.
 
+**Tu as déjà une app** (créée par HUD une autre fois) ? Au lieu d'en refaire une, clique
+« J'ai déjà une app » :
+
+1. « Ouvrir mes apps » mène à la page des apps de ton compte : ouvre la tienne ;
+2. relève son « App ID », puis clique « Generate a private key » : un fichier `.pem` se
+   télécharge. GitHub ne donne une clé qu'une fois, et une app en garde 25 au plus ;
+3. dans la petite fenêtre, écris l'App ID et choisis ce fichier. HUD vérifie que la clé est bien
+   celle de cette app, la garde, puis efface le fichier. S'il n'y arrive pas, il te le dit.
+   Si tu annules avant, le fichier reste : efface-le toi-même.
+
+HUD refuse une app qui peut faire autre chose qu'écrire dans un dépôt. Si ton dossier de
+téléchargements est synchronisé (OneDrive par exemple), une copie du `.pem` peut y rester. Sur la
+page de l'app, supprime les clés qui ne servent plus, **sauf** celle d'un autre ordinateur qui
+utilise la même app.
+
+Deux limites : **Windows** seulement, et le dépôt choisi doit être **vide**. Seul le dépôt où ce
+PC envoyait déjà est accepté rempli.
+
 **À chaque envoi** :
 
 1. coche les agents à garder ;

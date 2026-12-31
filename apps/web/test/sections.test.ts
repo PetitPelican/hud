@@ -183,7 +183,7 @@ test("un agent ne montre qu'un signe à la fois, l'état avant ce qui tourne en 
   assert.equal(signe("idle", tache, true), "done");
   assert.equal(signe("idle", tache), "task");
   assert.equal(signe("idle", [...page!, ...tache!]), "task");
-  assert.equal(signe("idle", page), "serve");
+  assert.equal(signe("idle", page), null);
   assert.equal(signe("idle", []), null);
 });
 

@@ -37,11 +37,14 @@ lien pour l'obtenir. Ces notes sont une moyenne ; ton propre travail reste le me
 **Réglages**, **Comptes** montre ce que tu as utilisé et la date de la remise à zéro. HUD ne
 facture rien : tu consommes l'abonnement du service.
 
+**Atelier**, **Consommation** montre qui dépense : tes agents classés du plus gros au plus petit,
+leurs sous-agents à part, sur 5 h, aujourd'hui ou 7 jours. « Tous les postes » les réunit.
+
 Quand la limite est atteinte, l'agent s'arrête jusqu'à la remise à zéro. Tu peux attendre, ou
 confier la suite à un autre service connecté. Une fois le tour fini, clique sur le nom du
 service, sous la saisie, à gauche du modèle. Ce bouton n'apparaît que si tu as au moins deux
 services disponibles. Le nouveau service ne reçoit que les derniers échanges. Vérifie aussi le
-modèle et le mode d'autorisation. Avec OpenCode, les gardes du harnais ne suivent pas.
+modèle et le mode d'autorisation. Vérifie enfin les gardes du harnais : avec Antigravity et OpenCode, elles ne valent que si elles y ont été installées.
 
 ## Consommer moins
 

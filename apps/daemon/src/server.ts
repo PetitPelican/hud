@@ -30,7 +30,7 @@ import { listAgentProfiles } from "./profiles.ts";
 import { profilALaCreation, routesProfil } from "./profil.ts";
 import { ecrisChoix, etatAvecFenetre, inventaireSauvegarde, ouvrirEnvoi, preparerSauvegarde } from "./sauvegarde.ts";
 import { routesMentions } from "./mentions.ts";
-import { createAgentWithHarnais, findHarnaisRoot, inspectAgentHarnais, isInsideRoots, readAgentMemory, readHarnaisDoc, readHarnaisVersion, runHarnaisTool, runHealthReport, runRepetitionsReport, updateAgentTools } from "./harnais.ts";
+import { createAgentWithHarnais, findHarnaisRoot, inspectAgentHarnais, isInsideRoots, readAgentMemory, readHarnaisDoc, readHarnaisVersion, readInstalledPlugins, runHarnaisTool, runHealthReport, runRepetitionsReport, updateAgentTools } from "./harnais.ts";
 import { RemoteController, tunnelHostname } from "./remote.ts";
 import { avecRedemarrages, mettreAJourAgent } from "./maj-agents.ts";
 import { cibleEcart, EnvoisVerif, envoyerEcart, lancerVerification, lireMonitoring, resultatCourant } from "./verifications.ts";
@@ -39,6 +39,9 @@ import { cibleOuvrable, describe, hidden, locate, MAX_RAW, mimeOf, ecranPolicy, 
 import { ARTIFACT_PREFIX, artifactSubpath } from "./pages.ts";
 import { montrerSurDisque, trouverVsCode } from "./ouvrir.ts";
 import { listProjects } from "./git.ts";
+import { type Corbeille, corbeilleDuService } from "./corbeille.ts";
+import { CLE_DOSSIERS, lireGarde, marquerAgents } from "./dossiers.ts";
+import { monterDossiers } from "./dossiers-routes.ts";
 import { routesDepot } from "./depot-routes.ts";
 import { monterReglages } from "./reglages-routes.ts";
 import { brancherConso } from "./conso-routes.ts";
@@ -68,8 +71,11 @@ import { ChangerPoste, CompteAgent, SuiteCompte,
   ContextPolicy,
   CreateAgentRequest,
   CreateSession,
+  type HarnaisAgentStatus,
   HarnaisToolRunRequest,
   MajAgentRequest,
+  BrancherGardesRequest,
+  GesteOpencodeRequest,
   ImageInput,
   AnswerInput,
   ProviderId,
@@ -147,6 +153,8 @@ export type ServerDeps = {
   terminals?: Terminals;
   /** Pour les essais : le contrôleur d'accès distant. */
   remote?: RemoteController;
+  /** Pour les essais : la Corbeille. */
+  corbeille?: Corbeille;
   /** Pour les essais : le répertoire home pour les réglages Claude/Antigravity. */
   homeDir?: string;
   /** L'arrêt du service, demandé par son lanceur quand il n'a pas de canal vers lui. */
@@ -157,7 +165,7 @@ export type ServerDeps = {
   reseauPrive?: ReseauPrive;
 };
 
-export async function buildServer({ config, manager, providers: listProviders = providers, push = {}, usage, antigravityUsage, opencodeUsage, accounts, claudeAppDir = findClaudeAppDir, antigravityDb = findAntigravityDb, terminals = new Terminals(), remote, homeDir, onStop, connexions = new Connexions(join(config.dataDir, "connexions")), reseauPrive, sondes }: ServerDeps): Promise<FastifyInstance> {
+export async function buildServer({ config, manager, providers: listProviders = providers, push = {}, usage, antigravityUsage, opencodeUsage, accounts, claudeAppDir = findClaudeAppDir, antigravityDb = findAntigravityDb, terminals = new Terminals(), remote, homeDir, onStop, connexions = new Connexions(join(config.dataDir, "connexions")), reseauPrive, sondes, corbeille = corbeilleDuService() }: ServerDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   // Un message peut porter quatre images de cinq mégaoctets, écrites en texte : d'où la taille admise sur le fil.
   await app.register(fastifyWebsocket, { options: { maxPayload: 32 * 1024 * 1024 } });
@@ -250,6 +258,8 @@ export async function buildServer({ config, manager, providers: listProviders = 
       const actives = manager.fermerSiRepos();
       if (actives.length) return reply.code(409).send({ error: "des sessions ne sont pas au repos", actives });
     }
+    // `maj` (l'installation) : l'arrêt est voulu et HUD revient ; les écrans l'apprennent avant que leur fil se ferme.
+    if ((req.body as { maj?: unknown } | null)?.maj === true) annoncerMaj();
     // La réponse part d'abord ; l'arrêt ferme ensuite les agents, puis le service.
     reply.raw.once("finish", () => setTimeout(onStop, 50));
     return { ok: true };
@@ -276,7 +286,11 @@ export async function buildServer({ config, manager, providers: listProviders = 
   // Un fil ouvert vit de la connexion qui l'a ouvert : fermée ou expirée, il se ferme aussi. Il continuait sinon de
   // tout recevoir après une déconnexion (audit d'Archi, 28/12, M3). Le jeton maître (l'app du poste) n'expire pas.
   const fils = new Map<WebSocket, string>();
+  /** Tous les écrans branchés, ceux d'ici comme ceux relayés vers un autre poste, quel que soit leur jeton. */
+  const ecrans = new Set<WebSocket>();
   const suivreFil = (ws: WebSocket, req: FastifyRequest) => {
+    ecrans.add(ws);
+    ws.on("close", () => ecrans.delete(ws));
     const cle = bearerOf(req) ?? cookie(req, COOKIE);
     if (!cle || same(cle, config.token)) return;
     fils.set(ws, cle);
@@ -307,7 +321,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
   const depots = new Ailleurs();
   app.addHook("onClose", async () => void (await Promise.all([atelier.fermer(), depots.fermer()])));
 
-  routesDepot(app, manager, depots);
+  routesDepot(app, manager, depots, corbeille);
 
   const contextPolicyState = () => {
     const policy = manager.contextPolicy();
@@ -359,9 +373,13 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return contextPolicyState();
   });
 
+  /** Ce qui est un agent : décidé ici, pour tous les écrans. */
+  const marques = (agents: HarnaisAgentStatus[]) =>
+    marquerAgents(agents, manager.list().filter((s) => s.kind !== "chat").map((s) => s.worktree?.origin ?? s.cwd), lireGarde(manager.lireReglage(CLE_DOSSIERS)));
+
   app.get("/api/harnais", async () => {
-    const h = await atelier.lire("harnais", config.roots);
-    return { ...h, agents: avecRedemarrages(h.agents, manager.versionsChargees(), h.version) };
+    const h = await atelier.lire("harnais", config.roots, manager.compteClaude());
+    return { ...h, agents: marques(avecRedemarrages(manager.avecGardes(h.agents), manager.versionsChargees(), h.version)), opencode: manager.gardesOpencode() };
   });
 
   app.get<{ Querystring: { cwd?: string } }>("/api/harnais/agent", async (req, reply) => {
@@ -370,9 +388,10 @@ export async function buildServer({ config, manager, providers: listProviders = 
     if (!isInsideRoots(cwd, config.roots)) return reply.code(403).send({ error: "ce dossier est hors des dossiers autorisés de HUD" });
     // La version seule, pas la vue d'ensemble : l'écran relit cette fiche au fil du travail, et 300 ms de parcours de
     // dossiers par lecture figeaient le service (mesuré le 28/12 : jusqu'à 30 s).
-    const harnais = findHarnaisRoot(config.roots);
+    const compte = manager.compteClaude();
+    const harnais = findHarnaisRoot(config.roots, undefined, compte);
     const latest = harnais ? readHarnaisVersion(harnais) : null;
-    return inspectAgentHarnais(cwd, basename(cwd), latest);
+    return marques(manager.avecGardes([inspectAgentHarnais(cwd, basename(cwd), latest, readInstalledPlugins(compte))]))[0];
   });
 
   app.get<{ Querystring: { cwd?: string; days?: string } }>("/api/harnais/repetitions", async (req) => {
@@ -462,12 +481,45 @@ export async function buildServer({ config, manager, providers: listProviders = 
   app.post("/api/harnais/agents", async (req, reply) => {
     const parsed = CreateAgentRequest.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "paramètres d'agent invalides" });
-    const result = await createAgentWithHarnais(config.roots, parsed.data);
+    const compte = manager.compteClaude();
+    const result = await createAgentWithHarnais(config.roots, parsed.data, compte);
     if (!result.ok) return reply.code(400).send(result);
-    return { ...result, profilManque: await profilALaCreation(manager, config.roots, parsed.data, result) };
+    const profilManque = await profilALaCreation(manager, config.roots, parsed.data, result, compte);
+    // Paquet absent : l'écran a déjà dit que l'agent naît sans garde. Présent mais en échec : ça se dit ici.
+    const gardesManquent = result.dryRun ? null : result.harnaisRaison ? `Le harnais n'a pas pu être posé : ${result.harnaisRaison}` : result.harnaisApplied ? await manager.inscrireHarnais(result.createdAgents) : null;
+    return { ...result, profilManque, gardesManquent: gardesManquent && `${gardesManquent.replace(/\.$/, "")}. Pour les brancher : la page de l'agent, « Brancher les gardes ».` };
+  });
+
+  // Sur le clic de l'humain, pour un dossier que HUD montre déjà.
+  app.post("/api/harnais/agent/gardes", async (req, reply) => {
+    const parsed = BrancherGardesRequest.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "demande de branchement invalide" });
+    const cwd = resolve(parsed.data.cwd);
+    if (!listProjects(config.roots).some((p) => resolve(p.path) === cwd)) return reply.code(403).send({ error: "ce dossier n'est pas un agent de HUD" });
+    return manager.brancherGardes(cwd);
+  });
+
+  // Sur le clic de l'humain : la pose vaut pour tous les agents OpenCode du poste.
+  app.post("/api/harnais/opencode", async (req, reply) => {
+    const parsed = GesteOpencodeRequest.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "geste inconnu" });
+    return manager.gesteOpencode(parsed.data.geste);
   });
 
   routesProfil(app, config.roots, manager);
+
+  monterDossiers(app, {
+    roots: config.roots,
+    donnees: config.dataDir,
+    maison: homeDir ?? homedir(),
+    manager,
+    corbeille,
+    lacher: async (ids) => {
+      for (const id of ids) previews.revoke(id);
+      await Promise.all(ids.map((id) => terminals.closeAll(id)));
+    },
+    dire: () => broadcast({ type: "sessions", sessions: manager.list() }),
+  });
 
   app.post("/api/harnais/run", async (req, reply) => {
     const parsed = HarnaisToolRunRequest.safeParse(req.body);
@@ -953,6 +1005,16 @@ export async function buildServer({ config, manager, providers: listProviders = 
       return reply.code(404).send({ error: (e as Error).message });
     }
   });
+  app.post("/api/account-profiles/:pid/teinte", async (req, reply) => {
+    const teinte = (req.body as { teinte?: unknown } | null)?.teinte;
+    if (teinte !== null && typeof teinte !== "number") return reply.code(400).send({ error: "couleur requise" });
+    try {
+      profileStore.colorer((req.params as { pid: string }).pid, teinte);
+      return { ...profileStore.state(), usages: conso.tous() };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
   app.post("/api/account-profiles/:pid/usage", async (req, reply) => {
     const pid = (req.params as { pid: string }).pid;
     const prof = profileStore.get(pid);
@@ -1151,7 +1213,13 @@ export async function buildServer({ config, manager, providers: listProviders = 
 
   // ── postes HUD distants (ex. Poste distant en Remote Control complet) ──────
   const hostStore = new HostStore(config.dataDir);
-  app.get("/api/hosts", async () => ({ hosts: hostStore.list() }));
+  app.get("/api/hosts", async () => ({ hosts: hostStore.list(), ici: hostStore.nomIci() }));
+  app.patch("/api/hosts/ici", async (req, reply) => {
+    const nom = (req.body as { name?: unknown } | null)?.name;
+    if (typeof nom !== "string") return reply.code(400).send({ error: "nom requis" });
+    hostStore.nommerIci(nom);
+    return { ici: hostStore.nomIci() };
+  });
   app.post("/api/hosts", async (req, reply) => {
     const b = (req.body ?? {}) as { name?: unknown; url?: unknown; token?: unknown; cfClientId?: unknown; cfClientSecret?: unknown };
     if (typeof b.name !== "string" || typeof b.url !== "string" || typeof b.token !== "string") {
@@ -1651,6 +1719,13 @@ export async function buildServer({ config, manager, providers: listProviders = 
   const broadcast = (msg: ServerMessage) => {
     for (const ws of sockets.keys()) send(ws, msg);
   };
+  function annoncerMaj(): void {
+    for (const ws of ecrans) {
+      if (sockets.has(ws)) send(ws, { type: "arret", motif: "maj" });
+      // Un fil relayé vient d'un autre poste : sans la marque, l'écran croirait que c'est lui qui se met à jour.
+      else if (ws.readyState === 1) ws.send(JSON.stringify({ type: "arret", motif: "maj", relais: true } satisfies ServerMessage));
+    }
+  }
   // Les comptes bloqués, les alertes à 70 % et 90 %, et qui consomme.
   const conso = brancherConso({
     app,

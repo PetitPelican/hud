@@ -46,6 +46,15 @@ export function modeLabel(m: Choice): { name: string; description: string | null
   return k ? { name: k.name, description: k.description, danger: Boolean(k.danger) } : { name: m.name, description: m.description ?? null, danger: false };
 }
 
+/**
+ * Les autorisations qu'un menu propose. Un mode dangereux ne s'y choisit que si l'interrupteur des réglages est allumé ;
+ * `masques` : les noms de ceux qu'il retire, pour que le menu le dise au lieu de les taire.
+ */
+export function modesDuMenu<T extends Choice>(modes: T[], courant: string | null, permis: boolean): { montres: T[]; masques: string[] } {
+  const montres = modes.filter((m) => !modeLabel(m).danger || m.id === courant || permis);
+  return { montres, masques: [...new Set(modes.filter((m) => !montres.includes(m)).map((m) => modeLabel(m).name))] };
+}
+
 /** Combien de modèles le menu montre d'emblée quand aucun n'est dépassé ; les autres sous « Plus de modèles ». */
 export const PRIMARY = 4;
 

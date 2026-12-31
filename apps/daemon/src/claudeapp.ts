@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { noticeTag } from "../../../packages/protocol/src/index.ts";
 import { separerAvis } from "../../../packages/protocol/src/avis.ts";
+import { sansMarquesCollage } from "../../../packages/protocol/src/collages.ts";
 
 export type AppGroup = { origin: string; name: string; order: number };
 export type AppSession = {
@@ -692,7 +693,7 @@ export function readClaudeCliSessions(
         if (!title && entry?.type === "summary" && typeof entry?.summary === "string" && entry.summary.trim()) title = entry.summary.trim();
         if (!isTail && !firstPrompt && entry?.type === "user" && entry?.isMeta !== true) {
           const txt = extractClaudeText(entry?.message?.content).trim();
-          if (txt && !noticeTag(txt)) firstPrompt = txt.replace(/\s+/g, " ").slice(0, 90);
+          if (txt && !noticeTag(txt)) firstPrompt = sansMarquesCollage(txt).replace(/\s+/g, " ").trim().slice(0, 90);
         }
       }
     };

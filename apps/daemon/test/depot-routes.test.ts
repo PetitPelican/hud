@@ -59,13 +59,15 @@ after(async () => {
 const appel = (method: "GET" | "POST", chemin: string, headers: Record<string, string> = { authorization: "Bearer " + TOKEN }, payload?: object) =>
   app.inject({ method, url: `/api/sessions/${id}/depot${chemin}`, headers: { host: "127.0.0.1", ...headers }, ...(payload ? { payload } : {}) });
 
-const GESTES = ["/commit", "/pousser", "/recuperer", "/verifier"];
+const QUI_CHANGENT = ["/recuperer", "/defaire", "/jeter", "/fusionner", "/reprendre", "/abandonner", "/basculer", "/branche", "/renommer", "/cote", "/cote/reprendre"];
+const GESTES = ["/commit", "/pousser", "/verifier", "/ignorer", "/supprimer", "/cote/oublier", "/etiquette", "/etiquette/retirer", "/etiquette/envoyer", "/serveur", "/serveur/retirer", ...QUI_CHANGENT];
 
 test("sans jeton, ou avec le jeton d'un agent, rien : ni lire ni agir", async () => {
   const agent = { authorization: "Bearer " + relayToken(TOKEN, id), "x-cockpit-session": id };
   for (const headers of [{}, agent] as Record<string, string>[]) {
     assert.equal((await appel("GET", "", headers)).statusCode, 401);
     assert.equal((await appel("GET", "/commit/" + g("rev-parse", "HEAD"), headers)).statusCode, 401);
+    for (const c of ["/fichier?path=a.txt", "/cote/" + g("rev-parse", "HEAD")]) assert.equal((await appel("GET", c, headers)).statusCode, 401, c);
     for (const c of GESTES) assert.equal((await appel("POST", c, headers, {})).statusCode, 401, c);
   }
 });
@@ -98,13 +100,15 @@ test("pendant le tour de l'agent, le service refuse chaque geste ; au repos, le 
   assert.equal((await appel("POST", "/commit", undefined, { message: "m", fichiers: "a.txt" })).statusCode, 400);
 });
 
-test("récupérer changerait les fichiers d'un autre agent au travail dans ce dépôt : refusé", async () => {
+test("un geste qui changerait les fichiers d'un autre agent au travail dans ce dépôt : refusé", async () => {
   const autre = (await mgr.create({ provider: "claude", cwd: repo } as Parameters<SessionManager["create"]>[0])).id;
   const tour = mgr.prompt(autre, "permission");
   await attendre(() => mgr.get(autre)!.status === "waiting_permission");
-  const r = await appel("POST", "/recuperer", undefined, {});
-  assert.equal(r.statusCode, 400);
-  assert.match(r.json().error, /travaille dans ce dépôt/);
+  for (const c of QUI_CHANGENT) {
+    const r = await appel("POST", c, undefined, {});
+    assert.equal(r.statusCode, 400, c);
+    assert.match(r.json().error, /travaille dans ce dépôt/, c);
+  }
   await mgr.cancel(autre);
   await tour.catch(() => {});
 });

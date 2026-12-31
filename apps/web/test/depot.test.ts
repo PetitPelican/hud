@@ -1,7 +1,7 @@
 // Ce que l'écran tire du dépôt : le cochage d'office, le dessin de l'historique, le diff d'un fichier.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, apresCommit, coche, coches, diffDe, graphe } from "../src/lib/depot-vue.ts";
+import { age, apresCommit, arbre, coche, coches, diffDe, graphe, groupes } from "../src/lib/depot-vue.ts";
 import type { DepotEcran, FichierDepot } from "../../../packages/protocol/src/depot.ts";
 
 const f = (path: string, agent: boolean, etat: FichierDepot["etat"] = "modifié"): FichierDepot => ({ path, agent, etat, plus: 1, moins: 0, secret: false });
@@ -60,6 +60,27 @@ test("une fusion ouvre une colonne pour son second parent, puis la referme", () 
   assert.deepEqual(g.rangees.map((r) => r.colonne), [0, 1, 0]);
 });
 
+test("chaque ligne de travail a sa couleur ; celle de la branche courante est la première, même sous des commits à récupérer", () => {
+  const g = graphe(
+    [
+      { sha: "serveur", parents: ["ici"] },
+      { sha: "autre", parents: ["vieux"] },
+      { sha: "ici", parents: ["vieux"] },
+      { sha: "vieux", parents: [] },
+    ],
+    "ici",
+  );
+  assert.deepEqual(g.rangees.map((r) => r.teinte), [1, 2, 0, 0]);
+});
+
+test("les fichiers se rangent par groupe et par dossier ; des dossiers en enfilade tiennent sur une ligne", () => {
+  const liste = [f("src/a/b/x.ts", true), f("src/a/b/y.ts", false), f("z.ts", true), f("c.ts", false, "conflit")];
+  assert.deepEqual(groupes(liste).map((g) => [g.cle, g.fichiers.length]), [["conflit", 1], ["agent", 2], ["ailleurs", 1]]);
+  const voir = (plies: string[]) => arbre(liste, new Set(plies)).map((l) => "  ".repeat(l.niveau) + ("dossier" in l ? l.nom + "/" : l.fichier.path));
+  assert.deepEqual(voir([]), ["src/a/b/", "  src/a/b/x.ts", "  src/a/b/y.ts", "z.ts", "c.ts"]);
+  assert.deepEqual(voir(["src/a/b"]), ["src/a/b/", "z.ts", "c.ts"]);
+});
+
 test("le diff d'un fichier s'isole, noms à espaces compris", () => {
   const diff = "diff --git a/x y.txt b/x y.txt\nindex 1..2\n--- a/x y.txt\n+++ b/x y.txt\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/z b/z\n@@ -0,0 +1 @@\n+z";
   assert.deepEqual(diffDe(diff, "x y.txt"), ["@@ -1 +1 @@", "-a", "+b"]);
@@ -68,7 +89,8 @@ test("le diff d'un fichier s'isole, noms à espaces compris", () => {
 
 test("l'âge d'un commit", () => {
   const t = 1_000_000_000;
-  assert.equal(age(t, t + 30_000), "0 min");
+  assert.equal(age(t, t + 30_000), "à l'instant");
+  assert.equal(age(t, t + 60_000), "1 min");
   assert.equal(age(t, t + 3 * 3_600_000), "3 h");
   assert.equal(age(t, t + 50 * 3_600_000), "2 j");
 });

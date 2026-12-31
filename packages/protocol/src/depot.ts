@@ -30,11 +30,32 @@ export type LigneCommit = {
   attente: boolean;
   /** Propre à la branche courante (ambre) ; le reste est en gris. */
   propre: boolean;
+  /** Les branches du serveur posées sur ce commit (« origin/main »). */
+  distantes?: string[];
+  etiquettes?: string[];
+  /** Sur le serveur, pas encore ici. */
+  entrant?: boolean;
+  /** Dans l'histoire de la branche courante. */
+  ici?: boolean;
 };
+
+export type BrancheDepot = {
+  nom: string;
+  sha: string;
+  /** Seulement sur le serveur : y aller crée la branche ici. */
+  distante?: boolean;
+  /** Ouverte dans une autre copie du dépôt : ni renommée ni supprimée d'ici. */
+  ailleurs?: boolean;
+};
+
+/** Du travail mis de côté (« stash »). */
+export type Remise = { sha: string; quand: number; texte: string };
 
 export type Depot = {
   repo: boolean;
   nom: string;
+  /** Le dossier du dépôt : les chemins des fichiers en partent. */
+  racine?: string;
   /** `null` : aucune branche (tête détachée). */
   branche: string | null;
   principale: boolean;
@@ -50,7 +71,16 @@ export type Depot = {
   retard: number;
   fichiers: FichierDepot[];
   historique: LigneCommit[];
+  /** Il reste des commits plus anciens que ceux rendus. */
+  suite?: boolean;
+  branches?: BrancheDepot[];
+  remises?: Remise[];
+  etiquettes?: string[];
+  distants?: { nom: string; adresse: string }[];
 };
+
+/** Ce que le graphe montre : la branche courante et son serveur, ou toutes les branches ; et combien de commits. */
+export type VueHistorique = { vue: "branche" | "toutes"; combien: number };
 
 export type DepotEcran = Depot & {
   /** L'agent de cette session est au travail : commit, envoi et récupération attendent. */

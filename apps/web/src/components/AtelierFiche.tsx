@@ -9,9 +9,10 @@ import { modeKey } from "../lib/comfort.ts";
 import { modeLabel } from "../lib/reglages.ts";
 import { compteSuivant } from "../lib/comptes.ts";
 import { ditAutorisation, moteurAgent, nomAutorisation, suivi as ceQuiSuit, valeursAgent } from "../lib/moteurs.ts";
-import { COMME_AGENT, ditAuto, ditEffort, ditInactivite, ditJetons, ditModele, INACTIVITES, MOTEURS, nombreVersValeur, NOMS_SERVICE, optionsNombre, PAS_MESURE, PLAFONDS, SUIT, UN_ROLE, valeurVersNombre, type Option } from "../lib/reglage-defaut.ts";
+import { celuiDu, cellesDu, COMME_AGENT, ditAuto, ditEffort, ditInactivite, ditJetons, ditModele, INACTIVITES, MOTEURS, nombreVersValeur, NOMS_SERVICE, optionsNombre, PAS_MESURE, PLAFONDS, SUIT, UN_ROLE, valeurVersNombre, type Option } from "../lib/reglage-defaut.ts";
 import { useReglages } from "../lib/reglages-service.ts";
 import { useStore, type PartieAgent } from "../lib/store.ts";
+import { AvisDossier, FenetresDossiers, GestesDuDossier, SesDossiers } from "./AtelierDossiers.tsx";
 import { CopieAgent, ecrireA, ouvrirSession, PARTIES, resumeConsignes, sessionDe, useOutils } from "./AtelierAgent.tsx";
 import { Bandeau, ErreurReglages, useReglagesLus } from "./AtelierAgents.tsx";
 import { Case, Marquee, NOTE_PROJET, NOTE_REGLES, NOTE_SOUS_AGENTS, optionsDuMoteur, optionsEffort } from "./AtelierMoteurs.tsx";
@@ -20,6 +21,7 @@ import { useComptesClaude } from "./ChoixCompte.tsx";
 import "./atelier-agents.css";
 import { DISCRET, ouvrirPage, PLEIN, Rond } from "./AtelierBase.tsx";
 import { ProfilAgent } from "./AtelierProfil.tsx";
+import { LigneGardes, LigneGardesOpencode } from "./Gardes.tsx";
 import { LigneVersion } from "./Redemarrer.tsx";
 import { Avatar, Etapes, JaugeContexte, Picto, type NomPicto } from "./AtelierVisuel.tsx";
 import { Select } from "./Select.tsx";
@@ -132,6 +134,7 @@ export function Fiche({ agent, memoire, fenetre }: { agent: HarnaisAgentStatus; 
   const instructions = useStore((s) => s.harnais?.instructions);
   const version = useStore((s) => s.harnais?.version);
   const suivi = useStore((s) => s.suiviMaj);
+  const draftProvider = useStore((s) => s.draftProvider);
   const { etat: reglages } = useReglagesLus();
   useEffect(() => () => useStore.getState().oublierMajFaites(), []);
   // Le bandeau « Annuler » est celui de cet agent : il part avec sa page.
@@ -181,11 +184,12 @@ export function Fiche({ agent, memoire, fenetre }: { agent: HarnaisAgentStatus; 
       </header>
       <button type="button" data-partie="travail" onClick={() => voir("travail")} className="atv-ca atv-enc">
         <span className="mb-3.5 flex flex-wrap items-baseline gap-3">
-          <b className="min-w-0 flex-1 text-[15px] font-medium [overflow-wrap:anywhere]">{fini ? "Tout est fini" : (p?.current ?? "Rien en cours")}</b>
-          <span className="text-muted tabular-nums">{p ? (fini ? `${pl(p.total, "étape")} sur ${p.total}` : `Étape ${Math.min(p.done + 1, p.total)} sur ${p.total}`) : n ? phraseTravail(null, n.mind) : attend}</span>
+          <b className="min-w-0 flex-1 text-[15px] font-medium [overflow-wrap:anywhere]">{fini ? "Tout est fini" : (p?.current ?? (n?.mind ? "Ses notes de travail" : "Rien en cours"))}</b>
+          <span className="text-muted tabular-nums">{p ? (fini ? `${pl(p.total, "étape")} sur ${p.total}` : `Étape ${Math.min(p.done + 1, p.total)} sur ${p.total}`) : n ? (n.mind ? pl(n.mind, "note") : "") : attend}</span>
         </span>
         <Etapes parcours={p} />
       </button>
+      <SesDossiers agent={agent} moteur={moteurAgent(reglages, regle, session, draftProvider)} />
       <section className="atv-bl">
         <h2 className="atv-h2">Ce qu'il sait</h2>
         <div className="atv-sait">
@@ -214,6 +218,8 @@ export function Fiche({ agent, memoire, fenetre }: { agent: HarnaisAgentStatus; 
                   <JaugeContexte nom={nom} contexte={regle?.contexte} plafond={regle?.plafond.valeur ?? null} />
                 </span>
               </div>
+              <LigneGardes agent={agent} moteur={moteurAgent(reglages, regle, session, draftProvider)} />
+              {moteurAgent(reglages, regle, session, draftProvider) === "opencode" && <LigneGardesOpencode />}
               <div className="atv-nu">
                 <LigneVersion agent={agent} p={versionAgent(agent, version ?? null, sessions, suivi)} />
               </div>
@@ -224,7 +230,10 @@ export function Fiche({ agent, memoire, fenetre }: { agent: HarnaisAgentStatus; 
           </section>
         </div>
       </div>
+      <GestesDuDossier agent={agent} />
+      <FenetresDossiers apresSuppression={() => ouvrirPage("agents")} />
       <Bandeau nomDe={() => nom} />
+      <AvisDossier />
     </div>
   );
 }
@@ -244,14 +253,14 @@ function CommentIlTravaille({ agent, session, reglages, regle }: { agent: Harnai
       <ErreurReglages />
       <div className="atv-ca atv-li overflow-clip">
         {reglages && regle ? (
-          <ReglagesAgent nom={nomCourt(agent)} etat={reglages} regle={regle} session={session} provider={provider} occupe={occupe} sousRole={profil} />
+          <ReglagesAgent nom={nomCourt(agent)} etat={reglages} regle={regle} session={session} provider={provider} occupe={occupe} sousRole={profil} autorisations={autorisations} />
         ) : (
           <>
             <div className="text-[13px] text-muted">{reglages ? "Ses réglages ne sont pas connus du service." : PAS_MESURE}</div>
             {profil}
+            {autorisations}
           </>
         )}
-        {autorisations}
       </div>
     </section>
   );
@@ -285,7 +294,7 @@ function Autorisations({ agent, session, reglages, regle, provider }: { agent: H
         {dit && <span className="mu">{dit}</span>}
       </span>
       {duMoteur ? (
-        <span className="atv-fixe">{reglables?.length === 0 ? `Réglées par ${NOMS_SERVICE[provider]}` : reglages ? ditAutorisation(reglages, provider) : PAS_MESURE}</span>
+        <span className="atv-fixe">{reglables?.length === 0 ? `Réglées par ${NOMS_SERVICE[provider]}` : reglages ? ditAutorisation(reglages, provider) : cellesDu(provider)}</span>
       ) : (
         <Select aria-label={`Autorisations de ${agent.name}`} value={mode} onChange={(v) => choisirDepart(provider, agent.cwd, { mode: v || null })} align="right" menuMinWidth={250} variant={mode ? "field" : "ghost"} className="atv-sel" options={options} />
       )}
@@ -358,13 +367,16 @@ function Moteur({ nom, session, provider }: { nom: string; session: SessionSumma
   );
 }
 
-function ReglagesAgent({ nom, etat, regle, session, provider, occupe, sousRole }: { nom: string; etat: ReglagesEtat; regle: AgentRegle; session: SessionSummary | null; provider: ProviderId; occupe: boolean; sousRole: ReactNode }) {
+function ReglagesAgent({ nom, etat, regle, session, provider, occupe, sousRole, autorisations }: { nom: string; etat: ReglagesEtat; regle: AgentRegle; session: SessionSummary | null; provider: ProviderId; occupe: boolean; sousRole: ReactNode; autorisations: ReactNode }) {
   const propre = etat.reglages.agents[regle.cle] ?? {};
   const role = etat.reglages.roles[regle.classe];
   const { tous } = etat.reglages;
   const change = (patch: PatchAgent) => void useReglages.getState().changer({ agents: { [regle.cle]: patch } });
   // Ce que son rôle lui donne : la case « suit », dite avec sa valeur.
   const vu = ceQuiSuit(etat, regle.classe, provider);
+  // Un réglage à part ne se cache pas : la suite s'ouvre d'elle-même.
+  const autresAPart = regle.classe !== regle.classeDetectee || propre.sousModeles?.[provider] !== undefined || propre.sousEffort !== undefined || propre.plafond !== undefined || propre.autocompact !== undefined || propre.inactivite !== undefined;
+  const [plus, setPlus] = useState(autresAPart);
   const plafondRole = role.plafond === SUIT ? tous.plafond : role.plafond;
   const autoRole = role.autocompact === SUIT ? tous.autocompact : role.autocompact;
   const inactRole = role.inactivite === SUIT ? tous.inactivite : role.inactivite;
@@ -401,13 +413,6 @@ function ReglagesAgent({ nom, etat, regle, session, provider, occupe, sousRole }
   );
   return (
     <>
-      {ligne(
-        "role",
-        "Rôle",
-        regle.classe === regle.classeDetectee ? "Reconnu à ses consignes" : "Changé à la main",
-        <Select aria-label={`Rôle de ${nom}`} disabled={occupe} value={regle.classe} onChange={(v) => change({ classe: v === regle.classeDetectee ? SUIT : (v as typeof regle.classe) })} align="right" className="atv-sel" options={Object.entries(UN_ROLE).map(([value, label]) => ({ value, label }))} />,
-      )}
-      {sousRole}
       <Moteur nom={nom} session={session} provider={provider} />
       {ligne(
         "puce",
@@ -417,7 +422,7 @@ function ReglagesAgent({ nom, etat, regle, session, provider, occupe, sousRole }
           nom={`Modèle de ${nom}`}
           value={modele ?? SUIT}
           suit={modele === undefined}
-          options={[comme(vu.modele ? ditModele(etat, { service: provider, id: vu.modele }) : PAS_MESURE), ...optionsDuMoteur(etat, provider, modele ?? null)]}
+          options={[comme(vu.modele ? ditModele(etat, { service: provider, id: vu.modele }) : celuiDu(provider)), ...optionsDuMoteur(etat, provider, modele ?? null)]}
           disabled={occupe}
           onChange={(v) => change({ modeles: { [provider]: v } })}
         />,
@@ -426,8 +431,22 @@ function ReglagesAgent({ nom, etat, regle, session, provider, occupe, sousRole }
         "eclair",
         "Effort",
         aPart(propre.effort !== undefined, ditApplique),
-        <Case nom={`Effort de ${nom}`} value={propre.effort ?? SUIT} suit={propre.effort === undefined} options={[comme(vu.effort ? ditEffort(etat, provider, vu.effort) : PAS_MESURE), ...eff.options]} fige={eff.fige} disabled={occupe} onChange={(v) => change({ effort: v })} />,
+        <Case nom={`Effort de ${nom}`} value={propre.effort ?? SUIT} suit={propre.effort === undefined} options={[comme(vu.effort ? ditEffort(etat, provider, vu.effort) : celuiDu(provider)), ...eff.options]} fige={eff.fige} disabled={occupe} onChange={(v) => change({ effort: v })} />,
       )}
+      {autorisations}
+      <button type="button" className="atv-nu atv-plus" aria-expanded={plus} onClick={() => setPlus(!plus)}>
+        <Picto nom="car" taille={13} className={plus ? "rotate-90" : ""} />
+        {plus ? "Moins de réglages" : "Plus de réglages"}
+      </button>
+      {plus && (
+        <>
+      {ligne(
+        "role",
+        "Rôle",
+        regle.classe === regle.classeDetectee ? "Reconnu à ses consignes" : "Changé à la main",
+        <Select aria-label={`Rôle de ${nom}`} disabled={occupe} value={regle.classe} onChange={(v) => change({ classe: v === regle.classeDetectee ? SUIT : (v as typeof regle.classe) })} align="right" className="atv-sel" options={Object.entries(UN_ROLE).map(([value, label]) => ({ value, label }))} />,
+      )}
+      {sousRole}
       <div className="atv-deux" data-reglage="Ses sous-agents">
         <Picto nom="clones" />
         <span className="x">
@@ -480,6 +499,8 @@ function ReglagesAgent({ nom, etat, regle, session, provider, occupe, sousRole }
         "Après inactivité",
         aPart(propre.inactivite !== undefined),
         <Case nom={`Compacter après inactivité, ${nom}`} value={propre.inactivite === undefined ? SUIT : nombreVersValeur(propre.inactivite)} suit={propre.inactivite === undefined} options={[comme(ditInactivite(inactRole)), ...optionsNombre(INACTIVITES, propre.inactivite, ditInactivite)]} disabled={occupe} onChange={(v) => change({ inactivite: v === SUIT ? SUIT : valeurVersNombre(v) })} />,
+      )}
+        </>
       )}
     </>
   );

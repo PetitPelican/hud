@@ -17,6 +17,8 @@ import { LignePostes } from "./LignePostes.tsx";
 import { entreeRedemarrer } from "./Redemarrer.tsx";
 import { AtelierSommaire } from "./ALaDemande.tsx";
 import { railByDefault, usePick, useStore, type Tab } from "../lib/store.ts";
+import { DIT_MAJ, useEnMaj } from "../lib/maj.ts";
+import { useCoupure } from "../lib/retour.ts";
 import { ONGLETS_TRAVAIL } from "../lib/conversations.ts";
 import { EnTeteConversations, LigneConversations } from "./Conversations.tsx";
 import { pointPoste } from "../lib/poste.ts";
@@ -154,6 +156,11 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const vueTous = tous && tab === "code";
   /** Sous « Tous », on crée sur ce poste, avant que le geste s'exécute ; la fenêtre ouverte en propose un autre. */
   const iciDAbord = () => void (vueTous && switchHost(null));
+  const maj = useEnMaj(activeHostId);
+  const atelierEntree = useStore((s) => s.atelierEntree);
+  const coupure = useCoupure((s) => s.coupure);
+  const panne = coupure === "panne" && !maj;
+  const ditCoupure = maj ? DIT_MAJ : panne ? "Service injoignable" : "Reconnexion…";
   // Échap vide la sélection de plusieurs sessions.
   useEffect(() => {
     if (!picked.sel.length) return;
@@ -203,7 +210,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       />
       {/* Au téléphone : la liste est l'accueil, comme l'app Claude — un grand titre, deux boutons ronds. */}
       <div className="bar flex items-center justify-between px-3 pt-3 md:hidden">
-        <span title={connected ? "Relié au service" : "Service injoignable"} className={`ml-2 h-2.5 w-2.5 rounded-full ${connected ? "bg-ok" : "bg-bad"}`} />
+        <span title={connected ? "Relié au service" : ditCoupure} className={`ml-2 h-2.5 w-2.5 rounded-full ${connected ? "bg-ok" : panne ? "bg-bad" : "bg-accent"}`} />
         <div className="flex items-center rounded-full border border-line bg-raised shadow-sm">
           {/* La consommation, dès l'accueil : pas besoin d'ouvrir une session pour la voir. */}
           <UsageGauge />
@@ -256,7 +263,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </div>
       {chat && <EnTeteConversations />}
       {/* Quel poste est affiché ; les conversations disent le leur en tête, l'Atelier au téléphone sous son titre. */}
-      {!chat && <LignePostes tous={tab === "code"} className={`shrink-0 px-2.5 pb-1 md:px-2 ${tab === "atelier" ? "max-md:hidden" : ""}`} />}
+      {!chat && <LignePostes tous={tab === "code" || (tab === "atelier" && atelierEntree === "consommation")} className={`shrink-0 px-2.5 pb-1 md:px-2 ${tab === "atelier" ? "max-md:hidden" : ""}`} />}
       <div className="hidden min-w-0 overflow-hidden px-2 pb-2 md:block">
         {tab === "atelier" ? null : tab !== "pages" ? (
           <div className="flex min-w-0 items-center gap-0.5">
@@ -310,10 +317,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       <LigneConversations icone={<TabIcon t="chat" size={16} />} />
       <div data-pied className="hidden border-t border-line px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-meta md:block">
         {/* L'état du service ne se dit que quand il manque. */}
-        {!poste && !connected && (
+        {!poste && !connected && (coupure || maj) && (
           <p role="status" className="flex items-center gap-2 px-2 pb-1.5 text-muted">
-            <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full bg-bad`} />
-            Service injoignable
+            <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${panne ? "bg-bad" : "bg-accent"}`} />
+            {ditCoupure}
           </p>
         )}
         <div className="flex items-center justify-between gap-1">
@@ -504,7 +511,7 @@ function StartBar({ chat }: { chat: boolean }) {
   };
   return (
     // Le bouton plein repose sur un fond opaque, jusque sous la barre du bas : la liste ne se lit pas au travers.
-    <div className={`pointer-events-none absolute inset-x-0 px-3 md:hidden ${aucun ? "bottom-0 bg-surface pt-3 pb-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))]" : "bottom-[calc(3.25rem+max(0.5rem,env(safe-area-inset-bottom)))] bg-gradient-to-t from-surface from-60% to-transparent pt-8 pb-3"}`}>
+    <div className={`pointer-events-none absolute inset-x-0 z-[5] px-3 md:hidden ${aucun ? "bottom-0 bg-surface pt-3 pb-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))]" : "bottom-[calc(3.25rem+max(0.5rem,env(safe-area-inset-bottom)))] bg-gradient-to-t from-surface from-60% to-transparent pt-8 pb-3"}`}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -558,12 +565,13 @@ function StatusDot({ s, fresh = false, fixe = false }: { s: SessionSummary; fres
   const geste = useGesteCalme(s.doing ?? "think");
   if (!signe) return null;
   // Ce qui reste en fond pendant que l'agent travaille se lit au survol et au pied du fil, jamais en seconde animation.
-  const fond = s.tasks?.length && signe !== "task" && signe !== "serve" ? ` · ${s.tasks.length} en fond` : "";
-  // Ses sous-agents seuls au travail : rien ne bouge dans son fil, sauf une tâche de fond ; le signe bouge donc ici, même ouvert.
+  const fond = s.tasks?.length && signe !== "task" ? ` · ${s.tasks.length} en fond` : "";
+  // Le fil ne montre la tâche de fond que d'une session ouverte hors de HUD ; sinon rien n'y bouge, et le signe bouge ici, même ouvert.
+  const fondDansLeFil = Boolean(s.outside && s.tasks?.some((t) => t.kind !== "serve"));
   const seuls = sousAgentsSeuls(s);
-  const dansLeFil = !seuls || Boolean(s.tasks?.some((t) => t.kind !== "serve"));
+  const dansLeFil = !seuls || fondDansLeFil;
   if (signe === "running") return <ActivityGlyph moteur={s.provider} kind={seuls ? "sous" : geste} suite={fond} fixe={fixe && dansLeFil} liste />;
-  if (signe === "task" || signe === "serve") return <ActivityGlyph moteur={s.provider} kind={signe} fixe={fixe} />;
+  if (signe === "task") return <ActivityGlyph moteur={s.provider} kind={signe} fixe={fixe && fondDansLeFil} />;
   const [couleur, mots] = signe === "waiting" ? ["bg-accent", STATUS[s.status] || "attend une réponse"] : signe === "done" ? ["bg-live", "terminé, pas encore lu"] : ["bg-bad", "erreur"];
   return <span className={`h-2 w-2 shrink-0 rounded-full ${couleur}`} role="img" aria-label={mots + fond} title={mots[0]!.toUpperCase() + mots.slice(1) + fond} />;
 }
@@ -709,7 +717,7 @@ function TreeBranches({ tree, lit }: { tree: TreeMeta; lit: boolean }) {
         <>
           <span
             style={{ left: xOf(tree.depth) - 4 }}
-            className="absolute top-[16px] z-10 h-2 w-2 rounded-full border-[1.6px] border-current bg-raised md:top-[10px]"
+            className="absolute top-[16px] z-[1] h-2 w-2 rounded-full border-[1.6px] border-current bg-raised md:top-[10px]"
           />
           <span
             style={{ left: xOf(tree.depth) - 0.65 }}
@@ -772,13 +780,13 @@ export function SessionRow({ s, label, depth = 0, tree, familyLit = false, onFam
       data-sid={s.id}
     >
       {dropPos === "before" && (
-        <span aria-hidden className="pointer-events-none absolute inset-x-1.5 -top-px z-20 flex items-center">
+        <span aria-hidden className="pointer-events-none absolute inset-x-1.5 -top-px z-[2] flex items-center">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
           <span className="h-[2px] flex-1 rounded-full bg-accent" />
         </span>
       )}
       {dropPos === "after" && (
-        <span aria-hidden className="pointer-events-none absolute inset-x-1.5 -bottom-px z-20 flex items-center">
+        <span aria-hidden className="pointer-events-none absolute inset-x-1.5 -bottom-px z-[2] flex items-center">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
           <span className="h-[2px] flex-1 rounded-full bg-accent" />
         </span>

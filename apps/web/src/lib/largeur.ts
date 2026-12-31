@@ -24,6 +24,21 @@ export function lisLargeur(gardee: string | null): number | null {
   return Number.isFinite(n) && n >= LARGEUR_MIN ? Math.round(n) : null;
 }
 
+/** Ce que le nom garde dans l'en-tête, avant de se couper (Designer, 30/12). */
+export const NOM_MIN = 80;
+/**
+ * Le premier degré de resserrement où l'en-tête tient et où le nom garde sa place. `essai` pose un degré et rend ce qui
+ * se mesure alors ; le dernier degré est pris faute de mieux.
+ */
+export function degreEntete(dernier: number, essai: (degre: number) => { deborde: boolean; nom: number; voulu: number }): number {
+  for (let d = 0; d < dernier; d++) {
+    const m = essai(d);
+    if (!m.deborde && m.nom >= Math.min(NOM_MIN, m.voulu)) return d;
+  }
+  essai(dernier);
+  return dernier;
+}
+
 /** Des éléments d'une rangée qui passe à la ligne : vrai quand l'un commence sous la fin d'un autre. Un élément masqué ne compte pas. */
 export function surPlusieursRangs(elements: Iterable<{ getBoundingClientRect: () => { top: number; bottom: number; height: number } }>): boolean {
   const boites = Array.from(elements, (e) => e.getBoundingClientRect()).filter((b) => b.height > 0);

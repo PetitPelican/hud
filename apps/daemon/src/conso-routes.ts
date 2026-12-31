@@ -1,11 +1,12 @@
 // La consommation par compte Claude, branchée sur le service : le compte bloqué par la limite, les alertes à 70 % et
 // 90 %, et « Qui consomme ».
 import type { FastifyInstance } from "fastify";
-import type { AlerteConso, NormalizedEvent, ProviderId, QuiConsomme, ServerMessage, Usage } from "../../../packages/protocol/src/index.ts";
+import type { AlerteConso, ConsoAgents, NormalizedEvent, PeriodeConso, ProviderId, QuiConsomme, ServerMessage, Usage } from "../../../packages/protocol/src/index.ts";
 import { seuilFranchi, type Franchi } from "./alertes-conso.ts";
 import { Blocages, estLimiteForfait, heureDeReprise } from "./blocage.ts";
 import { estRefusDeQuota } from "./normalize.ts";
-import { Periodes, poids, quiConsomme } from "./qui-consomme.ts";
+import { Ailleurs } from "./ailleurs.ts";
+import { consoAgents, Periodes, poids, quiConsomme, type Mesure } from "./qui-consomme.ts";
 import type { SessionManager } from "./sessions.ts";
 
 type Profil = { id: string; provider: ProviderId; label: string; nom?: string };
@@ -24,6 +25,8 @@ export type ConsoDeps = {
   /** La notification poussée d'une alerte, sur les appareils que l'humain a abonnés. */
   prevenir: (a: { titre: string; corps: string; tag: string; sessionId: string | null }) => Promise<void>;
   now?: () => number;
+  /** La lecture des journaux ; sans elle, un fil à part. */
+  lire?: Mesure["lire"];
 };
 
 const CLE = "alertesConsoRecentes";
@@ -45,10 +48,13 @@ export function brancherConso(o: ConsoDeps) {
 
   const sessionDe = (u: Usage | undefined): number | null => u?.limits.find((l) => l.window === "session" && l.resetsAt !== null && l.resetsAt > now())?.resetsAt ?? null;
   const claude = () => o.profils().filter((p) => p.provider === "claude");
-  const qui = (): Promise<QuiConsomme> => {
+  // Un fil à elle : la première lecture prend des secondes, et l'état des dossiers n'a pas à l'attendre.
+  const ailleurs = new Ailleurs();
+  const mesure = (): Mesure => {
     const releves = o.releves();
-    return quiConsomme({ store, periodes, racines: o.manager.racinesJournaux(), comptes: claude().map((p) => ({ id: p.id, resetsAt: sessionDe(releves[p.id]) })), now: now() });
+    return { store, periodes, racines: o.manager.racinesJournaux(), comptes: claude().map((p) => ({ id: p.id, resetsAt: sessionDe(releves[p.id]) })), now: now(), lire: o.lire ?? ((...a) => ailleurs.lire("appels", ...a)) };
   };
+  const qui = (): Promise<QuiConsomme> => quiConsomme(mesure());
 
   const recentes = (): AlerteConso[] => (store.getSetting<AlerteConso[]>(CLE) ?? []).filter((a) => (a.resetsAt ?? Number(a.cle.split(":").at(-1)) + 5 * 3_600_000) > now());
 
@@ -108,6 +114,11 @@ export function brancherConso(o: ConsoDeps) {
   o.manager.on("processus", onProcessus);
 
   o.app.get("/api/consommation/qui", async () => qui());
+  o.app.get("/api/consommation/agents", async (req, reply): Promise<ConsoAgents | void> => {
+    const { periode } = req.query as { periode?: string };
+    if (periode !== "5h" && periode !== "jour" && periode !== "semaine") return reply.code(400).send({ error: "période inconnue" });
+    return consoAgents(mesure(), periode satisfies PeriodeConso);
+  });
   o.app.get("/api/consommation/alertes", async () => ({ alertes: recentes() }));
 
   return {
@@ -129,6 +140,7 @@ export function brancherConso(o: ConsoDeps) {
       o.manager.off("event", onEvent);
       o.manager.off("processus", onProcessus);
       blocages.arreter();
+      void ailleurs.fermer();
     },
   };
 }

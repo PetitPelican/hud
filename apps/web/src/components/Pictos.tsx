@@ -27,6 +27,9 @@ export const D = {
 
 /** Un pictogramme par entrée des menus, et deux pour deux états (tracés de Designer, 29/12/2026). */
 export const M = {
+  fichiers: "M2.2 12.8V3.4h4l1.5 1.8h6.1v7.6z",
+  modifies: "M4 2.4h5.2L12.4 5.6v8H4zM8.2 6v3.4M6.5 7.7h3.4M6.5 11.3h3.4",
+  terminal: "M2 3h12v10H2zM4.8 6l2 2-2 2M8.4 10.2h2.8",
   compte: "M8 2.6a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2M3 13.4c.4-2.6 2.4-4 5-4s4.6 1.4 5 4",
   renommer: "M10.2 3.2l2.6 2.6-7.3 7.3H2.9v-2.6zM8.8 4.6l2.6 2.6",
   reglages: "M2.5 5h5.4M11.7 5h1.8M2.5 11h1.8M8.1 11h5.4M7.9 5a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0M4.3 11a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0",

@@ -198,3 +198,28 @@ test("le fil suit le bas quand un grand bloc arrive juste après un défilement 
     await attendre("le bloc sous la vue", () => p.lire<boolean>("window.reste() >= 700"));
     assert.equal(await p.lire("document.querySelector('[data-fil]').scrollTop"), haut);
   }));
+
+/** L'humain, 31/12 : l'orbite violette ne disait rien. Une commande en fond montre l'invite, à la couleur du moteur. */
+test("une commande en arrière-plan se montre comme une commande, à la couleur de son moteur, agent ouvert ou fermé", async () => {
+  const dir = join(hud.projets, "Fond");
+  mkdirSync(dir, { recursive: true });
+  const ici = await session(hud, dir);
+  const id = new URL(ici).searchParams.get("session")!;
+  await jouer(hud, "commande en fond", ORDINATEUR, async (p) => {
+    const signe = (ou: string) =>
+      p.lire<{ invite: boolean; bouge: number; couleur: string; moteur: string } | null>(`(() => {
+        const s = document.querySelector(${JSON.stringify(ou)} + ' [role=img][aria-label^="Tâche de fond"] svg');
+        if (!s) return null;
+        const t = document.createElement('i'); t.style.color = 'var(--signe)'; document.body.append(t);
+        const moteur = getComputedStyle(t).color; t.remove();
+        return { invite: Boolean(s.querySelector('.cursor')), bouge: s.getAnimations({ subtree: true }).length, couleur: getComputedStyle(s).color, moteur };
+      })()`);
+    const juste = (v: Awaited<ReturnType<typeof signe>>) => assert.deepEqual(v && [v.invite, v.bouge, v.couleur], [true, 1, v?.moteur]);
+    await p.aller(ici);
+    await p.ecrire("Message à l'agent", "fond suivi calcul");
+    await p.cliquer("Envoyer");
+    juste(await attendre("le signe dans la liste, agent ouvert", () => signe(`[data-sid="${id}"]`)));
+    await p.aller(adresse);
+    juste(await attendre("le signe dans la liste, agent fermé", () => signe(`[data-sid="${id}"]`)));
+  });
+});

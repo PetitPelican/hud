@@ -101,10 +101,10 @@ export async function appliquerProfil(manager: SessionManager, roots: string[], 
 }
 
 /** À la création d'un agent neuf : sa fiche entière, et pas seulement la ligne qui la cite. Rend ce qui a manqué. */
-export async function profilALaCreation(manager: SessionManager, roots: string[], req: CreateAgentRequest, result: CreateAgentResult): Promise<string | null> {
+export async function profilALaCreation(manager: SessionManager, roots: string[], req: CreateAgentRequest, result: CreateAgentResult, compte?: string): Promise<string | null> {
   const id = /^claude-profils\/([a-z0-9][a-z0-9-]*)\.md$/.exec(req.profileSheet ?? "")?.[1];
   if (!result.ok || result.dryRun || req.mode === "team_project" || !id || !result.harnaisApplied) return null;
-  const racine = findHarnaisRoot(roots);
+  const racine = findHarnaisRoot(roots, undefined, compte);
   const { dossier: ou, liste } = fiches(roots);
   if (!racine || !ou || !liste.some((f) => f.id === id)) return null;
   const sansProfil = "Sa fiche est citée dans ses consignes, mais son profil complet n'est pas posé";

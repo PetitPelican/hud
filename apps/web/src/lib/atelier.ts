@@ -1,8 +1,8 @@
 // Le mode Atelier, rangé par tâches (forme de Designer, lot 2 du 28/12, validée par l'humain) :
-// six entrées et « Avancé » en bas, l'agent pour objet, et l'accueil qui dit ce qui attend un
+// sept entrées et « Avancé » en bas, l'agent pour objet, et l'accueil qui dit ce qui attend un
 // geste. Ici les règles et les phrases, sans React. Aucun nom de commande, de fichier ni de
 // vérification dans ce qui s'affiche : le nom technique va dans `technique`, montré au survol.
-import type { AgentContextOverride, HarnaisAgentStatus, HarnaisParcours, MonitoringReport, SauvegardeInventaire, SauvegardeUnite } from "../../../../packages/protocol/src/index.ts";
+import type { AgentContextOverride, HarnaisAgentStatus, HarnaisParcours, MonitoringReport, ProviderId, SauvegardeInventaire, SauvegardeUnite } from "../../../../packages/protocol/src/index.ts";
 import { etatVerif, heureCourte, ilYA, instant, resumeMonitoring } from "./monitoring.ts";
 import type { LigneSante } from "./sante.ts";
 
@@ -13,6 +13,7 @@ export type Entree =
   | "agents"
   | "outils"
   | "modeles"
+  | "consommation"
   | "sauvegarde"
   | "entretien"
   | "avance"
@@ -36,6 +37,7 @@ export const PAGES: Readonly<Record<Entree, Page>> = {
   agents: { titre: "Agents", phrase: "Ouvre un agent pour voir ce qu'il sait et régler comment il travaille." },
   outils: { titre: "Outils", phrase: "Ce que tes agents savent faire." },
   modeles: { titre: "Modèles", phrase: "Compare la qualité, la vitesse et le prix, effort par effort." },
+  consommation: { titre: "Consommation", phrase: "Ce que chaque agent dépense, en jetons." },
   sauvegarde: { titre: "Sauvegarde", phrase: "Une copie de tes agents et de leur mémoire, dans un dépôt privé à toi." },
   entretien: { titre: "Entretien", phrase: "HUD vérifie que tes agents tournent bien." },
   avance: { titre: "Avancé", phrase: "Pour comprendre ou régler plus finement. Rien ici n'est nécessaire au quotidien." },
@@ -51,12 +53,13 @@ export const PAGES: Readonly<Record<Entree, Page>> = {
   mesures: { titre: "Mesures", phrase: "Le détail par agent : versions, erreurs, lenteurs, poids des outils.", parent: "avance" },
 };
 
-/** Le sommaire : six entrées, puis « Avancé », tout en bas. */
+/** Le sommaire : sept entrées, puis « Avancé », tout en bas. */
 export const SOMMAIRE: readonly { id: Entree; mot: string }[] = [
   { id: "accueil", mot: "Ce qui demande ton attention" },
   { id: "agents", mot: "Ce qu'ils savent, comment ils travaillent" },
   { id: "outils", mot: "Ce que tes agents savent faire" },
   { id: "modeles", mot: "Comparer et choisir" },
+  { id: "consommation", mot: "Ce que tes agents dépensent" },
   { id: "sauvegarde", mot: "Une copie en lieu sûr" },
   { id: "entretien", mot: "Vérifier et mettre à jour" },
   { id: "avance", mot: "Automatismes, dépôts, mesures" },
@@ -111,12 +114,15 @@ export function nomCourt(a: { name: string; cwd: string }): string {
   return teamOf(a.cwd) ? (a.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? a.name) : a.name;
 }
 
-/** Un dossier est un agent s'il porte ses consignes. Les seuls d'abord, puis chaque équipe, par nom. */
-export function groupesAgents<A extends Pick<HarnaisAgentStatus, "name" | "cwd" | "hasClaudeMd">>(agents: A[]): { nom: string; liste: A[] }[] {
+/**
+ * Les agents, les seuls d'abord puis chaque équipe, par nom. Le service dit ce qui en est un (`estAgent`) ; d'un
+ * service d'avant, qui ne le dit pas, un dossier l'est s'il porte ses consignes.
+ */
+export function groupesAgents<A extends Pick<HarnaisAgentStatus, "name" | "cwd" | "hasClaudeMd" | "estAgent">>(agents: A[]): { nom: string; liste: A[] }[] {
   const seuls: A[] = [];
   const equipes = new Map<string, A[]>();
   for (const a of agents) {
-    if (!a.hasClaudeMd) continue;
+    if (!(a.estAgent ?? a.hasClaudeMd)) continue;
     const t = teamOf(a.cwd);
     if (t) equipes.set(t, [...(equipes.get(t) ?? []), a]);
     else seuls.push(a);
@@ -505,6 +511,12 @@ export function versionAgent(a: AgentMaj, version: string | null, sessions: Sess
     case "ajour":
       return dit(null, a.versionPrise ? `${a.versionPrise}, à jour (inscription générale du poste).` : `${a.harnaisVersion}, à jour.`);
   }
+}
+
+/** La ligne « Gardes » de la page d'un agent : là seulement quand Claude ne les chargerait pas. */
+export function gardesAgent(a: Pick<HarnaisAgentStatus, "gardesManquantes">, moteur: ProviderId): (Omit<Point, "ton"> & { ton: Ton }) | null {
+  if (!a.gardesManquantes || moteur !== "claude") return null;
+  return { cle: "gardes", ton: "accent", titre: "Gardes", phrase: "Pas actives dans son dossier : Claude n'y charge ni le briefing ni les protections du harnais.", geste: null };
 }
 
 type SessionLue = { id: string; title: string; status: string; archived?: boolean; updatedAt: number };

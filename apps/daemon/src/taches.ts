@@ -8,7 +8,7 @@ const LANCE = new Set(["Bash", "Agent", "Task", "Monitor"]);
 /** Les lignes qui peuvent parler d'une tâche : les autres ne se décodent même pas. */
 const UTILE = /"(backgroundTaskId|async_launched|persistent|task_type)"|task-notification|"name": ?"(Bash|Agent|Task|Monitor)"/;
 /** Une commande qui sert une page (installation, aperçu, serveur local) plutôt qu'un travail en cours. */
-const PAGE_SERVIE = /(?:^|[\s/])(page\.py|live-server|http\.server)\b|\btailscale\s+serve\b|\b(?:npx|pnpm|yarn|bunx)\s+serve\b|\b(?:vite|next\s+dev|astro\s+dev|quarto\s+preview|dev:web)\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?dev\b/i;
+const PAGE_SERVIE = /(?:^|[\s/])(page\.py|live-server|http\.server)\b|\btailscale\s+serve\b|\b(?:npx|pnpm|yarn|bunx)\s+serve\b|\b(?:next\s+dev|astro\s+dev|quarto\s+preview|dev:web)\b|(?:^|[;&|(\/]\s*|\b(?:npx|pnpm|yarn|bunx)\s+(?:--?[\w-]+\s+)*)vite(?![\w.\/-])(?!\s+(?:build|optimize)\b)|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?dev\b/im;
 const ESSAI = /\b(essai\.sh|vitest|jest|pytest|xcodebuild|node\s+--test|npm\s+test)\b/i;
 
 /** La commande sert une page : elle reste allumée, personne n'en attend la fin. */

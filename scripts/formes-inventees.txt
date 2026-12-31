@@ -62,6 +62,8 @@ tray@2x.png
 un@exemple.fr
 user@gmail.com
 x@evil.example
+ami@example.invalid
+jeton@example.invalid
 x@example.invalid
 y@h.org
 mac-mini.tail.ts.net

@@ -4,7 +4,8 @@ import type { SessionSummary } from "../../../../packages/protocol/src/index.ts"
 import { useDepot, useSuiviDepot } from "../lib/depot.ts";
 import { coches, s } from "../lib/depot-vue.ts";
 import { railByDefault, useStore } from "../lib/store.ts";
-import { Fenetre, Picto, type Ouverte } from "./GitCommun.tsx";
+import { Fenetre, type Ouverte } from "./GitCommun.tsx";
+import { Picto } from "./GitPictos.tsx";
 
 export function PiedGit({ session }: { session: SessionSummary }) {
   const depot = useSuiviDepot(session);

@@ -16,7 +16,7 @@ let dir: string;
 before(() => void (dir = mkdtempSync(join(tmpdir(), "hud-para-"))));
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-async function avec(f: (x: { m: SessionManager; store: Store; id: string; events: NormalizedEvent[]; resumes: SessionSummary[]; until: (p: (e: NormalizedEvent) => boolean) => Promise<NormalizedEvent>; projets: string }) => Promise<void>, o: { env?: Record<string, string>; turnKillMs?: number; idle?: number } = {}) {
+async function avec(f: (x: { m: SessionManager; store: Store; id: string; events: NormalizedEvent[]; resumes: SessionSummary[]; until: (p: (e: NormalizedEvent) => boolean) => Promise<NormalizedEvent>; projets: string }) => Promise<void>, o: { env?: Record<string, string>; turnKillMs?: number; idle?: number; arretsDitsMs?: number } = {}) {
   const store = new Store(":memory:");
   const projets = mkdtempSync(join(dir, "projets-"));
   const m = new SessionManager(store, {
@@ -25,6 +25,7 @@ async function avec(f: (x: { m: SessionManager; store: Store; id: string; events
     claudeProjectsDir: projets,
     journalMs: 20,
     ...(o.turnKillMs ? { turnKillMs: o.turnKillMs } : {}),
+    ...(o.arretsDitsMs ? { arretsDitsMs: o.arretsDitsMs } : {}),
     command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, ...o.env } } }),
   });
   const events: NormalizedEvent[] = [];
@@ -198,6 +199,54 @@ test("une commande en arrière-plan s'arrête seule, à la demande de l'humain ;
     await m.prompt(id, "bonjour");
   }));
 
+const ditParHud = (e: NormalizedEvent) => e.type === "user_message" && (e.payload as any).from?.id === "hud";
+
+test("l'humain arrête une commande : son agent, au repos, l'apprend tout de suite, sans mots mis dans la bouche de l'humain", () =>
+  avec(
+    async ({ m, id, events, until }) => {
+      await m.prompt(id, "fond suivi");
+      await until(repos);
+      await m.cancelSubagent(id, "bfond1");
+      const dit = await until(ditParHud);
+      assert.match((dit.payload as any).text, /L'humain vient d'arrêter depuis HUD : « Lance le serveur »\. Ne relance rien/);
+      await until((e) => e.type === "turn_complete" && e.seq > dit.seq);
+      assert.equal(events.filter(ditParHud).length, 1);
+    },
+    { arretsDitsMs: 30 },
+  ));
+
+test("un arrêt refusé, ou un agent qu'on éteint : HUD ne lui annonce rien", async () => {
+  for (const demande of ["fond suivi sourd", "fond suivi"]) {
+    await avec(
+      async ({ m, id, events, until }) => {
+        await m.prompt(id, demande);
+        await until(repos);
+        if (demande.endsWith("sourd")) await assert.rejects(async () => m.cancelSubagent(id, "bfond1"));
+        else await m.shutdown();
+        await new Promise((r) => setTimeout(r, 200));
+        assert.ok(!events.some(ditParHud));
+      },
+      { arretsDitsMs: 30 },
+    );
+  }
+});
+
+test("au travail, l'annonce entre dans le tour en cours au lieu d'attendre sa fin", () =>
+  avec(
+    async ({ m, id, events, until }) => {
+      await m.prompt(id, "fond suivi");
+      await until(repos);
+      const long = m.prompt(id, "un tour lent");
+      await until((e) => e.type === "user_message" && (e.payload as any).text === "un tour lent");
+      await m.cancelSubagent(id, "bfond1");
+      await until(ditParHud);
+      assert.ok(!events.some((e) => e.type === "message_queued"));
+      await m.cancel(id);
+      await long;
+    },
+    { arretsDitsMs: 30, env: { FAKE_STEER: "1" } },
+  ));
+
 test("éteindre un agent arrête d'abord ses commandes de fond ; une qui refuse n'empêche pas de l'éteindre", async () => {
   for (const [demande, attendus] of [["fond suivi", ["bfond1"]], ["fond suivi sourd", ["bfond1"]], ["bonjour", []]] as const) {
     const trace = join(dir, `arrets-${demande.replaceAll(" ", "-")}`);
@@ -289,6 +338,15 @@ test("les tâches que le connecteur suit : une surveillance sans commande connue
   nee("w", "workflow");
   p.prendre("M", { sessionUpdate: "async_task_state_update", asyncTaskId: "w", state: "stopped" });
   assert.equal(dits.at(-1)!.payload.parToi, undefined, "l'agent l'a arrêtée, pas l'humain");
+});
+
+test("une surveillance se dit comme telle ; celle d'un sous-agent garde le texte de sa commande", () => {
+  const { p } = machine();
+  p.prendre("M", vie("fille", { state: "running" }, "Sous-agent"));
+  p.prendre("fille", { sessionUpdate: "tool_call", toolCallId: "tc", name: "Monitor", status: "pending", rawInput: { command: "bash tic.sh", description: "Surveillance fille" } });
+  p.prendre("fille", { sessionUpdate: "async_task_spawned", asyncTaskId: "s", name: "Surveillance fille", taskType: "monitor", toolCallId: "tc", canStop: true });
+  p.prendre("M", { sessionUpdate: "async_task_spawned", asyncTaskId: "c", name: "Une commande", taskType: "bash" });
+  assert.deepEqual(p.commandes().map((c) => [c.id, c.command, c.surveillance]), [["s", "bash tic.sh", true], ["c", "", undefined]]);
 });
 
 test("un sous-agent peut en lancer un autre, se remettre au travail, et disparaître sans raison dite", () => {

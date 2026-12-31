@@ -1,4 +1,4 @@
-// « Vérifications », dans la page Mesures de l'Atelier : les vérifications du CTO, leur état, la fraîcheur de leur dernier
+// « Vérifications », dans la page Entretien de l'Atelier : les vérifications du CTO, leur état, la fraîcheur de leur dernier
 // résultat ; un bouton les lance à la main, un écart ne part vers un agent que sur le clic (forme de Designer, 22/12).
 import { useEffect, useRef, useState } from "react";
 import { texteEcart, type EnvoiEcart, type MonitoringReport, type ResultatVerification, type Verification } from "../../../../packages/protocol/src/index.ts";
@@ -253,12 +253,7 @@ export function MonitoringTab({ rep, recharger, maintenant }: { rep: MonitoringR
 
   return (
     <div className="flex flex-col gap-3.5">
-      <div>
-        <p className="text-sm font-medium text-ink">Vérifications</p>
-        <p className="mt-0.5 text-xs text-muted">
-          Tu les lances ici. Rien n'est envoyé à un agent sans ton clic.
-        </p>
-      </div>
+      <p className="text-xs text-muted">Rien n'est envoyé à un agent sans ton clic.</p>
 
       {rep.etat !== "ok" && <div className="rounded-xl border border-bad/40 bg-raised p-3.5 text-xs text-bad">{rep.error}</div>}
 

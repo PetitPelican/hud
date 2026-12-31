@@ -19,6 +19,7 @@ const RELAYEES = new Set([
   "agent-prefs",
   "benchmarks",
   "bootstrap",
+  "consommation",
   "context-policy",
   "dirs",
   "extras",
@@ -42,7 +43,7 @@ const RELAYEES = new Set([
 const resteAuPoste = ([famille, sorte]: string[]) => famille === "sauvegarde" && sorte?.toLowerCase() === "mentions";
 
 /** Familles qui ne se demandent à un autre poste qu'en lecture. */
-const LECTURE_SEULE = new Set(["prerequis"]);
+const LECTURE_SEULE = new Set(["consommation", "prerequis"]);
 
 /** Le temps laissé au poste pour ouvrir le fil, comme à la connexion. */
 const DELAI_FIL = 10_000;

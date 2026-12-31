@@ -10,6 +10,10 @@ export const COMME_AGENT = "agent";
 
 export const NOMS_SERVICE: Readonly<Record<ProviderId, string>> = { claude: "Claude", antigravity: "Antigravity", opencode: "OpenCode" };
 export const PAS_MESURE = "Pas encore mesuré";
+const du = (s: ProviderId): string => (/^[AEIOUY]/.test(NOMS_SERVICE[s]) ? "d'" : "de ") + NOMS_SERVICE[s];
+/** Rien de réglé et rien de vu : le moteur garde le sien. Un modèle ou un effort ne se mesure pas. */
+export const celuiDu = (s: ProviderId): string => `Celui ${du(s)}`;
+export const cellesDu = (s: ProviderId): string => `Celles ${du(s)}`;
 
 export type Option = { value: string; label: string; hint?: string; disabled?: boolean; /** Le titre sous lequel la liste la range. */ groupe?: string; /** Rangé sous « Plus de modèles ». */ plus?: boolean };
 

@@ -8,8 +8,9 @@ L'onglet **Atelier** sert à s'occuper des agents eux-mêmes, pas à leur parler
 | **Agents** | régler tous tes agents, un rôle ou un seul ; lire ce qu'un agent sait |
 | **Outils** | voir les compétences et les services branchés, les utiliser |
 | **Modèles** | comparer et choisir |
+| **Consommation** | voir ce que chaque agent dépense, sur un poste ou sur tous |
 | **Sauvegarde** | garder une copie des agents dans un dépôt privé |
-| **Entretien** | vérifier que tout tourne, mettre à jour |
+| **Entretien** | vérifier que tout tourne, corriger un point, mettre à jour |
 | **Avancé** | automatismes, gestes répétés, dépôts de code, mesures |
 
 Rien dans **Avancé** n'est nécessaire au quotidien.
@@ -39,13 +40,37 @@ juste après.
 
 - **Un seul** : **Atelier**, **Agents**, onglet **Tes agents**, clique son nom. Ou, depuis sa
   conversation, le menu « … », « Réglages de l'agent… ». Tu y trouves ce qu'il sait, ses outils et
-  « Comment il travaille » : rôle, moteur, modèle, effort, longues conversations, autorisations.
+  « Comment il travaille » : moteur, modèle, effort, autorisations ; le rôle et les longues
+  conversations sont sous « Plus de réglages ».
 - **Plusieurs** : « Changer plusieurs agents », coche-les, choisis le moteur, le compte, le modèle ou
-  l'effort, puis le bouton qui dit ce qu'il va faire. Un agent au travail ne change pas de moteur avant
-  la fin de son tour.
+  l'effort, puis le bouton qui dit ce qu'il va faire. Un agent au travail ne change pas de moteur : il reste
+  coché, à refaire après la fin de son tour.
 
 Changer ainsi le modèle ou l'effort d'un agent vaut aussi pour ses conversations déjà ouvertes, même si
 tu y avais choisi autre chose.
+
+## Ce qui est un agent
+
+Un dossier est un agent quand il a des consignes à sa racine et, en plus, une mémoire, une place dans
+une équipe ou une conversation dans HUD. Un simple dépôt de code n'apparaît pas. Le dossier d'une
+équipe n'est pas un agent : ses membres le sont.
+
+Au bout de chaque ligne, **⋯** :
+
+- **Ce n'est pas un agent** : il quitte la liste, rien n'est effacé. « Annuler » s'affiche juste après.
+  On le retrouve sous la liste, dans **Dossiers mis de côté**, avec « Remettre ».
+- **Rattacher à un autre agent** : quand un seul agent travaille sur plusieurs dossiers. Le dossier
+  quitte la liste et appartient à l'agent choisi ; sa fiche les montre dans **Ses dossiers**, avec
+  « Détacher » et « Ajouter un dossier ». Rien n'est déplacé. Claude reçoit les dossiers rattachés au
+  prochain démarrage de sa session ; les autres moteurs ne les reçoivent pas.
+- **Supprimer de l'ordinateur…** : le dossier part à la **Corbeille**, jamais effacé pour de bon. HUD dit
+  d'abord ce qui part (fichiers, changements jamais envoyés, sauvegarde), et demande d'écrire son nom.
+  Ses conversations vont dans les archives.
+
+HUD refuse de supprimer un agent qui travaille ou attend, un dossier qui en contient d'autres, ton
+dossier personnel, le sien, un lien, ou un dossier que la Corbeille ne peut pas prendre (disque du
+réseau ou amovible, dossier trop gros). La suppression se fait sur le poste lui-même : elle n'est pas
+offerte depuis un autre poste.
 
 ## Compétences et services
 

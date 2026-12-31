@@ -1,7 +1,7 @@
 // La carte d'un livrable, la seule du fil : titre, sorte, et la miniature coupée par le bas (Designer, `fil-pro`).
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { FileView } from "../lib/files.ts";
-import { NOM_SORTE, premieresLignes, sorteDeNom, titreDuTexte, type Livrable, type Sorte } from "../lib/fil.ts";
+import { cleFichier, NOM_SORTE, premieresLignes, sorteDeNom, titreDuTexte, type Livrable, type Sorte } from "../lib/fil.ts";
 import { documentMiniature, MINIATURE_MAX } from "../lib/miniature.ts";
 import { useStore } from "../lib/store.ts";
 import { baseName } from "../lib/timeline.ts";
@@ -26,7 +26,8 @@ function useProche(ref: React.RefObject<HTMLDivElement | null>): boolean {
 }
 
 function useFiche(sid: string | null, path: string | undefined, proche: boolean): FileView | "rate" | undefined {
-  const cle = sid && path ? `${sid}|${path}` : "";
+  const hote = useStore((s) => s.activeHostId);
+  const cle = sid && path ? `${hote ?? ""}|${sid}|${path}` : "";
   const [, redire] = useState(0);
   useEffect(() => {
     if (!proche || !cle) return;
@@ -80,7 +81,7 @@ export function CarteLivrable({ l, sid }: { l: Livrable; sid: string | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const proche = useProche(ref);
   const fiche = useFiche(sid, l.plan === undefined ? l.path : undefined, proche);
-  const ouverte = useStore((s) => Boolean(l.path && s.activeFile === l.path));
+  const ouverte = useStore((s) => Boolean(l.path && s.activeFile && cleFichier(s.activeFile, sid ? s.sessions[sid]?.cwd : undefined) === l.cle));
   // Un plan sans fichier se lit sous sa carte : rien à ouvrir à droite.
   const [deplie, setDeplie] = useState(false);
   const view = fiche && fiche !== "rate" ? fiche : null;

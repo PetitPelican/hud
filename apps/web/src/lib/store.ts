@@ -1,5 +1,6 @@
 // L'état de l'écran et son lien au service : une seule source pour tous les composants.
 // Le fil se rebranche seul après une coupure et redemande la suite par numéro.
+import { surRetour } from "./retour.ts";
 import { lireReleve } from "./contexte.ts";
 import { lireCause, type CausePoste, type EtatPoste } from "./poste.ts";
 import { useRef } from "react";
@@ -72,10 +73,13 @@ import type {
 import { chargeBenchmark, type Charge } from "./benchmarks.ts";
 import { lireEntree, SANS_SUIVI, sessionsPrises, type Entree, type SuiviMaj } from "./atelier.ts";
 import { ouvertureArtefact } from "./apercu.ts";
-import { lisPlace, type Place } from "./apercu-panneau.ts";
+import { cleFichier } from "../../../../packages/protocol/src/avis.ts";
+import { CLE_PLACE, lisPlace, type Place } from "./apercu-panneau.ts";
 import { ecrireTexte, lireTexte } from "./brouillons.ts";
 import { ajouteEnvoi, ajouteGeste, confirme, type Geste, gesteCase, gestePause, gesteRang, gesteRetire, gesteTexte, gesteVide, prevoir, type Prevu, retireEnvoi, retireGeste, retireGestes } from "./prevision.ts";
 import { maintenantLocal } from "./sauvegarde.ts";
+import { annoncerMaj, revenuDeMaj } from "./maj.ts";
+import { ICI } from "./postes.ts";
 
 export type Theme = "auto" | "light" | "dark";
 
@@ -122,6 +126,8 @@ export type AccountProfileItem = {
   /** Le nom que l'humain lui a donné. */
   nom?: string;
   email?: string;
+  /** La couleur choisie (1 à 6) ; sans elle, celle de sa place. */
+  teinte?: number;
 };
 
 export type AccountProfilesView = {
@@ -363,6 +369,9 @@ type State = {
   openFiles: string[];
   activeFile: string | null;
   centerLayout: CenterLayout;
+  /** Le fichier ouvert couvre tout l'écran, jusqu'à sa fermeture. */
+  apercuPlein: boolean;
+  setApercuPlein: (oui: boolean) => void;
   setCenterLayout: (l: CenterLayout) => void;
   /** Ouvre un fichier dans le panneau d'aperçu. */
   openFile: (path: string) => void;
@@ -463,6 +472,7 @@ type State = {
   choisirCompte: (id: string, compte: string | null) => Promise<string | null>;
   /** Le nom court montré à côté de chaque agent ; vide, celui de son adresse. Rend l'erreur, ou `null`. */
   renommerCompte: (id: string, nom: string) => Promise<string | null>;
+  colorerCompte: (id: string, teinte: number | null) => Promise<string | null>;
   probeAccountProfileUsage: (id: string) => Promise<Usage | null>;
   removeAccountProfile: (id: string) => Promise<string | null>;
   /** L'état de connexion de chaque compte ajouté, actif ou non, par id de compte. */
@@ -483,6 +493,9 @@ type State = {
   loadRemoteHosts: () => Promise<void>;
   addRemoteHost: (input: { name: string; url: string; token: string; cfClientId?: string; cfClientSecret?: string; reseauPrive?: boolean }) => Promise<{ ok: true; host: RemoteHostPublic } | { ok: false; error: string }>;
   removeRemoteHost: (id: string) => Promise<void>;
+  /** Le nom de ce poste-ci dans la liste ; « Local » tant qu'il n'en a pas. */
+  nomIci: string;
+  renommerIci: (nom: string) => Promise<string | null>;
   testRemoteHost: (id: string) => Promise<{ ok: boolean; machine?: string; sessionsCount?: number; error?: string; cause?: CausePoste }>;
   switchHost: (id: string | null) => Promise<void>;
   /** Le poste distant choisi qui ne s'ouvre pas, ou pas encore ; `null` sinon. */
@@ -511,12 +524,11 @@ type State = {
   set: (patch: Partial<Pick<State, "draftProvider" | "draftCwd" | "draftIsolate" | "panel" | "askFocus" | "backlogVise" | "joindre" | "arbo" | "sidebar" | "theme" | "compact" | "ctrlEnter" | "logo" | "notice" | "tab" | "sheet" | "importSource" | "atelierEntree" | "atelierAgent" | "reglagesAgent" | "poste" | "modifierPoste" | "ajouterPoste">>) => void;
 };
 
-export type Panel = null | "rail" | "files" | "diff" | "git" | "file" | "terminal" | "backlog";
+export type Panel = null | "rail" | "files" | "diff" | "git" | "file" | "terminal" | "plan";
 export type CenterLayout = Place;
-const LAYOUT_KEY = "hud.centerLayout";
 function readCenterLayout(): CenterLayout {
   try {
-    return lisPlace(localStorage.getItem(LAYOUT_KEY));
+    return lisPlace(localStorage.getItem(CLE_PLACE));
   } catch {
     return lisPlace(null);
   }
@@ -554,8 +566,7 @@ export const keep = (key: string, value: unknown) => {
 const LOCAL_ONLY_API = /^\/api\/(hosts(?:\/|$)|login$|logout$|push(?:\/|$)|health$|apparence$)/; // le logo : celui de ce poste, ses icônes
 
 /** Réécrit une URL `/api/...` ou `/preview/...` vers le proxy du poste distant actif (Remote Control). */
-export function remoteUrl(path: string): string {
-  const hostId = useStore.getState().activeHostId;
+export function remoteUrl(path: string, hostId: string | null = useStore.getState().activeHostId): string {
   if (!hostId) return path;
   if (path.startsWith("/api/") && !LOCAL_ONLY_API.test(path)) return `/api/host/${encodeURIComponent(hostId)}/${path.slice(5)}`;
   if (path.startsWith("/preview/")) return `/host-preview/${encodeURIComponent(hostId)}/${path.slice(9)}`;
@@ -683,9 +694,18 @@ const ouvertCeTour = new Set<string>();
 /** Les sessions où l'humain a fermé le panneau depuis son dernier message : on ne le rouvre pas d'office. */
 const fermePar = new Set<string>();
 
+/** Le même fichier déjà ouvert, sous son autre écriture (chemin entier, ou depuis le dossier de la session). */
+function dejaOuvert(path: string): string | undefined {
+  const { openFiles, activeId, sessions } = useStore.getState();
+  const cwd = activeId ? sessions[activeId]?.cwd : undefined;
+  const cle = cleFichier(path, cwd);
+  return openFiles.find((p) => cleFichier(p, cwd) === cle);
+}
+
 /** Un artefact arrive en direct : le panneau s'ouvre de lui-même si rien n'est dérangé (forme de Designer, 28/12). */
-function artefactArrive(id: string, path: string): void {
+function artefactArrive(id: string, montre: string): void {
   const st = useStore.getState();
+  const path = (st.activeId === id ? dejaOuvert(montre) : undefined) ?? montre;
   const quoi = ouvertureArtefact(path, {
     regarde: st.activeId === id && document.visibilityState === "visible",
     saisie: lireTexte(id),
@@ -793,6 +813,35 @@ async function lireDavance(): Promise<void> {
   }
 }
 
+/** Sans réponse à un signe de vie après ce délai, le fil est mort même s'il paraît ouvert. */
+const REPONSE_MS = 5000;
+/** Un fil qui ne s'ouvre pas : au-delà, on recommence. Le relais d'un poste distant a déjà dit sa cause avant. */
+const OUVERTURE_MS = 30_000;
+let couper: (() => void) | null = null;
+let entendu = 0;
+let verif: ReturnType<typeof setTimeout> | undefined;
+
+/** Au retour, un fil peut paraître ouvert et ne plus mener nulle part : on le met à l'épreuve, ou on le refait. */
+function verifierFil(): void {
+  if (!useStore.getState().authed) return;
+  if (!ws || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
+    clearTimeout(timer);
+    retry = 0;
+    couper?.();
+    clearTimeout(timer);
+    return connect();
+  }
+  const sock = ws;
+  const depuis = Date.now();
+  say({ type: "ping" });
+  clearTimeout(verif);
+  verif = setTimeout(() => {
+    if (ws !== sock || entendu >= depuis) return;
+    retry = 0;
+    couper?.();
+  }, REPONSE_MS);
+}
+
 function connect(): void {
   if (useStore.getState().poste) return; // le poste choisi ne s'ouvre pas : son état a ses propres gestes
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
@@ -802,10 +851,14 @@ function connect(): void {
   const sock = new WebSocket(`${proto}//${location.host}${wsPath}`);
   ws = sock;
   let relie = false;
+  let sansReponse = false;
+  const ouverture = setTimeout(() => !relie && ws === sock && coupe(1006, ""), OUVERTURE_MS);
   const ouvert = () => {
     relie = true;
+    clearTimeout(ouverture);
     retry = 0;
     useStore.setState({ connected: true, causeFil: null });
+    revenuDeMaj(hostId ?? ICI);
     // On dit où l'on en était, pour chaque fil suivi : le service rejoue la suite.
     const st = useStore.getState();
     for (const id of watched({ active: st.activeId, split: st.splitId })) subscribe(id);
@@ -818,7 +871,11 @@ function connect(): void {
       });
     }
     clearInterval(ping);
-    ping = setInterval(() => say({ type: "ping" }), 25000);
+    ping = setInterval(() => {
+      // Le signe de vie d'avant n'a rien ramené : ce fil est mort sans l'avoir dit.
+      if (sansReponse) return coupe(1006, "");
+      sansReponse = say({ type: "ping" });
+    }, 25000);
     // Ce qui n'a pas été accusé repart.
     for (const m of unacked.values()) deliver(m);
   };
@@ -826,19 +883,27 @@ function connect(): void {
   sock.onopen = () => (hostId ? sock.send(JSON.stringify({ type: "ping" })) : ouvert());
   sock.onmessage = (e) => {
     if (ws !== sock) return; // le fil du poste qu'on vient de quitter
+    sansReponse = false;
+    entendu = Date.now();
     if (!relie) ouvert();
     onMessage(JSON.parse(String(e.data)) as ServerMessage);
   };
-  sock.onclose = (e) => {
+  let fini = false;
+  const coupe = (code: number, reason: string) => {
+    if (fini) return; // coupé par nous : sa fermeture, plus tard, ne dit plus rien
+    fini = true;
+    clearTimeout(ouverture);
     useStore.setState({ sentAsks: [] });
     if (ws !== sock) return;
+    ws = null;
+    sock.close();
     // La connexion de cet appareil est fermée (déconnexion depuis un autre onglet) ou expirée : l'écran redemande le jeton.
-    if (e.code === 4401) useStore.setState({ authed: false });
+    if (code === 4401) useStore.setState({ authed: false });
     // Le poste distant refuse son jeton, même en plein travail : réessayer ne servirait à rien.
-    if (e.code === JETON_REFUSE) useStore.setState({ poste: { etat: "refus", cause: "jeton", detail: "" }, sessions: {} });
+    if (code === JETON_REFUSE) useStore.setState({ poste: { etat: "refus", cause: "jeton", detail: "" }, sessions: {} });
     // Les autres causes arrivent par le motif, comme en HTTP. Réseau privé éteint : c'est un geste à faire, l'état du
     // poste le dit. Le reste peut revenir seul : l'écran se rebranche, et son bandeau dit pourquoi.
-    const cause = hostId && e.code === 1011 ? lireCause(e.reason) : null;
+    const cause = hostId && code === 1011 ? lireCause(reason) : null;
     if (cause === "reseau-eteint") useStore.setState({ poste: { etat: "refus", cause, detail: "" }, sessions: {} });
     useStore.setState({ causeFil: cause });
     replaying.clear();
@@ -855,6 +920,8 @@ function connect(): void {
       timer = setTimeout(connect, Math.min(8000, 400 * 2 ** retry++));
     }
   };
+  sock.onclose = (e) => coupe(e.code, e.reason);
+  couper = () => coupe(1006, "");
 }
 
 /** Les gestes faits sur chaque compte (connexion, code, annulation) : une lecture partie avant l'un d'eux ne compte plus. */
@@ -1038,6 +1105,9 @@ function onMessage(m: ServerMessage): void {
     }
     case "pong":
       break;
+    case "arret":
+      annoncerMaj(m.relais ? ICI : (st.activeHostId ?? ICI));
+      break;
   }
 }
 
@@ -1063,8 +1133,6 @@ if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     look();
     if (document.visibilityState === "visible" && useStore.getState().authed) {
-      clearTimeout(timer);
-      connect();
       const id = useStore.getState().activeId;
       if (id) void clearNotifications(id);
       // Écran quitté un moment : la jauge montrait encore le relevé d'avant, jusqu'à cinq minutes de plus.
@@ -1086,7 +1154,8 @@ if (typeof document !== "undefined") {
   window.addEventListener("message", (e) => {
     if (e.origin === location.origin && e.source === window) openAsked(e.data);
   });
-  window.addEventListener("online", () => useStore.getState().authed && connect());
+  surRetour(verifierFil);
+  window.addEventListener("online", verifierFil);
 }
 
 const TABS: Tab[] = ["code", "chat", "pages", "atelier"];
@@ -1273,6 +1342,15 @@ export const useStore = create<State>((set, get) => ({
       return (e as Error).message;
     }
   },
+  colorerCompte: async (id, teinte) => {
+    const hote = get().activeHostId;
+    try {
+      poserComptes(await api<AccountProfilesView>(`/api/account-profiles/${encodeURIComponent(id)}/teinte`, { method: "POST", body: JSON.stringify({ teinte }) }), hote);
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  },
   renommerCompte: async (id, nom) => {
     const hote = get().activeHostId;
     try {
@@ -1353,11 +1431,21 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   remoteHosts: [],
+  nomIci: "Local",
+  renommerIci: async (name) => {
+    try {
+      const r = await api<{ ici: string | null }>("/api/hosts/ici", { method: "PATCH", body: JSON.stringify({ name }) });
+      set({ nomIci: r.ici ?? "Local" });
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  },
   activeHostId: null,
   loadRemoteHosts: async () => {
     try {
-      const r = await api<{ hosts: RemoteHostPublic[] }>("/api/hosts");
-      set({ remoteHosts: r.hosts ?? [] });
+      const r = await api<{ hosts: RemoteHostPublic[]; ici?: string | null }>("/api/hosts");
+      set({ remoteHosts: r.hosts ?? [], nomIci: r.ici ?? "Local" });
     } catch {
       /* ignore */
     }
@@ -1605,12 +1693,14 @@ export const useStore = create<State>((set, get) => ({
   centerLayout: readCenterLayout(),
   setCenterLayout: (l) => {
     try {
-      localStorage.setItem(LAYOUT_KEY, l);
+      localStorage.setItem(CLE_PLACE, l);
     } catch {
       /* ignore */
     }
-    set({ centerLayout: l });
+    set({ centerLayout: l, apercuPlein: false });
   },
+  apercuPlein: false,
+  setApercuPlein: (oui) => set({ apercuPlein: oui }),
   push: null,
   collapsed: pref<string[]>("collapsed", []),
   rangement: readRangement(pref<unknown>("rangement", null)),
@@ -2265,8 +2355,9 @@ export const useStore = create<State>((set, get) => ({
   },
   git: async (id) => api<GitState>(`/api/sessions/${id}/git`).catch(() => null),
 
-  openFile: (path) => {
+  openFile: (demande) => {
     const cur = get().openFiles;
+    const path = dejaOuvert(demande) ?? demande;
     const next = cur.includes(path) ? cur : [...cur, path];
     set({ openFiles: next, activeFile: path, viewing: path });
   },
@@ -2276,12 +2367,12 @@ export const useStore = create<State>((set, get) => ({
     const next = cur.filter((p) => p !== path);
     const prevActive = get().activeFile;
     const nextActive = prevActive === path ? (next[Math.min(idx, next.length - 1)] ?? null) : prevActive;
-    set({ openFiles: next, activeFile: nextActive, viewing: nextActive });
+    set({ openFiles: next, activeFile: nextActive, viewing: nextActive, ...(next.length ? {} : { apercuPlein: false }) });
     const id = get().activeId;
     if (!next.length && id) fermePar.add(id);
   },
   closeAllFiles: () => {
-    set({ openFiles: [], activeFile: null, viewing: null });
+    set({ openFiles: [], activeFile: null, viewing: null, apercuPlein: false });
     const id = get().activeId;
     if (id) fermePar.add(id);
   },
@@ -2348,11 +2439,14 @@ export const useStore = create<State>((set, get) => ({
     for (let i = 0; i < 30 && !heard.has(t.id); i++) await new Promise((r) => setTimeout(r, 100));
     termInput(t.id, sansLancer ? command : commandKeys(command));
   },
-  file: async (id, path) =>
-    api<FileView>(`/api/sessions/${id}/file?path=${encodeURIComponent(path)}`)
+  file: async (id, path) => {
+    // Le poste à qui le fichier est demandé : changer de poste pendant la lecture ne change pas son adresse.
+    const hote = get().activeHostId;
+    return api<FileView>(`/api/sessions/${id}/file?path=${encodeURIComponent(path)}`)
       // L'adresse du fichier est donnée par le service qui le tient : d'un autre poste, elle passe par le relais.
-      .then((view) => ({ view: { ...view, raw: remoteUrl(view.raw) } }))
-      .catch((e) => ({ error: (e as Error).message })),
+      .then((view) => ({ view: { ...view, raw: remoteUrl(view.raw, hote) } }))
+      .catch((e) => ({ error: (e as Error).message }));
+  },
   openInEditor: async (id, path) => {
     try {
       await api(`/api/sessions/${id}/open-in`, { method: "POST", body: JSON.stringify({ path, app: "vscode" }) });

@@ -54,6 +54,7 @@ function banc(t: { after: (f: () => unknown) => void }) {
       broadcast: (m) => messages.push(m),
       prevenir: async (a) => void notifs.push(a),
       now: () => maintenant,
+      lire: async () => [],
     });
   const conso = brancher();
   t.after(() => (conso.arreter(), store.close()));

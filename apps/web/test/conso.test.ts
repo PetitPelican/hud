@@ -50,3 +50,10 @@ test("une alerte s'en va à la remise à zéro de son compte, celle sans heure r
   assert.deepEqual(encoreVraies(l, T), l);
   assert.deepEqual(encoreVraies(l, T + H).map((x) => x.cle), ["b"]);
 });
+
+test("session et semaine au même chiffre et à la même remise à zéro : l'alerte reste sous la semaine", () => {
+  const u = releve(99);
+  u.limits.push({ name: "Tous les modèles", window: "week", used: 99, resetsAt: T + 2 * H });
+  const j = jaugesColonne(u, T);
+  assert.deepEqual(j.map((x) => [x.nom, Boolean(x.alerte)]), [["Session", false], ["Semaine", true]]);
+});

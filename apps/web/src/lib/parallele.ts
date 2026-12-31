@@ -60,7 +60,7 @@ function ligneCommande(c: CommandeVue): LigneParallele {
     etat === "echec" ? { dit: c.code !== undefined ? `Échec, code ${c.code}` : "Échec", ton: "bad" }
     : c.state === "cancelled" ? { dit: c.parToi ? "Arrêtée par toi" : "Commande arrêtée" }
     : c.state === "lost" ? { dit: "Arrêtée avec l'agent" }
-    : { dit: "Commande en arrière-plan" };
+    : { dit: c.surveillance ? "Surveillance" : "Commande en arrière-plan" };
   return { id: c.id, sorte: "commande", nom: c.title, modele: "", effort: "", etat, ...dit, debut: c.startedAt, fin: c.endedAt ?? null, arretable: Boolean(c.arretable) && vivant(c.state) };
 }
 
@@ -69,9 +69,10 @@ export function lignesParallele(tl: Pick<Timeline, "agents" | "commandes">, cwd?
   return [...tl.agents.filter((a) => !a.efface).map((a) => ligneAgent(a, cwd)), ...tl.commandes.filter((c) => !c.efface).map(ligneCommande)].sort((a, b) => a.debut - b.debut);
 }
 
-/** Ceux au travail et en échec d'abord ; les finis ensuite, repliés tant que quelqu'un travaille encore. */
+/** Ce qui tourne et ce qui a échoué se voit ; le fini et l'arrêté se replient. */
 export function rangeParallele(l: LigneParallele[]): { devant: LigneParallele[]; finis: LigneParallele[]; auTravail: number } {
-  return { devant: l.filter((x) => x.etat !== "fini"), finis: l.filter((x) => x.etat === "fini"), auTravail: l.filter((x) => x.etat === "travail").length };
+  const termine = (x: LigneParallele) => x.etat === "fini" || x.etat === "arret";
+  return { devant: l.filter((x) => !termine(x)), finis: l.filter(termine), auTravail: l.filter((x) => x.etat === "travail").length };
 }
 
 /** « recherche » pour Explore, « plan » pour Plan, rien pour l'agent général, sinon son nom. */

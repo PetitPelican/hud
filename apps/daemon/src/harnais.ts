@@ -299,11 +299,13 @@ function isHarnaisDir(dir: string): boolean {
  * Ordre : `HUD_HARNAIS_ROOT` (désigné exprès), le clone du marché (ce que Claude Code sert), la plus haute
  * version du cache, le paquet d'Antigravity, puis seulement une copie de travail `claude-harnais` près des
  * racines. Une copie de travail passait avant le marché : restée en 0.20.16, elle montrait le parc entier
- * en retard alors qu'il était en 1.0.0 (22/12).
+ * en retard alors qu'il était en 1.0.0 (22/12). `compte` : le dossier d'un compte Claude à part, dont le clone du
+ * marché passe devant : c'est là que HUD télécharge le paquet pour lui.
  */
-export function findHarnaisRoot(roots: string[], home: string = homedir()): string | null {
+export function findHarnaisRoot(roots: string[], home: string = homedir(), compte?: string): string | null {
   const candidates: string[] = [];
   if (process.env.HUD_HARNAIS_ROOT) candidates.push(process.env.HUD_HARNAIS_ROOT);
+  if (compte) candidates.push(join(compte, "plugins", "marketplaces", "atelier"));
   candidates.push(join(home, ".claude", "plugins", "marketplaces", "atelier"));
   const cacheBase = join(home, ".claude", "plugins", "cache", "atelier", "harnais");
   if (existsSync(cacheBase)) {
@@ -691,9 +693,10 @@ export function readParcours(cwd: string): HarnaisParcours | null {
   return null;
 }
 
-function readInstalledPlugins(): Map<string, string> {
+/** Le registre d'un compte Claude ; `compte` vide : celui de la machine. */
+export function readInstalledPlugins(compte?: string): Map<string, string> {
   const out = new Map<string, string>();
-  const f = join(homedir(), ".claude", "plugins", "installed_plugins.json");
+  const f = join(compte || join(homedir(), ".claude"), "plugins", "installed_plugins.json");
   if (!existsSync(f)) return out;
   try {
     const raw = JSON.parse(readFileSync(f, "utf8")) as { plugins?: Record<string, Array<{ projectPath?: string; version?: string }>> };
@@ -1419,13 +1422,13 @@ export function readAgentMemory(roots: string[], targetCwd: string): AgentMemory
 }
 
 /** Construit la vue complète Outils & Atelier pour HUD. */
-export function getHarnaisOverview(roots: string[], projects: Project[]): HarnaisOverview {
-  const harnaisRoot = findHarnaisRoot(roots);
+export function getHarnaisOverview(roots: string[], projects: Project[], compte?: string): HarnaisOverview {
+  const harnaisRoot = findHarnaisRoot(roots, homedir(), compte);
   const version = harnaisRoot ? readHarnaisVersion(harnaisRoot) : null;
   const pythonAvailable = Boolean(findPython());
   const profilsDir = findProfilsDir(roots);
   const atelierRoot = roots.length ? resolve(roots[0]!) : null;
-  const installed = readInstalledPlugins();
+  const installed = readInstalledPlugins(compte);
   const agents = projects.map((p) => inspectAgentHarnais(p.path, p.name, version, installed));
   const hooks = readHooksCatalog(harnaisRoot, roots);
   const instructions = readInstructionFiles(roots);
@@ -1650,7 +1653,7 @@ function workflowsMarkdownSection(enabledWorkflows: string[]): string {
 }
 
 /** Ce qui empêcherait de compléter des réglages existants, dit avant d'avoir rien créé ; `null` si tout se lit. */
-function reglagesIllisibles(files: string[]): string | null {
+export function reglagesIllisibles(files: string[]): string | null {
   for (const f of files) {
     try {
       lireReglages(f);
@@ -1679,10 +1682,19 @@ function mergeSettingsFile(
   ecrireReglages(settingsPath, JSON.stringify(settings, null, 2) + "\n");
 }
 
+/** Le but, là où le paquet l'attend : l'en-tête de `base.md`, qu'il pose « À REMPLIR ». Un but déjà écrit reste. */
+function poserCap(base: string, cap: string | undefined): void {
+  if (!cap || !existsSync(base)) return;
+  const cur = readFileSync(base, "utf8");
+  const next = cur.replace(/^cap: À REMPLIR.*$/m, () => `cap: ${cap.replace(/\s+/g, " ")}`);
+  if (next !== cur) writeFileSync(base, next, "utf8");
+}
+
 /** Prévisualise (à blanc) ou crée un nouvel agent ou une équipe triptyque au harnais. */
 export async function createAgentWithHarnais(
   roots: string[],
   req: CreateAgentRequest,
+  compte?: string,
 ): Promise<CreateAgentResult> {
   const cleanName = sanitizeAgentName(req.name);
   if (!cleanName) {
@@ -1695,7 +1707,7 @@ export async function createAgentWithHarnais(
 
   const { deniedTools, savedTokensEstimate } = computeDeniedTools(req.enabledToolTypes);
   const workflowsBlock = workflowsMarkdownSection(req.enabledWorkflows ?? []);
-  const harnaisRoot = findHarnaisRoot(roots);
+  const harnaisRoot = findHarnaisRoot(roots, homedir(), compte);
 
   // ── Mode Équipe projet (triptyque PO · QA · OPS + optionnel NXT) ──────────
   if (req.mode === "team_project") {
@@ -1707,12 +1719,14 @@ export async function createAgentWithHarnais(
       { name: "OPS", role: "ops" as const },
     ]).map((m) => ({ name: sanitizeAgentName(m.name) || m.role.toUpperCase(), role: m.role }));
 
+    // Le paquet range la mémoire d'une équipe neuve à la racine, dans `fact/` ; `brain/` n'est que le repli sans lui.
+    const faits = harnaisRoot ? "fact" : "brain/fact";
     const plannedPaths = [
       "CLAUDE.md",
       ...(req.createAgentsMd ? ["AGENTS.md"] : []),
-      "brain/fact/base.md",
-      "brain/fact/roles.md",
-      "brain/fact/workflow.md",
+      `${faits}/base.md`,
+      `${faits}/roles.md`,
+      ...(harnaisRoot ? ["fact/rules.md"] : ["brain/fact/workflow.md"]),
       ...members.flatMap((m) => [
         `agents/${m.name}/CLAUDE.md`,
         `agents/${m.name}/.claude/settings.json`,
@@ -1748,15 +1762,17 @@ export async function createAgentWithHarnais(
 
     mkdirSync(targetDir, { recursive: true });
     let harnaisApplied = false;
+    let harnaisRaison: string | null = null;
     if (harnaisRoot) {
       const namesArg = members.map((m) => m.name).join(",");
       const rolesArg = members.map((m) => m.role).join(",");
       const res = await runHarnais(
         harnaisRoot,
         ["adopte", targetDir, "--equipe", namesArg, "--modeles", rolesArg, "--go"],
-        { cwd: targetDir, timeoutMs: 25_000 },
+        { cwd: targetDir, timeoutMs: 60_000 },
       );
       harnaisApplied = res.ok;
+      if (!res.ok) harnaisRaison = raisonDe(res);
     }
 
     const ensureTeamFile = (relPath: string, content: string) => {
@@ -1766,12 +1782,17 @@ export async function createAgentWithHarnais(
     };
     const capLine = req.cap?.trim() || `Projet équipe ${cleanName} (${members.map((m) => m.name).join(" · ")}).`;
 
-    ensureTeamFile("brain/fact/base.md", `---\ncap: ${capLine}\n---\n\n# ${cleanName}\n\n## Nature\n\n${capLine}\n`);
-    ensureTeamFile(
-      "brain/fact/roles.md",
-      `# Rôles — ${cleanName}\n\n${members.map((m) => `- **${m.name}** (${m.role.toUpperCase()})`).join("\n")}\n`,
-    );
-    ensureTeamFile("brain/fact/workflow.md", `# Comment procéder — ${cleanName}\n\nÀ REMPLIR.\n`);
+    // Une seconde mémoire masquerait la première : le harnais lirait `brain/` et plus `fact/rules.md`, qui ferme la
+    // Production (mesuré par Harness le 30/12 : un clic suffisait à PO au lieu d'un refus).
+    if (existsSync(join(targetDir, "fact"))) poserCap(join(targetDir, "fact", "base.md"), req.cap?.trim());
+    else {
+      ensureTeamFile("brain/fact/base.md", `---\ncap: ${capLine}\n---\n\n# ${cleanName}\n\n## Nature\n\n${capLine}\n`);
+      ensureTeamFile(
+        "brain/fact/roles.md",
+        `# Rôles — ${cleanName}\n\n${members.map((m) => `- **${m.name}** (${m.role.toUpperCase()})`).join("\n")}\n`,
+      );
+      ensureTeamFile("brain/fact/workflow.md", `# Comment procéder — ${cleanName}\n\nÀ REMPLIR.\n`);
+    }
 
     // Enrichir le CLAUDE.md racine (hérité par tous les membres) avec le cap et les super-outils activés.
     const rootClaude = join(targetDir, "CLAUDE.md");
@@ -1814,6 +1835,7 @@ export async function createAgentWithHarnais(
       deniedTools,
       savedTokensEstimate,
       harnaisApplied,
+      harnaisRaison,
       createdAgents,
     };
   }
@@ -1821,17 +1843,17 @@ export async function createAgentWithHarnais(
   // ── Mode Agent seul ou ajout dans une équipe existante ────────────────────
   const targetDir = req.mode === "team_member" ? join(parentAbs, "agents", cleanName) : join(parentAbs, cleanName);
   const alreadyExists = existsSync(targetDir);
+  // Dans une équipe, les faits sont ceux du projet et l'état de chacun est à la place que l'équipe lui donne.
+  const equipe = req.mode === "team_member" && existsSync(join(parentAbs, "agents"));
+  const formeRacine = equipe && existsSync(join(parentAbs, "fact"));
+  const dansEquipe = formeRacine || (equipe && existsSync(join(parentAbs, "brain", "fact")));
 
   const plannedPaths = [
     "CLAUDE.md",
     ...(req.createAgentsMd ? ["AGENTS.md"] : []),
-    "brain/fact/base.md",
-    "brain/fact/stack.md",
-    "brain/fact/architecture.md",
-    "brain/fact/rules.md",
-    "brain/fact/workflow.md",
-    "brain/mind/state.md",
-    "brain/mind/todo.md",
+    ...(dansEquipe
+      ? formeRacine ? ["state.md", "todo.md"] : [`../../brain/mind/${cleanName}/state.md`, `../../brain/mind/${cleanName}/todo.md`]
+      : ["brain/fact/base.md", "brain/fact/stack.md", "brain/fact/architecture.md", "brain/fact/rules.md", "brain/fact/workflow.md", "brain/mind/state.md", "brain/mind/todo.md"]),
     ".claude/settings.json",
   ];
   const files = plannedPaths.map((p) => {
@@ -1859,13 +1881,17 @@ export async function createAgentWithHarnais(
   }
 
   // Exécution réelle : purement additive, ne détruit jamais de fichier existant.
-  const todoPath = join(targetDir, "brain", "mind", "todo.md");
+  const esprit = !dansEquipe ? "brain/mind" : formeRacine ? "." : `../../brain/mind/${cleanName}`;
+  const todoPath = join(targetDir, esprit, "todo.md");
   const todoExistedBefore = existsSync(todoPath);
   mkdirSync(targetDir, { recursive: true });
   let harnaisApplied = false;
+  let harnaisRaison: string | null = null;
   if (harnaisRoot) {
-    const res = await runHarnais(harnaisRoot, ["adopte", targetDir, "--go"], { cwd: targetDir, timeoutMs: 15_000 });
+    const geste = dansEquipe ? ["equipe", "--project-root", parentAbs, "--agents", cleanName, "--go"] : ["adopte", targetDir, "--go"];
+    const res = await runHarnais(harnaisRoot, geste, { cwd: dansEquipe ? parentAbs : targetDir, timeoutMs: 60_000 });
     harnaisApplied = res.ok;
+    if (!res.ok) harnaisRaison = raisonDe(res);
   }
 
   // Complément additif si le harnais n'est pas installé ou n'a pas créé certains fichiers.
@@ -1878,15 +1904,18 @@ export async function createAgentWithHarnais(
   const capLine = req.cap?.trim() || `Mission de l'agent ${cleanName} (à préciser).`;
   const profileLine = req.profileSheet ? `\nTon métier : \`${req.profileSheet}\`.\n` : "";
 
-  ensureFile(
-    "brain/fact/base.md",
-    `---\ncap: ${capLine}\n---\n\n# ${cleanName}\n\n## Nature\n\n${capLine}\n`,
-  );
-  ensureFile("brain/fact/stack.md", `# Stack — ${cleanName}\n\n## Les outils\n\nÀ REMPLIR.\n`);
-  ensureFile("brain/fact/architecture.md", `# Architecture — ${cleanName}\n\n## Comment c'est agencé\n\nÀ REMPLIR.\n`);
-  ensureFile("brain/fact/rules.md", `# Règles — ${cleanName}\n\nÀ REMPLIR.\n`);
-  ensureFile("brain/fact/workflow.md", `# Comment procéder — ${cleanName}\n\nÀ REMPLIR.\n`);
-  ensureFile("brain/mind/state.md", `# État — ${cleanName}\n\nAgent initialisé depuis HUD.\n`);
+  if (!dansEquipe) {
+    ensureFile(
+      "brain/fact/base.md",
+      `---\ncap: ${capLine}\n---\n\n# ${cleanName}\n\n## Nature\n\n${capLine}\n`,
+    );
+    ensureFile("brain/fact/stack.md", `# Stack — ${cleanName}\n\n## Les outils\n\nÀ REMPLIR.\n`);
+    ensureFile("brain/fact/architecture.md", `# Architecture — ${cleanName}\n\n## Comment c'est agencé\n\nÀ REMPLIR.\n`);
+    ensureFile("brain/fact/rules.md", `# Règles — ${cleanName}\n\nÀ REMPLIR.\n`);
+    ensureFile("brain/fact/workflow.md", `# Comment procéder — ${cleanName}\n\nÀ REMPLIR.\n`);
+    poserCap(join(targetDir, "brain", "fact", "base.md"), req.cap?.trim());
+  }
+  ensureFile(`${esprit}/state.md`, `# État — ${cleanName}\n\nAgent initialisé depuis HUD.\n`);
   const starterParcours = `## Parcours — Démarrage\n- [>] Cadrer le cap et vérifier les faits de base — sortie : base.md et rules.md renseignés\n- [ ] Réaliser la première tâche demandée — sortie : livrable vérifié\n`;
   if (!existsSync(todoPath)) {
     mkdirSync(dirname(todoPath), { recursive: true });
@@ -1905,7 +1934,7 @@ export async function createAgentWithHarnais(
     writeFileSync(claudeMdPath, claudeContent, "utf8");
   } else {
     const cur = readFileSync(claudeMdPath, "utf8");
-    const isTemplate = /À REMPLIR|A REMPLIR/i.test(cur) || cur.trim().length < 220;
+    const isTemplate = /À REMPLIR|A REMPLIR/i.test(cur) || cur.trim().length < 220 || (dansEquipe && !alreadyExists);
     if (isTemplate) {
       let next = cur;
       if (req.cap?.trim() && !next.includes(req.cap.trim())) {
@@ -1942,9 +1971,13 @@ export async function createAgentWithHarnais(
     deniedTools,
     savedTokensEstimate,
     harnaisApplied,
+    harnaisRaison,
     createdAgents,
   };
 }
+
+/** Ce que le paquet a répondu quand il n'a pas pu monter la mémoire, pour l'humain. */
+const raisonDe = (s: { stdout: string; stderr: string }): string => stripAnsi(s.stderr.trim() || s.stdout.trim()).slice(-300) || "le paquet n'a pas dit pourquoi";
 
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
 export function stripAnsi(text: string): string {

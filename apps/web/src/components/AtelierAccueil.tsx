@@ -11,14 +11,15 @@ import { Avatar, Picto, type NomPicto } from "./AtelierVisuel.tsx";
 
 const pl = (n: number, mot: string) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
-const GESTES: { titre: string; picto: NomPicto; fait: () => void }[] = [
+/** `tuile` : au téléphone, une tuile de l'accueil le dit déjà. */
+const GESTES: { titre: string; picto: NomPicto; tuile?: boolean; fait: () => void }[] = [
   { titre: "Créer un agent", picto: "plus", fait: () => useStore.getState().set({ sheet: "create_agent" }) },
-  { titre: "Changer ce qu'un agent sait", picto: "livre", fait: () => ouvrirPage("choisir-savoir") },
+  { titre: "Changer ce qu'un agent sait", picto: "livre", tuile: true, fait: () => ouvrirPage("choisir-savoir") },
   { titre: "Donner un outil à un agent", picto: "outils", fait: () => ouvrirPage("choisir-outils") },
-  { titre: "Choisir un modèle", picto: "modeles", fait: () => ouvrirPage("modeles") },
+  { titre: "Choisir un modèle", picto: "modeles", tuile: true, fait: () => ouvrirPage("modeles") },
 ];
 
-const TUILE: Partial<Record<Entree, NomPicto>> = { agents: "agents", outils: "outils", modeles: "modeles", sauvegarde: "sauvegarde", entretien: "entretien", avance: "avance" };
+const TUILE: Partial<Record<Entree, NomPicto>> = { agents: "agents", outils: "outils", modeles: "modeles", consommation: "consommation", sauvegarde: "sauvegarde", entretien: "entretien", avance: "avance" };
 
 /** Le dessin d'une carte : l'agent qui attend, sinon le sujet du geste. */
 function Dessin({ p }: { p: Point }) {
@@ -107,7 +108,10 @@ export function Accueil({ maintenant }: { maintenant: number }) {
   return (
     <div>
       <header>
-        <h1 className="text-[20px] font-semibold tracking-[-0.015em] max-md:text-[24px]">Atelier</h1>
+        <h1 className="text-[20px] font-semibold tracking-[-0.015em] max-md:text-[24px]">
+          <span className="md:hidden">Atelier</span>
+          <span className="max-md:hidden">{PAGES.accueil.titre}</span>
+        </h1>
         <LignePostes tous={false} className="-mx-2.5 md:hidden" />
         {harnais && lu && <p className="text-sm text-muted">{`${n ? `${pl(n, "chose")} à faire` : "Rien ne t'attend"}, ${pl(travail, "agent")} au travail.`}</p>}
       </header>
@@ -149,7 +153,7 @@ export function Accueil({ maintenant }: { maintenant: number }) {
         <h2 className="atv-h2">Que veux-tu faire ?</h2>
         <div className="atv-ge">
           {GESTES.map((g) => (
-            <button key={g.titre} type="button" onClick={g.fait}>
+            <button key={g.titre} type="button" onClick={g.fait} className={g.tuile ? "max-md:hidden" : undefined}>
               <span className="atv-pic">
                 <Picto nom={g.picto} />
               </span>

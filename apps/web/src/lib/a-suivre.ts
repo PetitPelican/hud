@@ -26,6 +26,8 @@ const RANG: Record<Etat, number> = { question: 0, accord: 0, erreur: 1, fini: 2,
 
 /** Le nom de la section dans les groupes repliés, gardés sur l'appareil : aucun dossier ne s'appelle ainsi. */
 export const SUIVI_CLE = "@a-suivre";
+/** Le pli des épinglés. */
+export const EPINGLES_CLE = "@epingles";
 /** Un agent au travail n'y monte qu'après ce délai : un court message entre agents ne le fait pas aller et venir. */
 export const TRAVAIL_MS = 3000;
 /** La souris qui vient de bouger sur la liste la retient ce temps-là : assez pour cliquer la ligne visée. */

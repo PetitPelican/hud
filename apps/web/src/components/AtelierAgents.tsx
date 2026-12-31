@@ -6,13 +6,15 @@ import type { AgentRegle, ReglagesEtat } from "../../../../packages/protocol/src
 import { etatAgent, groupesAgents, nomCourt, normPath, presentation } from "../lib/atelier.ts";
 import { useChangement } from "../lib/changement.ts";
 import { compteSuivant } from "../lib/comptes.ts";
+import { useDossiers } from "../lib/dossiers.ts";
 import { moteurAgent, passeMoteur, valeursAgent, type Coche as AgentCoche } from "../lib/moteurs.ts";
-import { ditAuto, ditEffort, ditInactivite, ditModele, MOTEURS, NOMS_SERVICE, passe, PAS_MESURE, ROLES, type Filtre } from "../lib/reglage-defaut.ts";
+import { celuiDu, ditEffort, ditModele, MOTEURS, NOMS_SERVICE, passe, ROLES, type Filtre } from "../lib/reglage-defaut.ts";
 import { useReglages } from "../lib/reglages-service.ts";
 import { useStore } from "../lib/store.ts";
 import { ouvrirSession, resumeConsignes, sessionDe } from "./AtelierAgent.tsx";
 import { Bascule, DISCRET, ouvrirPage, PLEIN, Tete } from "./AtelierBase.tsx";
 import { BarreChangement } from "./AtelierChangement.tsx";
+import { AvisDossier, DossiersDeCote, FenetresDossiers, MenuDossier } from "./AtelierDossiers.tsx";
 import { CLASSES, Marquee, TableMoteurs, TableRoles, type Classe } from "./AtelierMoteurs.tsx";
 import { Avatar, JaugeContexte, Picto } from "./AtelierVisuel.tsx";
 import { useComptesClaude } from "./ChoixCompte.tsx";
@@ -158,11 +160,15 @@ export function PageAgents() {
   const [moteur, setMoteur] = useState("");
   const [rangement, setRangement] = useState<"role" | "equipe">("role");
   const [recherche, setRecherche] = useState("");
+  // Au téléphone, les filtres attendent sous un bouton : les agents viennent d'abord.
+  const [filtrer, setFiltrer] = useState(false);
+  const filtres = (filtre !== "tous" ? 1 : 0) + (moteur ? 1 : 0);
   const [ouvre, setOuvre] = useState<string | null>(null);
   useEffect(
     () => () => {
       useReglages.getState().oublier();
       useChangement.getState().fermer();
+      useDossiers.setState({ avis: null, erreur: null });
     },
     [],
   );
@@ -266,7 +272,16 @@ export function PageAgents() {
 
       {tes && (
         <section aria-label="Tes agents">
-          <div className="atv-barre">
+          <div className={`atv-barre ms-barre ${filtrer ? "ouverte" : ""}`}>
+            <div className="ms-cherche">
+              <label className="atv-champ">
+                <Picto nom="cherche" taille={16} />
+                <input type="search" value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Chercher un agent" aria-label="Chercher un agent" className="max-md:text-base" />
+              </label>
+              <button type="button" aria-expanded={filtrer} onClick={() => setFiltrer(!filtrer)} className={DISCRET + " ms-filtrer"}>
+                Filtrer{filtres ? ` (${filtres})` : ""}
+              </button>
+            </div>
             <div className="atv-seg" role="group" aria-label="Filtrer par état">
               {FILTRES.filter(([f]) => f !== "part" || etat !== null).map(([f, nom]) => (
                 <button key={f} type="button" aria-pressed={filtre === f} onClick={() => setFiltre(f)}>
@@ -295,31 +310,38 @@ export function PageAgents() {
                 ...(comptes.length > 1 ? comptes.map((p) => ({ value: `compte:${p.id}`, label: p.label, groupe: "Compte Claude" })) : []),
               ]}
             />
-            <label className="atv-champ">
-              <Picto nom="cherche" taille={16} />
-              <input type="search" value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Chercher un agent" aria-label="Chercher un agent" className="max-md:text-base" />
-            </label>
           </div>
           {!harnais && <p className="py-8 text-sm text-muted">Lecture des agents…</p>}
           {harnais && !vues.length && <p className="mt-5 text-[13px] text-muted">{lignes.length ? "Aucun agent ici." : "Aucun agent sur ce poste."}</p>}
-          {groupes.map((g) =>
-            g.liste.length ? (
+          {groupes.filter((g) => g.liste.length > 0).map((g, rang) =>
+            (
               <div key={g.cle} className="atv-grp" data-groupe={g.cle}>
                 <h3>
                   <Coche nom={`Choisir tout le groupe ${g.nom}`} on={cles(g.liste).length > 0 && cles(g.liste).every((c) => choisis.has(c))} disabled={!cles(g.liste).length} onChange={(on) => cocher(cles(g.liste), on)} />
                   {g.nom} <span className="tabular-nums text-muted">{g.liste.length}</span>
                 </h3>
                 <div className="atv-liste">
+                  {rang === 0 && (
+                    <div className="atv-tb atv-th atv-li2 atv-li-th" aria-hidden>
+                      <span>Agent</span>
+                      <span>Modèle</span>
+                      <span>Effort</span>
+                      <span>Contexte</span>
+                      <span />
+                    </div>
+                  )}
                   {g.liste.map((l) => (
                     <LigneAgent key={l.agent.cwd} l={l} etat={etat} equipe={rangement === "role" && l.groupe.startsWith("Équipe ") ? l.groupe.slice(7) : null} choisi={Boolean(l.regle && choisis.has(l.regle.cle))} onChoix={(on) => l.regle && cocher([l.regle.cle], on)} ouvre={ouvre} onOuvrir={() => void ouvrir(l.agent)} />
                   ))}
                 </div>
               </div>
-            ) : null,
+            ),
           )}
         </section>
       )}
-      {tes && etat && ouvert ? <BarreChangement etat={etat} coches={coches} visibles={cles(vues)} /> : fait && <Bandeau nomDe={(cle) => etat?.agents.find((a) => a.cle === cle)?.nom ?? cle} />}
+      {tes && <DossiersDeCote />}
+      <FenetresDossiers />
+      {tes && etat && ouvert ? <BarreChangement etat={etat} coches={coches} visibles={cles(vues)} /> : fait ? <Bandeau nomDe={(cle) => etat?.agents.find((a) => a.cle === cle)?.nom ?? cle} /> : <AvisDossier />}
     </div>
   );
 }
@@ -354,26 +376,26 @@ function LigneAgent({ l, etat, equipe, choisi, onChoix, ouvre, onOuvrir }: { l: 
             {nom}
           </button>
           {equipe && <span className="ms-eq">{equipe}</span>}
+          {a.dossiers?.length ? <span className="dz-n">{a.dossiers.length + 1} dossiers</span> : null}
           {r?.aPart && <span className="atv-apart">réglé à part</span>}
         </span>
       </span>
       <span className="atv-mo">
         <span className={propre(vu?.modeleAPart)}>
-          <Marquee s={s}>{etat && vu?.modele ? ditModele(etat, { service: s, id: vu.modele }) : PAS_MESURE}</Marquee>
+          <Marquee s={s}>{etat && vu?.modele ? ditModele(etat, { service: s, id: vu.modele }) : celuiDu(s)}</Marquee>
         </span>
       </span>
       <span className="atv-ef">
-        <span className={propre(vu?.effortAPart)}>{etat && vu?.effort ? ditEffort(etat, s, vu.effort) : r?.effort.applique === null && s === r.service ? "Aucun effort" : PAS_MESURE}</span>
+        <span className={propre(vu?.effortAPart)}>{etat && vu?.effort ? ditEffort(etat, s, vu.effort) : r?.effort.applique === null && s === r.service ? "Aucun effort" : celuiDu(s)}</span>
       </span>
       <span className="atv-ctx">
         <JaugeContexte nom={nom} contexte={r?.contexte} plafond={r?.plafond.valeur ?? null} />
       </span>
-      <span className="atv-ac">{r ? <span className={propre(r.autocompact.origine === "agent")}>{ditAuto(r.autocompact.valeur)}</span> : PAS_MESURE}</span>
-      <span className="atv-ina">{r ? <span className={propre(r.inactivite.origine === "agent")}>{ditInactivite(r.inactivite.valeur)}</span> : PAS_MESURE}</span>
       <span className="atv-fin">
         <button type="button" disabled={ouvre !== null} onClick={onOuvrir} aria-label={`${bouton} : ${nom}`} className={(attend ? PLEIN : DISCRET) + " min-w-[92px]"}>
           {ouvre === a.cwd ? "Ouverture…" : bouton}
         </button>
+        <MenuDossier agent={a} />
       </span>
     </div>
   );

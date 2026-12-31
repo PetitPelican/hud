@@ -54,11 +54,12 @@ export function ChoixPoste({ className = "" }: { className?: string }) {
   const tous = useVueTous();
   const hotes = useStore((s) => s.remoteHosts);
   const actif = useStore((s) => s.activeHostId);
+  const nomIci = useStore((s) => s.nomIci);
   if (!tous) return null;
   return (
     <div className={`flex items-center gap-2 text-xs text-muted ${className}`}>
       <span>Poste</span>
-      <Select aria-label="Poste" value={actif ?? ICI} options={[{ value: ICI, label: "Local" }, ...hotes.map((h) => ({ value: h.id, label: h.name }))]} onChange={(v) => void useStore.getState().switchHost(v || null)} />
+      <Select aria-label="Poste" value={actif ?? ICI} options={[{ value: ICI, label: nomIci }, ...hotes.map((h) => ({ value: h.id, label: h.name }))]} onChange={(v) => void useStore.getState().switchHost(v || null)} />
     </div>
   );
 }

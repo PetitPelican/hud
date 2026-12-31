@@ -3,17 +3,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { lisPlace, livrable, relatif, sorte, titrePage } from "../src/lib/apercu-panneau.ts";
+import { CLE_PLACE, lisPlace, livrable, relatif, sorte, titrePage } from "../src/lib/apercu-panneau.ts";
 import type { Item } from "../src/lib/timeline.ts";
 
-test("une ancienne place gardée se convertit : haut et bas à droite, plein centre au plein écran", () => {
-  assert.equal(lisPlace("split_top"), "droite");
-  assert.equal(lisPlace("split_bottom"), "droite");
-  assert.equal(lisPlace("full"), "plein");
-  assert.equal(lisPlace("plein"), "plein");
+test("un fichier s'ouvre au milieu, sauf si l'humain l'a mis à côté ; un plein écran d'avant ne revient pas", () => {
+  assert.equal(lisPlace("split_top"), "milieu");
+  assert.equal(lisPlace("split_bottom"), "milieu");
+  assert.equal(lisPlace("full"), "milieu");
+  assert.equal(lisPlace("plein"), "milieu");
   assert.equal(lisPlace("droite"), "droite");
-  assert.equal(lisPlace(null), "droite");
-  assert.equal(lisPlace("n'importe quoi"), "droite");
+  assert.equal(lisPlace(null), "milieu");
+  assert.equal(lisPlace("n'importe quoi"), "milieu");
+  assert.notEqual(CLE_PLACE, "hud.centerLayout", "l'ancien réglage ne se relit pas");
 });
 
 test("un chemin entier et un chemin relatif désignent le même fichier du dossier", () => {

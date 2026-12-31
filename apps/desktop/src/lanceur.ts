@@ -7,6 +7,7 @@
 //   node lanceur.ts --quit    arrête le service (il éteint ses agents avant de sortir)
 //   node lanceur.ts --quit --si-repos   seulement si aucune session ne travaille ni n'attend l'humain
 //                                       (le service en juge lui-même ; sinon, code 3 et rien n'est arrêté)
+//   node lanceur.ts --quit --maj        l'arrêt d'une mise à jour : les écrans disent qu'il revient, pas qu'il est en panne
 //
 // Le raccourci le lance par « conhost --headless » : aucune fenêtre de console.
 import { spawn } from "node:child_process";
@@ -15,7 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fichierApparence } from "../../daemon/src/apparence.ts";
 import { dataDir, loadToken, portDuService } from "../../daemon/src/config.ts";
-import { decide, type Probe } from "./plan.ts";
+import { APP_ID, decide, type Probe } from "./plan.ts";
 import { probe } from "./service.ts";
 
 export type Deps = {
@@ -25,7 +26,7 @@ export type Deps = {
   /** Ouvre la fenêtre du cockpit. */
   openWindow: (url: string) => void;
   /** Demande au service de s'arrêter ; `false` s'il refuse ; `siRepos` : « occupé » si une session n'est pas au repos. */
-  askStop: (siRepos: boolean) => Promise<boolean | "occupé">;
+  askStop: (siRepos: boolean, maj: boolean) => Promise<boolean | "occupé">;
   sleep: (ms: number) => Promise<void>;
   log: (line: string) => void;
 };
@@ -45,7 +46,7 @@ export async function run(argv: string[], port: number, d: Deps, waitMs = 30000)
     const p = await d.probe();
     if (p === "free") return d.log("lanceur : rien à arrêter"), 0;
     if (!ours(p)) return d.log(`lanceur : le port ${port} n'est pas tenu par notre service, on n'y touche pas`), 1;
-    const r = await d.askStop(argv.includes("--si-repos"));
+    const r = await d.askStop(argv.includes("--si-repos"), argv.includes("--maj"));
     if (r === "occupé") return d.log("lanceur : arrêt refusé, des sessions ne sont pas au repos"), 3;
     if (!r) return d.log("lanceur : le service a refusé l'arrêt"), 1;
     d.log("lanceur : arrêt demandé");
@@ -88,6 +89,7 @@ export function pwsh(env: NodeJS.ProcessEnv = process.env, exists: (p: string) =
  * agrandie deux fois, floue dans la barre des tâches ; lui pose celle du .ico, à
  * la taille exacte, et la garde tant que la fenêtre vit. Celle du logo choisi :
  * il relit `reglage` (le fichier où le service le garde) et la reporte aux raccourcis.
+ * Il donne aussi à la fenêtre l'identité de HUD : épinglée, c'est HUD qui l'est, pas Edge.
  */
 export function veilleur(
   shell: string,
@@ -108,13 +110,13 @@ export function veilleur(
     const wscript = join(env.WINDIR ?? "C:\\Windows", "System32", "wscript.exe");
     return {
       cmd: wscript,
-      args: ["//Nologo", vbs, shell, script, ico, inline, reglage],
+      args: ["//Nologo", vbs, shell, script, ico, inline, reglage, process.execPath, APP_ID],
       opts: { detached: true, windowsHide: true, stdio: "ignore" },
     };
   }
   return {
     cmd: shell,
-    args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File", script, "-Ico", ico, "-IcoInline", inline, "-Reglage", reglage],
+    args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File", script, "-Node", process.execPath, "-Identite", APP_ID, "-Ico", ico, "-IcoInline", inline, "-Reglage", reglage],
     opts: { detached: false, windowsHide: true, stdio: "ignore" },
   };
 }
@@ -209,12 +211,12 @@ if (import.meta.main) {
         spawn(v.cmd, v.args, v.opts).unref();
       } else if (e) log("lanceur : PowerShell 7 absent, l'icône de la barre des tâches restera celle d'Edge");
     },
-    askStop: async (siRepos) => {
+    askStop: async (siRepos, maj) => {
       try {
         const r = await fetch(`http://127.0.0.1:${port}/api/service/stop`, {
           method: "POST",
-          headers: { authorization: "Bearer " + token, ...(siRepos ? { "content-type": "application/json" } : {}) },
-          ...(siRepos ? { body: JSON.stringify({ siRepos: true }) } : {}),
+          headers: { authorization: "Bearer " + token, ...(siRepos || maj ? { "content-type": "application/json" } : {}) },
+          ...(siRepos || maj ? { body: JSON.stringify({ ...(siRepos ? { siRepos } : {}), ...(maj ? { maj } : {}) }) } : {}),
           signal: AbortSignal.timeout(5000),
         });
         if (r.status === 409) {

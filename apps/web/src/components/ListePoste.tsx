@@ -1,17 +1,20 @@
 // La liste d'un poste dans la barre de gauche : celle de la vue à un poste, et chaque bloc de la vue « Tous ».
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AttachDialog, Glissement, QuotaResumeBanner, SECTION, SessionRow, useASuivre } from "./Chrome.tsx";
+import { Point } from "./LignePostes.tsx";
 import { IconePoste } from "./MarquePoste.tsx";
+import { NomPoste } from "./NomPoste.tsx";
 import { how } from "../lib/selection.ts";
 import { archivedRows, chatRows, compare, computeTree, foldRows, groupSessions, groupState, isDefault, nomsPartages, pinnedRows, reorderIds, rowLabel, rowsState, sectionRows, type Row, type TreeMeta } from "../lib/groups.ts";
-import { attendHumain, avecVides, origine, repliSuivi, SUIVI_CLE, type Etat } from "../lib/a-suivre.ts";
+import { attendHumain, avecVides, origine, EPINGLES_CLE, repliSuivi, SUIVI_CLE, type Etat } from "../lib/a-suivre.ts";
 import { DRAG_SECTION, DRAG_SESSION, dropPatch, swap, type Target } from "../lib/glisser.ts";
 import { usePick, useStore } from "../lib/store.ts";
+import { useEnMaj } from "../lib/maj.ts";
 import { aide } from "../lib/aide-cibles.ts";
 import { M, Trait } from "./Pictos.tsx";
 import { unread } from "../lib/seen.ts";
 import { duree, estMasquee, figer, ICI, masqueesVues, titrePanne, type Poste } from "../lib/postes.ts";
-import { gestes, ouvrir, reessayer, usePostes } from "../lib/postes-magasin.ts";
+import { gestes, ouvrir, reessayer, useLiens, usePostes } from "../lib/postes-magasin.ts";
 import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
 
 type Bloc = { cle: string; nom: string };
@@ -34,10 +37,11 @@ function Pale({ bloc, pale, children }: { bloc: boolean; pale: boolean; children
 }
 
 function CartePanne({ bloc, panne, maintenant }: { bloc: Bloc; panne: NonNullable<Poste["panne"]>; maintenant: number }) {
+  const maj = useEnMaj(bloc.cle);
   return (
-    <div role="status" className="mt-1 mb-1.5 flex items-center gap-2.5 rounded-xl bg-raised px-[11px] py-[9px] text-xs leading-[1.35] text-muted ring-1 ring-line ring-inset">
+    <div role="status" className="mb-1.5 flex items-center gap-2.5 rounded-xl bg-raised px-[11px] py-[9px] text-xs leading-[1.35] text-muted ring-1 ring-line ring-inset">
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        <b className="block text-[13px] font-medium text-ink">{titrePanne(panne.cause, bloc.nom, panne.detail)}</b>
+        <b className="block text-[13px] font-medium text-ink">{titrePanne(panne.cause, bloc.nom, panne.detail, maj)}</b>
         {panne.depuis !== null && `Depuis ${duree(panne.depuis, maintenant)}`}
       </span>
       <button type="button" onClick={() => reessayer(bloc.cle)} className="ml-auto shrink-0 rounded-full px-2.5 py-1 text-ink ring-1 ring-line ring-inset hover:bg-hover">
@@ -92,9 +96,10 @@ function Masquees({ hotes }: { hotes: { id: string; name: string }[] }) {
 /** Sous « Tous » : celui-ci d'abord, puis chaque poste distant ; tout en bas, ce qu'on a masqué. */
 export function BlocsPostes() {
   const distants = useStore((s) => s.remoteHosts);
-  const hotes = useMemo(() => [{ id: ICI, name: "Local" }, ...distants], [distants]);
+  const nomIci = useStore((s) => s.nomIci);
+  const hotes = useMemo(() => [{ id: ICI, name: nomIci }, ...distants], [distants, nomIci]);
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-48">
+    <div className="mt-1 min-h-0 flex-1 scroll-pt-10 overflow-y-auto px-2 pb-2 max-md:scroll-pt-[50px] max-md:pb-48">
       {hotes.map((h) => (
         <ListePoste key={h.id} visible bloc={{ cle: h.id, nom: h.name }} />
       ))}
@@ -112,6 +117,7 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
   const { activeId, splitId, beside, unsplit, select, remove, collapsed, toggleGroup, tab, toggleSection, seen, rangement, picked, pickRow, clearPick, activeHostId, sessionsLues } = ici;
   const posteFerme = useStore((s) => s.poste !== null);
   const distantLu = usePostes((s) => (bloc ? s.postes[bloc.cle] : undefined));
+  const liens = useLiens();
   const masquees = usePostes((s) => s.masquees);
   const masquer = usePostes((s) => s.masquer);
   const muet = distantLu?.panne ?? null;
@@ -364,6 +370,7 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
       </>
     );
   };
+  const epinglesPlies = collapsed.includes(pli(EPINGLES_CLE));
   const liste = (
     <>
       <Glissement cle={suivisCle} main={mainListe} className={bloc ? "" : "min-h-0 flex-1 overflow-y-auto px-2 pb-2 max-md:pb-48"}>
@@ -371,7 +378,7 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
         {bloc && !lues && !muet && <p className="px-2.5 py-2 text-xs text-muted">Lecture des agents…</p>}
         {bloc && muet && <CartePanne bloc={bloc} panne={muet} maintenant={maintenant} />}
         {bloc && suivis.length > 0 && (
-          <div data-section="À suivre" className="mt-1.5 mb-2 flex flex-col items-stretch gap-1.5">
+          <div data-section="À suivre" className="mb-2 flex flex-col items-stretch gap-1.5">
             {lignesSuivies()}
           </div>
         )}
@@ -405,9 +412,15 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
         <Pale bloc={Boolean(bloc)} pale={Boolean(muet)}>
         {pinned.length > 0 && (
           // Chacun porte à droite sa vraie section.
-          <section className="mb-3" aria-label="Épinglés">
-            <h2 className={bloc ? "px-2.5 pt-2 pb-1 text-xs text-muted" : "px-2.5 py-1.5 text-xs font-medium text-ink/80"}>Épinglés</h2>
-            {pinned.map((r) => row(r, { section: r.s.kind === "chat" ? undefined : origine(r.s, sections, projects) }))}
+          <section className={epinglesPlies ? "mb-1" : "mb-3"} aria-label="Épinglés">
+            <button onClick={() => toggleGroup(pli(EPINGLES_CLE))} aria-expanded={!epinglesPlies} className={`flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-hover hover:text-ink max-md:min-h-11 ${bloc ? "text-muted" : "font-medium text-ink/80"}`}>
+              <span className="truncate">Épinglés</span>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className={`shrink-0 text-muted transition-transform ${epinglesPlies ? "-rotate-90" : ""}`}>
+                <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {epinglesPlies && <span className="ml-auto text-2xs font-normal text-muted tabular-nums">{pinned.length}</span>}
+            </button>
+            {!epinglesPlies && pinned.map((r) => row(r, { section: r.s.kind === "chat" ? undefined : origine(r.s, sections, projects) }))}
           </section>
         )}
         {chats.length > 0 && (
@@ -508,15 +521,20 @@ export function ListePoste({ visible, bloc }: { visible: boolean; bloc?: Bloc })
   if (!bloc) return liste;
   return (
     <section data-poste={bloc.cle || "local"} aria-label={bloc.nom} className="mb-[18px]">
-      <h2 className="mt-1 flex items-center gap-[7px] px-2.5 py-1.5 text-[15px] leading-5 font-semibold text-ink">
+      {/* Le bandeau du poste (Designer, choisi par l'humain le 30/12) reste en haut de la liste, le suivant le pousse. Le fond de la
+          barre, opaque, est derrière lui et sous lui : rien ne dépasse à ses coins. Au-dessus des lignes, sous la saisie du téléphone. */}
+      <div data-bandeau className="sticky top-0 z-[3] bg-surface pb-1.5">
+      <h2 className="flex h-[34px] items-center gap-[7px] rounded-[9px] bg-[color-mix(in_srgb,var(--ink)_13%,var(--surface))] px-2.5 text-[15px] leading-5 font-semibold text-ink max-md:h-11">
         <IconePoste distant={bloc.cle !== ICI} taille={14} className="text-muted" />
-        <span className="min-w-0 truncate">{bloc.nom}</span>
+        <NomPoste cle={bloc.cle} nom={bloc.nom} />
+        {bloc.cle !== ICI && <Point lien={muet ? "muet" : (liens[bloc.cle] ?? "inconnu")} />}
         {attendent > 0 && !muet && (
           <span className="ml-auto grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--accent)_16%,var(--raised))] px-1.5 text-2xs font-semibold text-accent-text tabular-nums" role="img" aria-label={attendent > 1 ? `${attendent} agents t'attendent` : "un agent t'attend"}>
             {attendent}
           </span>
         )}
       </h2>
+      </div>
       {liste}
     </section>
   );

@@ -30,11 +30,14 @@ before(async () => {
   for (const [id, classe] of [["dev", "exécutants"], ["qa", "conseillers"]]) writeFileSync(join(fiches, id + ".md"), `---\nprofil: ${id}\ntitre: ${id} — essai\nclasse: ${classe}\n---\n\nFiche.\n`);
   process.env.HUD_HARNAIS_ROOT = join(import.meta.dirname, "fixtures", "faux-paquet-profil");
   process.env.HUD_PROFILS_DIR = fiches;
+  const marche = join(dir, "compte", "plugins", "marketplaces", "atelier", ".claude-plugin");
+  mkdirSync(marche, { recursive: true });
+  writeFileSync(join(marche, "plugin.json"), JSON.stringify({ version: "9.9.9" }));
   store = new Store(":memory:");
   mgr = new SessionManager(store, {
     roots: [dir],
     attachmentsDir: join(dir, "attachments"),
-    command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, FAKE_CONFIG: "1" } } }),
+    command: () => ({ ok: true, cmd: { command: process.execPath, args: [FAKE], env: { ...process.env, FAKE_CONFIG: "1", CLAUDE_CONFIG_DIR: join(dir, "compte"), FAKE_POSE: join(dir, "pose.log"), FAKE_PANNE: join(dir, "panne") } } }),
   });
   app = await buildServer({ config: { dataDir: dir, host: "127.0.0.1", port: 0, token: TOKEN, roots: [dir], webDir: null, allowedHosts: [] }, manager: mgr, providers: () => [{ id: "claude", name: "Claude", available: true }] });
   await app.listen({ host: "127.0.0.1", port: 0 });
@@ -281,4 +284,25 @@ test("à la création d'un agent, sa fiche est posée entière ; les outils coch
   const encore = (await appel("/api/harnais/agents", corps)).corps;
   assert.match(encore.profilManque, /existait/);
   assert.equal(gestes(cwd).length, 1);
+});
+
+/** Mesuré le 31/12 sur un poste neuf : cité dans les réglages mais pas inscrit, le paquet n'est jamais chargé. */
+test("un agent, une équipe créés par HUD : chacun est inscrit au harnais, sinon l'écran le dit", async () => {
+  const inscrits = () => (JSON.parse(readFileSync(join(dir, "compte", "plugins", "installed_plugins.json"), "utf8")).plugins["harnais@atelier"] as { projectPath: string }[]).map((x) => x.projectPath);
+  const creer = async (corps: object) => (await appel("/api/harnais/agents", { parentDir: dir, enabledToolTypes: [], dryRun: false, ...corps })).corps;
+  const seul = await creer({ name: "Garde" });
+  assert.deepEqual([seul.harnaisApplied, seul.gardesManquent], [true, null]);
+  assert.ok(inscrits().includes(join(dir, "Garde")));
+  const equipe = await creer({ name: "Gardes", mode: "team_project" });
+  assert.equal(equipe.gardesManquent, null);
+  for (const nom of ["PO", "QA", "OPS"]) assert.ok(inscrits().includes(join(dir, "Gardes", "agents", nom)), nom);
+  // À blanc, rien n'est inscrit ; un refus de Claude se dit, avec sa raison.
+  await creer({ name: "Blanc", dryRun: true });
+  assert.ok(!inscrits().some((d) => /Blanc/.test(d)));
+  writeFileSync(join(dir, "panne"), "install");
+  try {
+    assert.match((await creer({ name: "Nue" })).gardesManquent, /pas actives pour Nue : .*inscription refusée/);
+  } finally {
+    rmSync(join(dir, "panne"));
+  }
 });

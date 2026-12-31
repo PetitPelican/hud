@@ -5,6 +5,9 @@ export type { CausePoste };
 /** `null` : le poste choisi est ouvert, ou c'est celui-ci. */
 export type EtatPoste = { etat: "connexion" } | { etat: "refus"; cause: CausePoste; detail: string } | null;
 
+/** Une panne qui peut passer seule ; un jeton ou un accès refusé, un réseau éteint demandent un geste. */
+export const passagere = (cause: CausePoste): boolean => ["injoignable", "autre", "hors-ligne", "non-publie", "muet"].includes(cause);
+
 /** Le code donné par le service ; sans lui (un service d'avant, une panne ici), on ne prétend pas savoir. */
 export const lireCause = (v: unknown): CausePoste => (CAUSES_POSTE.includes(v as CausePoste) ? (v as CausePoste) : "autre");
 

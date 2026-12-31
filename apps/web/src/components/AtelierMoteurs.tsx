@@ -6,7 +6,7 @@ import type { LigneMoteur, LigneRole, ModeleChoisi, ReglagesEtat, ReglagesPatch 
 import { apercuRole, listeRole, nomAutorisation, patchModeles, suivi } from "../lib/moteurs.ts";
 import {
   agentsDits, avecActuel, choixModeles, COMME_AGENT, ditAuto, ditEffort, ditInactivite, ditJetons, ditModele, effortMoteur, INACTIVITES, modeleMoteur,
-  modelesDe, MOTEURS, niveaux, niveauxReunis, NOMS_SERVICE, nombreVersValeur, optionEffort, optionsNombre, PAS_MESURE, PLAFONDS, ROLES, SUIT, valeurVersNombre, type Option,
+  modelesDe, MOTEURS, niveaux, niveauxReunis, NOMS_SERVICE, nombreVersValeur, optionEffort, optionsNombre, celuiDu, cellesDu, PAS_MESURE, PLAFONDS, ROLES, SUIT, valeurVersNombre, type Option,
 } from "../lib/reglage-defaut.ts";
 import { useReglages } from "../lib/reglages-service.ts";
 import { useReleveServices, useServices } from "../lib/services.ts";
@@ -154,7 +154,7 @@ function LigneDeMoteur({ etat, s, pret, agents, occupe, ouvert, onPlie }: { etat
   const choisi = modele ? { service: s, id: modele } : null;
   const effort = effortMoteur(etat, s);
   const eff = optionsEffort(etat, choisi, effort);
-  const court = !pret ? "Pas connecté" : modele ? `${ditModele(etat, choisi)}${effort ? `, ${ditEffort(etat, s, effort).toLowerCase()}` : ""}` : PAS_MESURE;
+  const court = !pret ? "Pas connecté" : modele ? `${ditModele(etat, choisi)}${effort ? `, ${ditEffort(etat, s, effort).toLowerCase()}` : ""}` : celuiDu(s);
 
   // Les sous-agents : rien de réglé, Claude garde les siens ; ceux d'OpenCode suivent leur agent.
   const claude = s === "claude";
@@ -182,10 +182,10 @@ function LigneDeMoteur({ etat, s, pret, agents, occupe, ouvert, onPlie }: { etat
       ) : (
         <>
           <Cel l="Modèle">
-            <Case nom={`Modèle sur ${nom}`} value={modele ?? ""} options={optionsDuMoteur(etat, s, modele)} fige={!modele && !modelesDe(etat, s).length ? PAS_MESURE : undefined} disabled={occupe} onChange={(v) => change({ modele: v })} />
+            <Case nom={`Modèle sur ${nom}`} value={modele ?? ""} options={optionsDuMoteur(etat, s, modele)} fige={!modele && !modelesDe(etat, s).length ? celuiDu(s) : undefined} disabled={occupe} onChange={(v) => change({ modele: v })} />
           </Cel>
           <Cel l="Effort">
-            <Case nom={`Effort sur ${nom}`} value={effort ?? ""} options={eff.options} fige={eff.fige ?? (!effort && !eff.options.length ? PAS_MESURE : undefined)} disabled={occupe} onChange={(v) => change({ effort: v })} />
+            <Case nom={`Effort sur ${nom}`} value={effort ?? ""} options={eff.options} fige={eff.fige ?? (!effort && !eff.options.length ? celuiDu(s) : undefined)} disabled={occupe} onChange={(v) => change({ effort: v })} />
           </Cel>
           {!sous.modele && !sous.effort ? (
             <span className="mo-dit" data-l="Sous-agents">
@@ -224,7 +224,7 @@ function LigneDeMoteur({ etat, s, pret, agents, occupe, ouvert, onPlie }: { etat
               nom={`Autorisations sur ${nom}`}
               value={autorisation}
               options={autorisation ? avecActuel(optAut, autorisation, nomAutorisation(s, autorisation)) : optAut}
-              fige={modes ? (modes.length ? undefined : `Réglées par ${nom}`) : PAS_MESURE}
+              fige={modes ? (modes.length ? undefined : `Réglées par ${nom}`) : cellesDu(s)}
               pied={s === "opencode" ? NOTE_REGLES : undefined}
               disabled={occupe}
               onChange={(v) => change({ autorisations: v || null })}

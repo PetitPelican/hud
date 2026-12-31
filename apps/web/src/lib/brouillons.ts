@@ -82,16 +82,33 @@ export function oublierReponse(requestId: string, s: Stockage | null = local()):
 /**
  * Les pièces jointes d'un message en cours, par session. Gardées en mémoire de la page
  * seulement : trop lourdes pour le stockage du navigateur, elles ne survivent pas à un rechargement.
+ * Sauf les longs collages : c'est du texte que l'humain a mis là, il se retrouve comme le reste de son message.
  */
+const COLLAGES = "cockpit:collages:";
+const estCollage = (t: unknown): boolean => {
+  const c = t as { colle?: unknown; key?: unknown; text?: unknown } | null;
+  return c?.colle === true && typeof c.key === "string" && typeof c.text === "string";
+};
+function lireCollages(session: string, s: Stockage | null): unknown[] {
+  try {
+    const v = JSON.parse(lire(COLLAGES + session, s) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter(estCollage) : [];
+  } catch {
+    return [];
+  }
+}
+
 export type Pieces<I, T> = { images: I[]; textes: T[] };
 const pieces = new Map<string, Pieces<unknown, unknown>>();
 
-export function piecesDe<I, T>(session: string): Pieces<I, T> {
+export function piecesDe<I, T>(session: string, s: Stockage | null = local()): Pieces<I, T> {
   const p = pieces.get(session) as Pieces<I, T> | undefined;
-  return p ? { images: [...p.images], textes: [...p.textes] } : { images: [], textes: [] };
+  return p ? { images: [...p.images], textes: [...p.textes] } : { images: [], textes: lireCollages(session, s) as T[] };
 }
 
-export function rangerPieces<I, T>(session: string, p: Pieces<I, T>): void {
+export function rangerPieces<I, T>(session: string, p: Pieces<I, T>, s: Stockage | null = local()): void {
+  const colles = p.textes.filter(estCollage);
+  ecrire(COLLAGES + session, colles.length ? JSON.stringify(colles) : null, s);
   if (!p.images.length && !p.textes.length) pieces.delete(session);
   else pieces.set(session, { images: [...p.images], textes: [...p.textes] });
 }

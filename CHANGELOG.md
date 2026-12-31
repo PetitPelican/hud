@@ -8,6 +8,17 @@ Le numéro se lit dans les réglages ; celui du service ne change qu'à sa relan
 - iPhone et iPad : changer plusieurs agents d'un coup (modèle, effort, sous-agents), avec « Annuler ».
 - iPhone et iPad : « Réglages de l'agent » depuis le menu de sa conversation.
 - iPhone et iPad : renommer un compte.
+- Onglet Git refait, sur ordinateur comme au téléphone : les changements en haut, le graphe des commits en bas. Branches, étiquettes, travail mis de côté et commits à défaire se gèrent depuis de courts menus.
+- HUD ne prend plus le verrou d'un dépôt qu'il lit : il ne peut plus faire échouer le commit d'un agent.
+- Onglet Plan : un projet peut enchaîner plusieurs plans, à plier et à réordonner.
+- Le Backlog est en haut de Suivi. Un fichier ou un artefact s'ouvre au milieu, avec la saisie dessous.
+- Les épinglés se plient et se déplient d'un clic.
+- Atelier : une page Consommation, et la page Agents distingue les agents des simples dossiers, à écarter, rattacher ou mettre à la Corbeille.
+- Un agent réveillé par sa propre commande, ou dont une construction tourne encore, reste dans « À suivre ».
+- Revenir sur HUD n'affiche plus « le service ne répond plus » à tort.
+- Le nom d'un poste se change d'un double-clic, et la couleur d'un compte dans les Réglages.
+- La sauvegarde vers GitHub peut reprendre une application déjà créée.
+- Les gardes du harnais se branchent d'un clic, aussi pour OpenCode.
 
 ## 0.4.42 — 31/12/2026
 

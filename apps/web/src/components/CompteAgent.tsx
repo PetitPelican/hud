@@ -53,13 +53,13 @@ export function CompteEnTete({ s }: { s: SessionSummary }) {
     <Pop
       dessous
       title={`Compte Claude : ${v.phrase}`}
-      className={`relative !max-w-none shrink gap-1.5 text-[13px] max-md:!min-h-0 max-md:max-w-full max-md:!justify-start max-md:!px-0 max-md:!py-0 max-md:text-xs max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-top-1 max-md:after:-bottom-3 ${v.vers ? "text-accent-text" : "text-muted"}`}
+      className={`relative !max-w-none shrink-[99] gap-1.5 text-[13px] max-md:!min-h-0 max-md:max-w-full max-md:!justify-start max-md:!px-0 max-md:!py-0 max-md:text-xs max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-top-1 max-md:after:-bottom-3 ${v.vers ? "text-accent-text" : "text-muted"}`}
       width="w-[22rem]"
       label={
         <>
           <RondCompte id={v.id} />
           {/* Étroit : les deux noms suffisent, la phrase est dans la fenêtre. */}
-          <span className="min-w-0 truncate" data-compte-agent>
+          <span className="min-w-0 truncate group-data-[point]/tete:sr-only" data-compte-agent>
             {v.vers ? (
               <>
                 <span className="max-lg:hidden">{v.phrase}</span>

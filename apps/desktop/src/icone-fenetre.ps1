@@ -15,6 +15,11 @@
 #
 #   pwsh -File icone-fenetre.ps1 -Ico <.ico du contour> [-IcoInline <.ico de l'inline>] [-Reglage <apparence.json>] [-Titre HUD] [-Attente 30]
 #
+# Avec -Node et -Identite, il donne aussi à la fenêtre l'identité de HUD pour Windows :
+# sans elle, la fenêtre porte celle d'Edge, et l'épingler épinglait Edge, son logo et
+# son navigateur vide (l'humain, 30/12). L'identité dit quoi relancer, sous quel nom et
+# quelle icône ; les raccourcis qui lancent HUD portent la même, pour un seul bouton.
+#
 # Un seul veilleur à la fois (verrou nommé) ; il s'arrête quand plus aucune
 # fenêtre de HUD n'est ouverte. Il n'écrit que les raccourcis à changer.
 param(
@@ -22,6 +27,8 @@ param(
   [string]$IcoInline = "",
   [string]$Reglage = "",
   [string]$Titre = "HUD",
+  [string]$Node = "",     # le Node qui relance HUD depuis la barre des tâches
+  [string]$Identite = "", # l'identité de HUD pour Windows (APP_ID, plan.ts)
   [int]$Attente = 30,
   [string[]]$DossiersRaccourcis = @(), # où chercher les raccourcis ; par défaut le menu Démarrer, le bureau, la barre des tâches
   [string]$NomVerrou = "Local\HUD-icone-fenetre"
@@ -39,7 +46,55 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+[StructLayout(LayoutKind.Sequential, Pack=4)] public struct HudCle { public Guid f; public uint n; public HudCle(uint i) { f = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); n = i; } } // System.AppUserModel.*
+[StructLayout(LayoutKind.Sequential)] public struct HudValeur { public ushort t, a, b, c; public IntPtr p, q; }
+[ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IHudProprietes {
+  void GetCount(out uint n);
+  void GetAt(uint i, out HudCle c);
+  void GetValue(ref HudCle c, out HudValeur v);
+  void SetValue(ref HudCle c, ref HudValeur v);
+  void Commit();
+}
 public static class HudIcone {
+  [DllImport("shell32.dll", PreserveSig=false)] static extern void SHGetPropertyStoreForWindow(IntPtr h, ref Guid g, out IHudProprietes s);
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)] static extern void SHGetPropertyStoreFromParsingName(string n, IntPtr b, uint f, ref Guid g, out IHudProprietes s);
+  [DllImport("ole32.dll")] static extern int PropVariantClear(ref HudValeur v);
+  static Guid iid = typeof(IHudProprietes).GUID;
+  const uint RELANCE = 2, ICONE = 3, NOM = 4, IDENTITE = 5;
+
+  static string Valeur(IHudProprietes s, uint n) {
+    var c = new HudCle(n); HudValeur v; s.GetValue(ref c, out v);
+    try { return v.t == 31 ? Marshal.PtrToStringUni(v.p) : null; } finally { PropVariantClear(ref v); } // VT_LPWSTR
+  }
+  static bool Ecris(IHudProprietes s, uint n, string x) {
+    if (Valeur(s, n) == x) return false;
+    var c = new HudCle(n); var v = new HudValeur { t = 31, p = Marshal.StringToCoTaskMemUni(x) };
+    try { s.SetValue(ref c, ref v); } finally { PropVariantClear(ref v); }
+    return true;
+  }
+
+  /** L'identité de la fenêtre, et ce que Windows épingle pour elle. L'identité en dernier : c'est elle qui fait relire le reste. */
+  public static bool Identifie(IntPtr h, string id, string relance, string nom, string ico) {
+    IHudProprietes s; SHGetPropertyStoreForWindow(h, ref iid, out s);
+    try {
+      bool change = Ecris(s, RELANCE, relance) | Ecris(s, NOM, nom) | Ecris(s, ICONE, ico + ",0");
+      change |= Ecris(s, IDENTITE, id);
+      if (change) s.Commit();
+      return change;
+    } finally { Marshal.ReleaseComObject(s); }
+  }
+  /** La même identité sur un raccourci. */
+  public static bool IdentifieRaccourci(string chemin, string id) {
+    IHudProprietes s; SHGetPropertyStoreFromParsingName(chemin, IntPtr.Zero, 2, ref iid, out s); // GPS_READWRITE
+    try { bool change = Ecris(s, IDENTITE, id); if (change) s.Commit(); return change; } finally { Marshal.ReleaseComObject(s); }
+  }
+  /** Ce qu'une fenêtre porte : identité, relance, nom, icône (les essais le relisent). */
+  public static string[] Lue(IntPtr h) {
+    IHudProprietes s; SHGetPropertyStoreForWindow(h, ref iid, out s);
+    try { return new[] { Valeur(s, IDENTITE), Valeur(s, RELANCE), Valeur(s, NOM), Valeur(s, ICONE) }; } finally { Marshal.ReleaseComObject(s); }
+  }
+
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr h, string n, uint t, int cx, int cy, uint f);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
   [DllImport("user32.dll")] static extern int GetDpiForWindow(IntPtr h);
@@ -114,6 +169,10 @@ function Choisi {
   return $script:choisi
 }
 
+# Ce que la barre des tâches relance : le même lanceur que le raccourci du menu Démarrer, sans console.
+$lanceur = Join-Path $PSScriptRoot "lanceur.ts"
+$relance = if ($Node -and $Identite) { '"{0}" --headless "{1}" "{2}"' -f (Join-Path $env:WINDIR "System32\conhost.exe"), $Node, $lanceur } else { "" }
+
 # Les raccourcis de HUD : ceux qui portent l'une de ses deux icônes, et eux seuls, prennent celle de la version choisie.
 function Raccourcis([string]$voulu) {
   if (-not $IcoInline) { return }
@@ -137,6 +196,10 @@ function Raccourcis([string]$voulu) {
           $s.Save()
           [HudIcone]::Change($lnk.FullName)
         }
+        # Celui qui lance HUD (pas « Arrêter HUD ») se range sous le même bouton que la fenêtre.
+        if ($nous -and $relance -and $s.Arguments.TrimEnd().EndsWith('lanceur.ts"')) {
+          if ([HudIcone]::IdentifieRaccourci($lnk.FullName, $Identite)) { [HudIcone]::Change($lnk.FullName) }
+        }
       } catch { } # un raccourci qu'on ne peut lire ni écrire reste tel quel ; la fenêtre, elle, change
     }
   }
@@ -152,7 +215,10 @@ while ($true) {
   $fenetres = [HudIcone]::Fenetres($Titre)
   if ($fenetres.Count -gt 0) {
     $vu = $true; $absent = 0
-    foreach ($h in $fenetres) { [void][HudIcone]::Tiens($h, $voulu) }
+    foreach ($h in $fenetres) {
+      [void][HudIcone]::Tiens($h, $voulu)
+      if ($relance) { try { [void][HudIcone]::Identifie($h, $Identite, $relance, "HUD", $voulu) } catch { } } # fenêtre fermée entre-temps : relue au tour suivant
+    }
   } elseif ($vu) {
     # la page recharge parfois : on laisse quelques secondes avant de conclure qu'elle est fermée
     if (++$absent -ge 5) { break }

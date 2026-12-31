@@ -10,6 +10,7 @@
  {"id": "atelier-regles", "nom": "Règles communes", "ou": "dans l'Atelier, page Agents", "apres": "atelier-defauts", "phrase": "Les règles que tous tes agents lisent sont ici."},
  {"id": "atelier-outils", "nom": "Outils", "ou": "dans l'Atelier", "apres": "atelier", "phrase": "Les compétences et les services branchés sont ici."},
  {"id": "atelier-modeles", "nom": "Modèles", "ou": "dans l'Atelier", "apres": "atelier", "phrase": "Compare les modèles ici."},
+ {"id": "atelier-consommation", "nom": "Consommation", "ou": "dans l'Atelier", "apres": "atelier", "phrase": "Vois ici ce que chaque agent dépense."},
  {"id": "atelier-sauvegarde", "nom": "Sauvegarde", "ou": "dans l'Atelier", "apres": "atelier", "phrase": "Garde une copie de tes agents depuis cette page."},
  {"id": "atelier-entretien", "nom": "Entretien", "ou": "dans l'Atelier", "apres": "atelier", "phrase": "Vérifie que tout tourne et mets à jour ici."},
  {"id": "atelier-avance", "nom": "Avancé", "ou": "dans l'Atelier", "apres": "atelier", "phrase": "Les réglages moins courants sont ici."},
@@ -36,6 +37,6 @@
  {"id": "modifications", "nom": "Fichiers modifiés", "ou": "en haut de la barre de droite", "apres": null, "phrase": "Ce que l'agent a changé est ici."},
  {"id": "git", "nom": "Git", "ou": "en haut de la barre de droite", "apres": null, "phrase": "Vois ici ce qui est enregistré et ce qui reste à envoyer."},
  {"id": "terminal", "nom": "Terminal", "ou": "en haut de la barre de droite", "apres": null, "phrase": "Lance ici tes propres commandes. L'agent ne s'en sert pas."},
- {"id": "backlog", "nom": "Backlog", "ou": "en haut de la barre de droite", "apres": null, "phrase": "Réponds ici aux questions de l'agent restées sans réponse."},
+ {"id": "backlog", "nom": "Backlog", "ou": "dans l'onglet Suivi, s'il reste une question", "apres": "suivi", "phrase": "Réponds ici aux questions de l'agent restées sans réponse."},
  {"id": "demande", "nom": "La demande d'autorisation", "ou": "dans la conversation, quand l'agent attend ton accord", "apres": null, "phrase": "Lis la demande, puis autorise ou refuse."}
 ]

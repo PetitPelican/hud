@@ -10,6 +10,9 @@ import { nomLimite, resetText } from "./usage.ts";
  */
 export const plusieursComptes = (p: ProviderId): boolean => p === "claude";
 
+/** Avec quoi on se connecte à chaque service : la page Comptes et la fenêtre Consommation le disent pareil. */
+export const AVEC: Record<ProviderId, string> = { claude: "Avec ton abonnement Claude.", antigravity: "Avec ton compte Google.", opencode: "Avec ton compte OpenCode." };
+
 /** Le nom donné d'office à un compte ajouté, le temps de connaître son adresse : le premier numéro libre. */
 export function nomNouveauCompte(service: string, pris: readonly string[]): string {
   for (let n = 2; ; n++) if (!pris.includes(`${service} ${n}`)) return `${service} ${n}`;
@@ -54,6 +57,15 @@ function jauge(l: UsageLimit, nom: string, maintenant: number): JaugeCompte {
  * reste à part, qu'on déplie. Un service qui ne nomme pas ses fenêtres montre ses deux limites les plus entamées.
  */
 export function jaugesCompte(u: Usage | null | undefined, maintenant: number): { principales: JaugeCompte[]; autres: JaugeCompte[] } {
+  const { principales, autres } = limitesCompte(u);
+  const dire = ([l, nom]: LimiteNommee) => jauge(l, nom, maintenant);
+  return { principales: principales.map(dire), autres: autres.map(dire) };
+}
+
+type LimiteNommee = [limite: UsageLimit, nom: string];
+
+/** Les limites derrière ces jauges, dans le même ordre, avec leur nom montré. */
+export function limitesCompte(u: Usage | null | undefined): { principales: LimiteNommee[]; autres: LimiteNommee[] } {
   if (!u?.available || !u.limits.length) return { principales: [], autres: [] };
   const session = max(u.limits.filter((l) => l.window === "session"));
   const semaines = u.limits.filter((l) => l.window === "week");
@@ -62,8 +74,8 @@ export function jaugesCompte(u: Usage | null | undefined, maintenant: number): {
   const nommees = choix.length > 0;
   if (!nommees) choix = rangerLimites([...u.limits].sort((a, b) => b.used - a.used).slice(0, 2));
   return {
-    principales: choix.map((l) => jauge(l, nommees ? (l === session ? "Session" : "Semaine") : nomLimite(l), maintenant)),
-    autres: rangerLimites(u.limits).filter((l) => !choix.includes(l)).map((l) => jauge(l, nomLimite(l), maintenant)),
+    principales: choix.map((l): LimiteNommee => [l, nommees ? (l === session ? "Session" : "Semaine") : nomLimite(l)]),
+    autres: rangerLimites(u.limits).filter((l) => !choix.includes(l)).map((l): LimiteNommee => [l, nomLimite(l)]),
   };
 }
 
@@ -78,15 +90,19 @@ type Payeur = Pick<SessionSummary, "provider" | "archived" | "outside" | "accoun
 export const nomCompte = (p: { nom?: string; label: string }): string => p.nom ?? p.label.split(" · ")[0]!;
 
 /** Ni orange, ni rouge, ni bleu : ces couleurs disent déjà autre chose. */
-const TEINTES = 6;
+export const TEINTES = 6;
+/** Dans l'ordre des variables `--compte-1` à `--compte-6`. */
+export const NOMS_TEINTES = ["Turquoise", "Violet", "Rose", "Vert", "Gris", "Ocre"] as const;
 /** La couleur d'un compte Claude, par sa place dans la liste des comptes : la même partout dans HUD. */
-export function teinteCompte(profils: readonly { id: string; provider: ProviderId }[], id: string): string {
-  const i = profils.filter((p) => p.provider === "claude").findIndex((p) => p.id === id);
-  return teinteRang(i);
+export function teinteCompte(profils: readonly { id: string; provider: ProviderId; teinte?: number }[], id: string): string {
+  const claude = profils.filter((p) => p.provider === "claude");
+  const i = claude.findIndex((p) => p.id === id);
+  const choisie = claude[i]?.teinte;
+  return teinteRang(choisie ? choisie - 1 : i);
 }
 export const teinteRang = (i: number): string => (i < 0 ? "var(--muted)" : `var(--compte-${(i % TEINTES) + 1})`);
 
-type ProfilNomme = Profil & { nom?: string; label: string };
+type ProfilNomme = Profil & { nom?: string; label: string; teinte?: number };
 /**
  * Les comptes Claude de plusieurs postes en une liste, un par nom : le même compte garde sa couleur d'un poste à l'autre,
  * et deux postes qui n'en ont qu'un chacun montrent quand même lequel. `id` : sa place chez chacun, « poste|compte ».
@@ -94,12 +110,15 @@ type ProfilNomme = Profil & { nom?: string; label: string };
 export function comptesReunis(postes: readonly { cle: string; profils: readonly ProfilNomme[] }[]): { rang: Map<string, number>; plusieurs: boolean } {
   const noms: string[] = [];
   const rang = new Map<string, number>();
+  // Une couleur choisie sur un poste vaut pour le même compte partout ; le premier qui l'a dite l'emporte.
+  const choisies = new Map<string, number>();
+  for (const { profils } of postes) for (const p of profils) if (p.provider === "claude" && p.teinte && !choisies.has(nomCompte(p))) choisies.set(nomCompte(p), p.teinte - 1);
   for (const { cle, profils } of postes)
     for (const p of profils) {
       if (p.provider !== "claude") continue;
       const nom = nomCompte(p);
       if (!noms.includes(nom)) noms.push(nom);
-      rang.set(`${cle}|${p.id}`, noms.indexOf(nom));
+      rang.set(`${cle}|${p.id}`, choisies.get(nom) ?? noms.indexOf(nom));
     }
   return { rang, plusieurs: noms.length > 1 };
 }
