@@ -1077,3 +1077,20 @@ h1 {
   .r-tel { zoom: .7; }
   .r-texte .btn { width: auto; }
 }
+
+/* La section entière tient dans un écran : le téléphone prend la hauteur qui reste. */
+#ios { padding-top: 16px; padding-bottom: 32px; }
+.r-tel { zoom: .6; }
+@media (max-height: 720px) { .r-tel { zoom: .52; } }
+.r-haut { height: clamp(250px, calc(100svh - 430px), 460px) !important; }
+.r-haut::after { height: 56px !important; }
+.r-texte { margin-top: 14px; gap: 12px; }
+.r-texte h2 { font-size: clamp(30px, 3vw, 40px); }
+.r-texte .btn { margin-top: 2px; }
+.r-texte .r-pre { margin-top: 0; }
+@media (min-width: 701px) { .r-texte p br { display: none; } }
+@media (max-width: 700px) {
+  .r-tel { zoom: .56; }
+  .r-haut { height: clamp(210px, calc(100svh - 450px), 400px) !important; }
+  .r-texte h2 { font-size: 27px; }
+}
