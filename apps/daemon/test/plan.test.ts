@@ -1,11 +1,12 @@
 // Le plan d'un projet : ce qui se lit, ce qui se signale, et jusqu'où HUD va le chercher.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deplacerPlan, lirePlan, lirePlans } from "../src/plan-lecture.ts";
-import { ordonnerPlans, vuePlan } from "../src/plan.ts";
+import { corbeilleFactice } from "../src/corbeille.ts";
+import { deplacerPlan, lirePlan, lirePlans, retirerPlan } from "../src/plan-lecture.ts";
+import { ordonnerPlans, supprimerPlan, vuePlan } from "../src/plan.ts";
 import { NotesTodo } from "../src/todo-notes.ts";
 import { Store } from "../src/store.ts";
 
@@ -56,7 +57,7 @@ test("« attend » qui nomme un agent du plan n'attend rien de l'humain", () => 
   assert.equal(p.vagues[0]!.points[0]!.attend, undefined);
 });
 
-test("le même plan chez tous les agents du projet, le sien d'abord ; rien hors des dossiers autorisés", (t) => {
+test("un agent voit son plan ; sans plan à lui, ses seuls points dans celui de l'équipe ; rien hors des dossiers autorisés", (t) => {
   const racine = mkdtempSync(join(tmpdir(), "hud-plan-"));
   t.after(() => rmSync(racine, { recursive: true, force: true }));
   const agent = (n: string) => join(racine, "projet", "agents", n);
@@ -64,10 +65,16 @@ test("le même plan chez tous les agents du projet, le sien d'abord ; rien hors 
   const s = (n: string) => ({ id: n, cwd: agent(n) });
   assert.deepEqual(vuePlan(s("beta"), [racine]), { plans: [], cle: null, plan: null });
   writeFileSync(join(agent("alpha"), "plan.md"), EXEMPLE);
-  assert.equal(vuePlan(s("beta"), [racine]).plan!.titre, "Refonte de l'accueil");
+  assert.equal(vuePlan(s("alpha"), [racine]).plan!.vagues.flatMap((v) => v.points).length, 5, "celui qui le tient le voit en entier");
+  const part = vuePlan(s("beta"), [racine]);
+  assert.equal(part.plan!.titre, "Refonte de l'accueil");
+  assert.deepEqual(part.plan!.vagues.map((v) => v.points.map((p) => p.numero)), [["1.1"], ["2.1", "2.2"]]);
+  assert.equal(part.empreinte, undefined, "le plan d'un autre se lit, sans plus");
+  mkdirSync(agent("omega"));
+  assert.deepEqual(vuePlan(s("omega"), [racine]), { plans: [], cle: null, plan: null }, "rien pour lui, pas d'onglet");
   writeFileSync(join(agent("beta"), "plan.md"), "# Plan — Autre\n");
-  assert.deepEqual(vuePlan(s("beta"), [racine]).plans.map((p) => p.cle), ["beta", "alpha"]);
-  assert.equal(vuePlan(s("beta"), [racine], "alpha").plan!.titre, "Refonte de l'accueil");
+  assert.deepEqual(vuePlan(s("beta"), [racine]).plans.map((p) => p.cle), ["beta"]);
+  assert.match(vuePlan(s("beta"), [racine], "alpha").erreur!, /n'existe plus/);
   // Une clé n'est jamais un chemin ; un plan disparu se dit.
   assert.match(vuePlan(s("beta"), [racine], "../../secret").erreur!, /n'existe plus/);
   assert.throws(() => vuePlan(s("beta"), [join(racine, "ailleurs")]), /hors des dossiers autorisés/);
@@ -114,4 +121,38 @@ test("l'humain réordonne : le fichier change et l'agent l'apprend ; un fichier 
   assert.throws(() => ordonnerPlans(s, [racine], notes, ordre), /vient de changer son plan/);
   assert.throws(() => ordonnerPlans(s, [racine], notes, { ...ordre, cle: "../ailleurs" }), /n'existe plus/);
   assert.equal(readFileSync(f, "utf8"), garde);
+});
+
+test("supprimer un plan : il part à la Corbeille, les autres ne bougent pas d'un mot, l'agent l'apprend", async (t) => {
+  const racine = mkdtempSync(join(tmpdir(), "hud-plans-"));
+  const jetes = mkdtempSync(join(tmpdir(), "hud-jetes-"));
+  const store = new Store(":memory:");
+  t.after(() => (store.close(), [racine, jetes].forEach((d) => rmSync(d, { recursive: true, force: true }))));
+  const notes = new NotesTodo(store);
+  const f = join(racine, "plan.md");
+  writeFileSync(f, TROIS);
+  const s = { id: "s1", cwd: racine };
+  const demande = (place: number) => ({ cle: vuePlan(s, [racine]).cle!, empreinte: vuePlan(s, [racine]).empreinte!, place });
+  const refus = { possible: async () => null, jeter: async () => Promise.reject(new Error("La Corbeille ne peut pas le prendre.")) };
+  await assert.rejects(supprimerPlan(s, [racine], notes, refus, demande(1)), /n'a pas été supprimé/);
+  assert.deepEqual([readFileSync(f, "utf8"), readdirSync(racine)], [TROIS, ["plan.md"]], "refusé : rien n'a changé, rien ne traîne");
+  await assert.rejects(supprimerPlan(s, [racine], notes, refus, { ...demande(1), empreinte: "vieille" }), /vient de changer son plan/);
+
+  const corbeille = corbeilleFactice(jetes);
+  const vue = await supprimerPlan(s, [racine], notes, corbeille, demande(1));
+  assert.deepEqual(vue.suite!.map((p) => p.titre), ["Un", "Trois"]);
+  assert.equal(readFileSync(f, "utf8"), TROIS.replace("# Plan — Deux\n## V\n- [ ] 1.1 (Beta) À faire\n### détail\n", ""));
+  assert.equal(readFileSync(join(jetes, readdirSync(jetes)[0]!), "utf8"), "# Plan — Deux\n## V\n- [ ] 1.1 (Beta) À faire\n### détail\n");
+  assert.match(notes.bloc("s1")!.texte, /supprimé de plan\.md le plan « Deux »/);
+  await assert.rejects(supprimerPlan(s, [racine], notes, corbeille, demande(5)), /n'est plus là/);
+
+  writeFileSync(f, "# Plan — Seul\n");
+  assert.deepEqual(await supprimerPlan(s, [racine], notes, corbeille, demande(0)), { plans: [], cle: null, plan: null });
+  assert.equal(existsSync(f), false, "le dernier part avec son fichier");
+  assert.equal(readFileSync(join(jetes, "plan.md"), "utf8"), "# Plan — Seul\n");
+});
+
+test("retirer le dernier plan garde la fin du fichier", () => {
+  assert.equal(retirerPlan("# A\n\n# B\n", 1)!.reste, "# A\n");
+  assert.equal(retirerPlan("# A\n", 3), null);
 });

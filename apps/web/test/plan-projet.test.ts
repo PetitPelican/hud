@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Plan, PlanEtat } from "../../../packages/protocol/src/plan.ts";
-import { agentsDuPlan, decompte, ilYA, incomprises, planEnCours, planFini, quandMaj, vagueEnCours, vieux } from "../src/lib/plan-projet.ts";
+import { decompte, ilYA, incomprises, planEnCours, planFini, quandMaj, vagueEnCours, vieux } from "../src/lib/plan-projet.ts";
 
 const p = (numero: string, etat: PlanEtat, ...agents: string[]) => ({ numero, etat, agents, titre: numero, demandes: [] });
 const plan: Plan = {
@@ -15,7 +15,7 @@ const plan: Plan = {
 
 test("le décompte laisse les abandonnés de côté, et un livré n'est pas un vérifié", () => {
   assert.deepEqual(decompte(plan.vagues.flatMap((v) => v.points)), { total: 3, verifie: 1, livre: 1 });
-  assert.deepEqual([vagueEnCours(plan), incomprises(plan), agentsDuPlan(plan)], [1, 2, ["Alpha", "Beta"]]);
+  assert.deepEqual([vagueEnCours(plan), incomprises(plan)], [1, 2]);
 });
 
 test("on suit le premier plan pas fini ; un plan vide n'est pas fini", () => {

@@ -313,7 +313,7 @@ export async function buildServer({ config, manager, providers: listProviders = 
     return { ok: true };
   });
 
-  routesTodo(app, manager, config.roots);
+  routesTodo(app, manager, config.roots, corbeille);
   routesAvis(app, manager);
 
   // Deux fils : l'état git d'un fil ne doit pas attendre le parcours de tout l'atelier.

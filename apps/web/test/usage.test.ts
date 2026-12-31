@@ -1,4 +1,5 @@
 // La consommation à l'écran : le chiffre de la jauge, la remise à zéro en clair, l'alerte de rythme.
+import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ageReleve, headline, headlineLimit, nomLimite, paceWarning, rangerReleve, resetText, runsOutAt, suivreActif, tonForfait, usageDe } from "../src/lib/usage.ts";
@@ -105,4 +106,10 @@ test("deux comptes : un relevé ne touche les jauges que si son compte est l'act
   assert.deepEqual(vers("b", { a, b }), { usage: b, usages: { claude: b } });
   assert.deepEqual(vers("b", { a }), { usage: null, usages: {} });
   assert.deepEqual(vers("a", { a }), {});
+});
+
+// Une limite se lit partout de la même façon, en consommé : l'anneau, sa fiche, les réglages (l'humain, 31/12).
+test("aucun écran ne montre ce qui reste d'une limite", () => {
+  const src = new URL("../src/", import.meta.url);
+  for (const f of readdirSync(src, { recursive: true, encoding: "utf8" }).filter((x) => /\.tsx?$/.test(x))) assert.doesNotMatch(readFileSync(new URL(f.replaceAll("\\", "/"), src), "utf8"), /100 - \w+\.pct|% (restant|de reste)/, f);
 });

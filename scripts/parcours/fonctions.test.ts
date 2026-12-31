@@ -897,8 +897,9 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       mkdirSync(agent, { recursive: true });
       writeFileSync(fichier, "# Plan — Fondations\n\n## Vague 1\n- [x] 1.1 (Beta) Creuser\n\n# Plan — Murs\n\n## Vague 1\n- [~] 1.1 (Beta) Monter\n- [ ] 1.2 (Beta) Percer\n  attend → la taille des fenêtres\n\n# Plan — Toit\n\n## Vague 1\n- [ ] 1.1 (Beta) Couvrir\n");
       await p.aller(await session(hud, agent));
-      if (taille.tactile) await p.cliquer("Afficher ou masquer les détails de la session");
-      await p.cliquer("Plan", onglet);
+      // La ligne sous l'en-tête résume le plan en cours, et y mène ; le plan ouvert, elle se retire.
+      await p.cliquer("Murs : 1 étape sur 2, en cours : Percer", "[data-avancement=plan]");
+      await attendre("la ligne retirée", () => p.lire<boolean>("!document.querySelector('[data-avancement]')"));
       const plans = () => p.lire<string>(`[...document.querySelectorAll('[data-plan]')].map((e) => e.dataset.plan + (e.querySelector('button[aria-expanded]').ariaExpanded === 'true' ? '+' : '-')).join(' ')`);
       const vois = (attendu: string) => attendre(`les plans « ${attendu} »`, async () => (await plans()) === attendu);
       await vois("Fondations- Murs+ Toit-");
@@ -910,6 +911,19 @@ for (const [ou, taille] of [["ordinateur", ORDINATEUR], ["téléphone", TELEPHON
       await vois("Fondations- Toit- Murs-");
       await p.cliquer(/^Murs/, "[data-plan] button[aria-expanded]");
       await vois("Fondations- Toit- Murs+");
+      const supprimer = async () => {
+        await p.cliquer("Gestes sur « Toit »");
+        await p.cliquer("Supprimer ce plan…", "[role=menuitem]");
+        await p.voir("Il part à la Corbeille.");
+        assert.deepEqual(await p.debords(), []);
+      };
+      await supprimer();
+      await p.cliquer("Annuler", "[role=alertdialog] button");
+      await vois("Fondations- Toit- Murs+");
+      await supprimer();
+      await p.cliquer("Supprimer", "[role=alertdialog] button");
+      await vois("Fondations- Murs+");
+      assert.doesNotMatch(readFileSync(fichier, "utf8"), /Toit/);
       assert.deepEqual(await p.debords(), []);
     }));
 

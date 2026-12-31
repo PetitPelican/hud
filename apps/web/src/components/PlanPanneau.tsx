@@ -2,13 +2,15 @@
 // du texte. Plusieurs plans s'enchaînent : chacun se plie, et l'humain change leur ordre dans le fichier.
 import { useState } from "react";
 import type { Plan, PlanEtat, PlanPoint, PlanVague, PlanVue } from "../../../../packages/protocol/src/plan.ts";
-import { agentsDuPlan, decompte, ETAT_DIT, ilYA, incomprises, planEnCours, planFini, points, quandMaj, usePlan, vagueEnCours, vieux } from "../lib/plan-projet.ts";
+import { decompte, ETAT_DIT, ilYA, incomprises, planEnCours, planFini, points, quandMaj, usePlan, vagueEnCours, vieux } from "../lib/plan-projet.ts";
 import type { SessionSummary } from "../../../../packages/protocol/src/index.ts";
 import { api, keep, pref, usePick } from "../lib/store.ts";
+import { MoreMenu } from "./Menu.tsx";
 import { D, Trait } from "./Pictos.tsx";
 import { LARGEUR_PANNEAU, PoigneePanneau, RightPanelBar } from "./RightPanelBar.tsx";
 
-const ROND: Record<PlanEtat, string> = { "a-faire": "border border-muted", "en-cours": "border-2 border-accent", bloque: "bg-bad", livre: "bg-accent", verifie: "bg-ok", abandonne: "bg-muted/40" };
+// Bleu : fait. Orange : ce qui reste. Plein ou en contour : vérifié ou pas encore, en cours ou pas commencé.
+const ROND: Record<PlanEtat, string> = { "a-faire": "border border-accent", "en-cours": "bg-accent", bloque: "bg-bad", livre: "border-2 border-live", verifie: "bg-live", abandonne: "bg-muted/40" };
 const TITRE_BLOC = "px-1 pt-4 pb-1.5 text-xs font-medium text-muted";
 
 /** Vérifié, livré à vérifier, le reste. */
@@ -16,9 +18,11 @@ function Barre({ de }: { de: readonly PlanPoint[] }) {
   const d = decompte(de);
   const part = (n: number) => ({ width: `${d.total ? (n / d.total) * 100 : 0}%` });
   return (
-    <span className="flex h-1.5 w-full overflow-hidden rounded-full bg-line" aria-hidden>
-      <span className="bg-ok" style={part(d.verifie)} />
-      <span className="bg-accent" style={part(d.livre)} />
+    <span className="flex h-1.5 w-full overflow-hidden rounded-full bg-accent/40" aria-hidden>
+      <span className="bg-live" style={part(d.verifie)} />
+      <span className="bg-bg" style={part(d.livre)}>
+        <span className="block h-full bg-live/50" />
+      </span>
     </span>
   );
 }
@@ -75,9 +79,8 @@ function Incomprises({ lignes }: { lignes: string[] }) {
   ));
 }
 
-function Vague({ v, ouverte, basculer, agent, depot }: { v: PlanVague; ouverte: boolean; basculer: () => void; agent: string; depot?: string }) {
+function Vague({ v, ouverte, basculer, depot }: { v: PlanVague; ouverte: boolean; basculer: () => void; depot?: string }) {
   const d = decompte(v.points);
-  const vus = agent ? v.points.filter((p) => p.agents.includes(agent)) : v.points;
   return (
     <section data-vague={v.titre} className="border-t border-line/70">
       <button type="button" aria-expanded={ouverte} onClick={basculer} className="block w-full space-y-1.5 px-1 py-2.5 text-left hover:bg-hover pointer-coarse:min-h-11">
@@ -91,7 +94,7 @@ function Vague({ v, ouverte, basculer, agent, depot }: { v: PlanVague; ouverte: 
       </button>
       {ouverte && (
         <ul className="pb-1.5">
-          {vus.map((p) => (
+          {v.points.map((p) => (
             <Point key={p.numero} p={p} depot={depot} />
           ))}
           <Incomprises lignes={v.incomprises} />
@@ -105,15 +108,13 @@ const MONTE = "M8 12.5v-9M4.2 7.2 8 3.4l3.8 3.8";
 const DESCEND = "M8 3.5v9M4.2 8.8 8 12.6l3.8-3.8";
 const FLECHE = "grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-25 disabled:hover:bg-transparent pointer-coarse:h-11 pointer-coarse:w-11";
 
-type Rang = { place: "fini" | "en-cours" | "ensuite"; ouvert: boolean; basculer: () => void; deplacer: { monter?: () => void; descendre?: () => void } | null };
+type Rang = { place: "fini" | "en-cours" | "ensuite"; ouvert: boolean; basculer: () => void; deplacer: { monter?: () => void; descendre?: () => void } | null; supprimer?: () => Promise<void> };
 
 function Contenu({ plan, ecrit, cle, rang }: { plan: Plan; ecrit?: number; cle: string; rang: Rang }) {
   const tous = points(plan);
   const d = decompte(tous);
   const maj = quandMaj(plan.maj, ecrit);
-  const agents = agentsDuPlan(plan);
-  const [choisi, setAgent] = useState("");
-  const agent = agents.includes(choisi) ? choisi : "";
+  const [retrait, setRetrait] = useState<"non" | "demande" | "part">("non");
   const memoire = `plan:${cle}:${plan.titre}`;
   const [vagues, setVagues] = useState<Record<string, boolean>>(() => pref(memoire, {}));
   const basculer = (titre: string, ouverte: boolean) => {
@@ -122,10 +123,10 @@ function Contenu({ plan, ecrit, cle, rang }: { plan: Plan; ecrit?: number; cle: 
     setVagues(suite);
     keep(memoire, suite);
   };
-  const attendent = tous.filter((p) => p.attend && p.etat !== "verifie" && p.etat !== "abandonne" && (!agent || p.agents.includes(agent)));
-  const bloques = tous.filter((p) => p.etat === "bloque" && (!agent || p.agents.includes(agent)));
+  const attendent = tous.filter((p) => p.attend && p.etat !== "verifie" && p.etat !== "abandonne");
+  const bloques = tous.filter((p) => p.etat === "bloque");
   const illisibles = incomprises(plan);
-  const appelle = tous.filter((p) => p.attend && p.etat !== "verifie" && p.etat !== "abandonne").length;
+  const appelle = attendent.length;
   return (
     <section data-plan={plan.titre} aria-label={plan.titre || "Plan"} className={`rounded-xl border bg-raised p-2 ${rang.place === "en-cours" ? "border-accent/40" : "border-line"}`}>
       <div className="flex items-start">
@@ -135,7 +136,7 @@ function Contenu({ plan, ecrit, cle, rang }: { plan: Plan; ecrit?: number; cle: 
             <h2 className={`min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere] ${rang.place === "fini" ? "text-muted" : "text-ink"}`}>{plan.titre || "Plan"}</h2>
           </span>
           <span className="block pl-5 text-xs text-muted">
-            <span className={rang.place === "en-cours" ? "text-accent-text" : rang.place === "fini" ? "text-ok" : ""}>{rang.place === "en-cours" ? "En cours" : rang.place === "fini" ? "Terminé" : "Ensuite"}</span>
+            <span className={rang.place === "en-cours" ? "text-accent-text" : ""}>{rang.place === "en-cours" ? "En cours" : rang.place === "fini" ? "Terminé" : "Ensuite"}</span>
             {` · ${d.verifie} vérifié${d.verifie > 1 ? "s" : ""} sur ${d.total}`}
             {d.livre > 0 && ` · ${d.livre} à vérifier`}
             {appelle > 0 && !rang.ouvert && <span className="text-accent-text">{` · ${appelle} t'attend${appelle > 1 ? "ent" : ""}`}</span>}
@@ -151,7 +152,19 @@ function Contenu({ plan, ecrit, cle, rang }: { plan: Plan; ecrit?: number; cle: 
             </button>
           </span>
         )}
+        {rang.supprimer && <MoreMenu items={[{ label: "Supprimer ce plan…", danger: true, run: () => setRetrait("demande") }]} label={`Gestes sur « ${plan.titre || "Plan"} »`} className={FLECHE} />}
       </div>
+      {retrait !== "non" && rang.supprimer && (
+        <div role="alertdialog" aria-label={`Supprimer « ${plan.titre || "Plan"} » ?`} className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-sm">
+          <p className="basis-full">Supprimer ce plan ? Il part à la Corbeille.</p>
+          <button type="button" autoFocus disabled={retrait === "part"} onClick={() => setRetrait("non")} className="rounded-full border border-line px-3 py-1 hover:bg-hover pointer-coarse:min-h-11">
+            Annuler
+          </button>
+          <button type="button" disabled={retrait === "part"} onClick={() => (setRetrait("part"), void rang.supprimer!().finally(() => setRetrait("non")))} className="rounded-full bg-bad px-3 py-1 font-medium text-bg disabled:opacity-50 pointer-coarse:min-h-11">
+            Supprimer
+          </button>
+        </div>
+      )}
       <div className="px-1 pt-2">
         <Barre de={tous} />
       </div>
@@ -170,15 +183,6 @@ function Contenu({ plan, ecrit, cle, rang }: { plan: Plan; ecrit?: number; cle: 
           </p>
         )}
       </div>
-      {agents.length > 1 && (
-        <div role="group" aria-label="Filtrer par agent" className="flex flex-wrap gap-1 pt-3">
-          {["", ...agents].map((a) => (
-            <button key={a} type="button" aria-pressed={agent === a} onClick={() => setAgent(a)} className={`rounded-full border px-2.5 py-1 text-xs pointer-coarse:min-h-11 ${agent === a ? "border-transparent bg-sel font-medium text-ink" : "border-line/70 text-muted hover:text-ink"}`}>
-              {a || "Tous"}
-            </button>
-          ))}
-        </div>
-      )}
       {attendent.length > 0 && (
         <section data-plan-attend>
           <h3 className={TITRE_BLOC}>Ce qui t'attend</h3>
@@ -215,7 +219,7 @@ function Contenu({ plan, ecrit, cle, rang }: { plan: Plan; ecrit?: number; cle: 
       <div className="pt-3">
         {plan.vagues.map((v, i) => {
           const ouverte = vagues[v.titre] ?? i === vagueEnCours(plan);
-          return <Vague key={i + v.titre} v={v} ouverte={ouverte} basculer={() => basculer(v.titre, ouverte)} agent={agent} depot={plan.depot} />;
+          return <Vague key={i + v.titre} v={v} ouverte={ouverte} basculer={() => basculer(v.titre, ouverte)} depot={plan.depot} />;
         })}
       </div>
       </>
@@ -240,17 +244,18 @@ function Suite({ session, vue, relire }: { session: string; vue: PlanVue; relire
     setChoix(n);
     keep(memoire, n);
   };
-  const deplacer = async (de: number, vers: number) => {
+  const geste = async (nom: "ordre" | "supprimer", corps: object) => {
     setOccupe(true);
     try {
-      await api(`/api/sessions/${encodeURIComponent(session)}/plan/ordre`, { method: "POST", body: JSON.stringify({ cle: vue.cle, empreinte: vue.empreinte, de, vers }) });
+      await api(`/api/sessions/${encodeURIComponent(session)}/plan/${nom}`, { method: "POST", body: JSON.stringify({ cle: vue.cle, empreinte: vue.empreinte, ...corps }) });
     } catch (e) {
       set({ notice: (e as Error).message });
     }
     relire();
     setOccupe(false);
   };
-  // Un poste pas à jour ne dit pas la version de son fichier : l'ordre ne s'y change pas.
+  const deplacer = (de: number, vers: number) => geste("ordre", { de, vers });
+  // Le plan d'un autre agent, ou d'un poste pas à jour, vient sans la version de son fichier : il se lit seulement.
   const mobile = suite.length > 1 && Boolean(vue.empreinte);
   const tout = ouverts.some(Boolean);
   return (
@@ -275,6 +280,7 @@ function Suite({ session, vue, relire }: { session: string; vue: PlanVue; relire
               ouvert: ouverts[i]!,
               basculer: () => garder({ ...choix, [noms[i]!]: !ouverts[i] }),
               deplacer: mobile ? { monter: !occupe && i > 0 ? () => void deplacer(i, i - 1) : undefined, descendre: !occupe && i < suite.length - 1 ? () => void deplacer(i, i + 1) : undefined } : null,
+              supprimer: vue.empreinte ? () => geste("supprimer", { place: i }) : undefined,
             }}
           />
         ))}

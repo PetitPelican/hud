@@ -81,6 +81,23 @@ export function lirePlans(texte: string): Plan[] {
   return plans.map((p, i) => lirePlan(i ? p : tete + p));
 }
 
+/** Ce qu'un plan confie à un agent ; `null` s'il ne lui confie rien. */
+export function partDe(plan: Plan, agent: string): Plan | null {
+  const vagues = plan.vagues.map((v) => ({ ...v, incomprises: [], points: v.points.filter((p) => p.agents.some((a) => a.toLowerCase() === agent.toLowerCase())) })).filter((v) => v.points.length);
+  return vagues.length ? { ...plan, incomprises: [], vagues } : null;
+}
+
+/** Retire un plan, sans toucher à un mot des autres ; `reste` vide de tout plan : c'était le seul. `null` si la place n'existe pas. */
+export function retirerPlan(texte: string, place: number): { retire: string; reste: string | null } | null {
+  const { tete, plans } = morceler(texte);
+  if (!plans[place]) return null;
+  const autres = plans.filter((_, i) => i !== place);
+  if (!autres.length) return { retire: texte, reste: null };
+  // Le dernier parti, le précédent devient la fin du fichier : il garde la fin qu'avait le fichier.
+  const reste = tete + autres.join("");
+  return { retire: plans[place], reste: place === plans.length - 1 ? reste.trimEnd() + /\s*$/.exec(texte)![0] : reste };
+}
+
 /** Fait passer un plan d'une place à une autre, sans toucher à un mot ; `null` si une place n'existe pas. */
 export function deplacerPlan(texte: string, de: number, vers: number): string | null {
   const { tete, plans } = morceler(texte);

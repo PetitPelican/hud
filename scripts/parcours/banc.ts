@@ -15,6 +15,8 @@ export const ORDINATEUR = { largeur: 1440, hauteur: 900, tactile: false };
 export const ETROIT = { largeur: 1024, hauteur: 700, tactile: false };
 export const TELEPHONE = { largeur: 390, hauteur: 844, tactile: true };
 export type Taille = typeof ORDINATEUR;
+/** Les animations se jouent, quel que soit le réglage « moins de mouvement » de la machine. */
+const MOUVEMENT = { name: "prefers-reduced-motion", value: "no-preference" };
 
 function navigateur(): string {
   const candidats = [
@@ -83,8 +85,8 @@ export type Hud = { base: string; projets: string; donnees: string; maison: stri
 export async function demarrerHud(options: { env?: Record<string, string> } = {}): Promise<Hud> {
   if (!existsSync(join(racine, "apps", "web", "dist", "index.html"))) throw new Error("l'écran n'est pas construit : npm run build");
   const dossier = mkdtempSync(join(tmpdir(), "hud-parcours-"));
-  const [donnees, projets, maison] = ["donnees", "projets", "maison"].map((d) => join(dossier, d)) as [string, string, string];
-  for (const d of [donnees, maison, join(projets, "Projet-essai"), join(projets, "Equipe", "agents", "OPS"), join(projets, "Equipe", "agents", "QA")]) mkdirSync(d, { recursive: true });
+  const [donnees, projets, maison, corbeille] = ["donnees", "projets", "maison", "corbeille"].map((d) => join(dossier, d)) as [string, string, string, string];
+  for (const d of [donnees, maison, corbeille, join(projets, "Projet-essai"), join(projets, "Equipe", "agents", "OPS"), join(projets, "Equipe", "agents", "QA")]) mkdirSync(d, { recursive: true });
   writeFileSync(join(projets, "Projet-essai", "note.txt"), "note d'essai\n");
   const connecte = join(dossier, "compte-claude");
   writeFileSync(connecte, "1");
@@ -103,6 +105,8 @@ export async function demarrerHud(options: { env?: Record<string, string> } = {}
       COCKPIT_ROOTS: projets,
       COCKPIT_TOKEN: JETON,
       COCKPIT_SUIVI: "0",
+      // Ce qu'un parcours supprime ne va jamais dans la vraie Corbeille.
+      HUD_CORBEILLE_ESSAI: corbeille,
       COCKPIT_KEEP_AWAKE: "0",
       COCKPIT_CLAUDE_APP_DIR: join(dossier, "sans-app-claude"),
       HUD_HARNAIS_ROOT: join(dossier, "sans-paquet"),
@@ -216,11 +220,11 @@ export class Page {
   }
 
   taille(t: Taille): Promise<unknown> {
-    return this.cdp("Emulation.setDeviceMetricsOverride", { width: t.largeur, height: t.hauteur, deviceScaleFactor: 1, mobile: t.tactile }).then(() => this.cdp("Emulation.setTouchEmulationEnabled", { enabled: t.tactile }));
+    return this.cdp("Emulation.setEmulatedMedia", { features: [MOUVEMENT] }).then(() => this.cdp("Emulation.setDeviceMetricsOverride", { width: t.largeur, height: t.hauteur, deviceScaleFactor: 1, mobile: t.tactile })).then(() => this.cdp("Emulation.setTouchEmulationEnabled", { enabled: t.tactile }));
   }
 
   async theme(t: "dark" | "light"): Promise<void> {
-    await this.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: t }] });
+    await this.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: t }, MOUVEMENT] });
   }
 
   texte = () => this.lire<string>("document.body.innerText");
@@ -234,10 +238,13 @@ export class Page {
       const dit = (e) => [e.getAttribute('aria-label'), e.innerText, e.getAttribute('title'), e.getAttribute('placeholder'), ...[...(e.labels ?? [])].map((l) => l.innerText)].some((t) => t && va(t.replace(/\\s+/g, ' ').trim()));
       for (const e of document.querySelectorAll(${JSON.stringify(selecteur)})) {
         if (!dit(e) || e.disabled || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-        e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
-        const dessus = document.elementFromPoint(x, y);
-        if (dessus && (e === dessus || e.contains(dessus))) return { x, y };
+        // Sous une barre posée en bas de l'écran, il est « visible » mais couvert : on fait défiler jusqu'au milieu, comme au doigt.
+        for (const block of ['nearest', 'center']) {
+          e.scrollIntoView({ block, inline: 'nearest' });
+          const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+          const dessus = document.elementFromPoint(x, y);
+          if (dessus && (e === dessus || e.contains(dessus))) return { x, y };
+        }
       }
       return null;
     })()`);

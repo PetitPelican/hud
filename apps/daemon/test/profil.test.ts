@@ -1,7 +1,7 @@
 // Changer le profil d'un agent : le service de bout en bout, avec le faux agent et un faux paquet qui rend
 // chaque réponse du contrat. Les agents sont jetables, dans un dossier temporaire.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -288,14 +288,14 @@ test("à la création d'un agent, sa fiche est posée entière ; les outils coch
 
 /** Mesuré le 31/12 sur un poste neuf : cité dans les réglages mais pas inscrit, le paquet n'est jamais chargé. */
 test("un agent, une équipe créés par HUD : chacun est inscrit au harnais, sinon l'écran le dit", async () => {
-  const inscrits = () => (JSON.parse(readFileSync(join(dir, "compte", "plugins", "installed_plugins.json"), "utf8")).plugins["harnais@atelier"] as { projectPath: string }[]).map((x) => x.projectPath);
+  const inscrits = () => (JSON.parse(readFileSync(join(dir, "compte", "plugins", "installed_plugins.json"), "utf8")).plugins["harnais@atelier"] as { projectPath: string }[]).map((x) => realpathSync.native(x.projectPath));
   const creer = async (corps: object) => (await appel("/api/harnais/agents", { parentDir: dir, enabledToolTypes: [], dryRun: false, ...corps })).corps;
   const seul = await creer({ name: "Garde" });
   assert.deepEqual([seul.harnaisApplied, seul.gardesManquent], [true, null]);
-  assert.ok(inscrits().includes(join(dir, "Garde")));
+  assert.ok(inscrits().includes(realpathSync.native(join(dir, "Garde"))));
   const equipe = await creer({ name: "Gardes", mode: "team_project" });
   assert.equal(equipe.gardesManquent, null);
-  for (const nom of ["PO", "QA", "OPS"]) assert.ok(inscrits().includes(join(dir, "Gardes", "agents", nom)), nom);
+  for (const nom of ["PO", "QA", "OPS"]) assert.ok(inscrits().includes(realpathSync.native(join(dir, "Gardes", "agents", nom))), nom);
   // À blanc, rien n'est inscrit ; un refus de Claude se dit, avec sa raison.
   await creer({ name: "Blanc", dryRun: true });
   assert.ok(!inscrits().some((d) => /Blanc/.test(d)));

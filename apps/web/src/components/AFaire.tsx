@@ -116,7 +116,7 @@ const Poignee = () => (
 const Segments = ({ l }: { l: TodoLigne }) => (
   <span role="img" aria-label={`Étape ${l.n} sur ${l.etapes!.length}`} className="mt-[9px] mb-[3px] flex max-w-[220px] gap-[3px]">
     {l.etapes!.map((e, i) => (
-      <i key={i} className={`h-1 flex-1 rounded ${e.etat === "fait" ? "bg-muted" : e.etat === "ici" ? "bg-accent" : "bg-line"}`} />
+      <i key={i} className={`h-1 flex-1 rounded ${e.etat === "fait" ? "bg-live" : e.etat === "ici" ? "bg-accent" : "bg-accent/40"}`} />
     ))}
   </span>
 );
@@ -181,7 +181,7 @@ const Ligne = memo(function Ligne({ l, id, ouvert, prise, page, travaille, premi
             <ul className="mb-2.5">
               {l.etapes.map((e, i) => (
                 <li key={i} className={`flex gap-2 py-[3px] ${e.etat === "ici" ? "text-ink" : ""}`}>
-                  <span className="grid h-[19px] w-3.5 shrink-0 place-items-center">{e.etat === "ici" ? <i className="h-[7px] w-[7px] rounded-full bg-accent" /> : e.etat === "fait" ? <Trait d={D.ok} taille={14} /> : <i className="h-[11px] w-[11px] rounded-full border border-current" />}</span>
+                  <span className={`grid h-[19px] w-3.5 shrink-0 place-items-center ${e.etat === "fait" ? "text-live" : "text-accent"}`}>{e.etat === "ici" ? <i className="h-[7px] w-[7px] rounded-full bg-accent" /> : e.etat === "fait" ? <Trait d={D.ok} taille={14} /> : <i className="h-[11px] w-[11px] rounded-full border border-current" />}</span>
                   <span className="min-w-0">{e.titre}</span>
                 </li>
               ))}

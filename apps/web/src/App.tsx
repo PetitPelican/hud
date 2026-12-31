@@ -31,15 +31,14 @@ import { AccueilCto } from "./components/aide/Cto.tsx";
 import { Rail } from "./components/Rail.tsx";
 import { PanneauCasse } from "./components/Panne.tsx";
 import { Beside, Thread } from "./components/Thread.tsx";
-import { useRelecture } from "./lib/relecture.ts";
+import { Avancement } from "./components/Avancement.tsx";
 import { useEntreeCompte } from "./components/ChoixCompte.tsx";
 import { CompteEnTete } from "./components/CompteAgent.tsx";
 import { entreeRedemarrer } from "./components/Redemarrer.tsx";
 import { announceBackground, fileName, toMarkdown } from "./lib/comfort.ts";
 import { railByDefault, useFilCalme, usePick, useStore, type Panel } from "./lib/store.ts";
 import { useReleveServices, useServices } from "./lib/services.ts";
-import type { HarnaisParcours, ProviderId } from "../../../packages/protocol/src/index.ts";
-import { etatParcours } from "./lib/parcours.ts";
+import type { ProviderId } from "../../../packages/protocol/src/index.ts";
 import { icone, iconeAccueil } from "./lib/logo.ts";
 import { useEntete } from "./lib/entete.ts";
 import { suivreFil, useCoupure } from "./lib/retour.ts";
@@ -156,13 +155,6 @@ export function App() {
   const masque = atelier ? "" : auMilieu ? "" : apercu && droit ? "hidden min-[1400px]:flex min-[1400px]:min-w-[20rem]" : apercu ? "hidden lg:flex lg:min-w-[20rem]" : droit ? "hidden lg:flex" : "";
   const etroit = useEcran("(width < 1400px)");
   const { entete, panneauxAuMenu } = useEntete();
-  // Étape de parcours en cours pour la session active (bandeau discret sous l'en-tête).
-  const [parcours, setParcours] = useState<HarnaisParcours | null>(null);
-  const loadHarnaisAgent = useStore((s) => s.loadHarnaisAgent);
-  const suivie = session && session.kind !== "chat" ? session.cwd : null;
-  useEffect(() => setParcours(null), [suivie]); // celui d'un autre agent ne reste pas affiché le temps de la lecture
-  useRelecture(suivie, `${session?.id} ${tick}`, () => loadHarnaisAgent(suivie!), (info) => setParcours(info?.parcours ?? null), 400);
-
   // La feuille « Vérifier et créer » et la page du premier lancement.
   const feuille = useAide((a) => a.feuille !== null);
   const fait = useAide((a) => a.fait);
@@ -366,23 +358,7 @@ export function App() {
             </>
           )}
         </header>
-        {parcours && !poste && session && droit !== "rail" && !atelier && (
-          <div className="mx-3 mb-1 flex shrink-0 items-center gap-2.5 rounded-lg border border-line/70 bg-surface/70 px-3 py-1 text-2xs">
-            <span className={`shrink-0 font-medium tabular-nums ${etatParcours(parcours).fini ? "text-ok" : "text-accent-text"}`}>{etatParcours(parcours).etiquette}</span>
-            <span className="min-w-0 flex-1 truncate text-muted" title={etatParcours(parcours).texte}>
-              {etatParcours(parcours).texte}
-            </span>
-            <div className="hidden h-1 w-16 shrink-0 overflow-hidden rounded-full bg-line sm:block" aria-hidden>
-              <div
-                className={`h-full rounded-full ${etatParcours(parcours).fini ? "bg-ok" : "bg-accent"}`}
-                style={{ width: `${Math.round((parcours.done / Math.max(1, parcours.total)) * 100)}%` }}
-              />
-            </div>
-            <button type="button" onClick={() => useStore.getState().voirParallele(null)} className="-my-1 inline-flex min-h-6 shrink-0 items-center px-1 text-muted hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center">
-              Détails
-            </button>
-          </div>
-        )}
+        {!poste && session && session.kind !== "chat" && !atelier && <Avancement session={session} tick={tick} liste={tl.plan} panneau={droit} />}
         {coupure && !poste && (
           <div role="status" className={`mx-3 mb-1 shrink-0 rounded-xl border bg-raised px-4 py-2 text-sm ${maj || coupure === "reprise" ? "border-line" : "border-bad/40"}`}>
             <span className={`mr-2 inline-block h-2 w-2 rounded-full ${maj || coupure === "reprise" ? "bg-accent" : "bg-bad"}`} aria-hidden />

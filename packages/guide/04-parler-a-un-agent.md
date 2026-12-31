@@ -65,7 +65,12 @@ vérifié, ce qui reste, qui le fait et ce qui t'attend. Demande-lui : « écris
 Un fichier peut porter plusieurs plans à enchaîner, un titre `# Plan — …` pour chacun. Celui en cours
 est ouvert, les autres sont pliés ; un clic sur un titre le plie ou le déplie. Les flèches passent un plan avant ou
 après un autre : l'ordre change dans le fichier, et l'agent l'apprend avec ton prochain message.
-L'agent peut aussi changer cet ordre lui-même.
+L'agent peut aussi changer cet ordre lui-même. Le menu « … » d'un plan le supprime : il part à la Corbeille.
+
+Dans une équipe, l'agent qui tient le plan le voit en entier. Les autres n'y voient que leurs points.
+
+Sous l'en-tête, des points reliés montrent où il en est : bleu, fait (en contour, encore à vérifier) ;
+orange, ce qui reste (plein, l'étape en cours). Un clic ouvre le plan, ou la todo s'il n'y a pas de plan.
 
 ## Pendant qu'il travaille
 

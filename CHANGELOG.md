@@ -10,7 +10,9 @@ Le numéro se lit dans les réglages ; celui du service ne change qu'à sa relan
 - iPhone et iPad : renommer un compte.
 - Onglet Git refait, sur ordinateur comme au téléphone : les changements en haut, le graphe des commits en bas. Branches, étiquettes, travail mis de côté et commits à défaire se gèrent depuis de courts menus.
 - HUD ne prend plus le verrou d'un dépôt qu'il lit : il ne peut plus faire échouer le commit d'un agent.
-- Onglet Plan : un projet peut enchaîner plusieurs plans, à plier et à réordonner.
+- Onglet Plan : un projet peut enchaîner plusieurs plans, à plier, à réordonner et à supprimer (Corbeille). Chaque agent y voit son plan, ou ses seuls points dans celui de l'équipe.
+- Sous l'en-tête, les étapes du plan en cours en points reliés, faites et à faire, sinon celles de la tâche en cours. Un clic y mène.
+- Les limites d'un compte se lisent partout en consommé.
 - Le Backlog est en haut de Suivi. Un fichier ou un artefact s'ouvre au milieu, avec la saisie dessous.
 - Les épinglés se plient et se déplient d'un clic.
 - Atelier : une page Consommation, et la page Agents distingue les agents des simples dossiers, à écarter, rattacher ou mettre à la Corbeille.

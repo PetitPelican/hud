@@ -35,7 +35,6 @@ import type {
   CreateAgentRequest,
   CreateAgentResult,
   ExtrasInfo,
-  HarnaisAgentStatus,
   HarnaisHealthReport,
   MajAgentResult,
   EnvoiEcart,
@@ -209,7 +208,6 @@ type State = {
   /** Vue Harnais & Atelier (outils, compétences, profils, versions du parc). */
   harnais: HarnaisOverview | null;
   loadHarnais: () => Promise<HarnaisOverview | null>;
-  loadHarnaisAgent: (cwd: string) => Promise<HarnaisAgentStatus | null>;
   loadRepetitions: (opts?: { cwd?: string; days?: number }) => Promise<HarnaisRepetitionsReport | null>;
   /** Santé du parc (`harnais mesure`) : rend toujours un état, jamais rien. */
   loadSante: () => Promise<HarnaisHealthReport>;
@@ -2139,8 +2137,6 @@ export const useStore = create<State>((set, get) => ({
       return null;
     }
   },
-  loadHarnaisAgent: async (cwd) =>
-    api<HarnaisAgentStatus>(`/api/harnais/agent?cwd=${encodeURIComponent(cwd)}`).catch(() => null),
   loadRepetitions: async (opts = {}) => {
     const q = new URLSearchParams();
     if (opts.cwd) q.set("cwd", opts.cwd);

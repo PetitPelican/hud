@@ -32,14 +32,14 @@ export type Plan = {
 };
 
 export type PlanVue = {
-  /** Les plans à portée de la session, le sien d'abord. */
+  /** Le plan que tient l'agent ; s'il n'en tient pas, ceux de son équipe qui lui confient un point, réduits à ses points. */
   plans: { cle: string; nom: string }[];
   cle: string | null;
   /** Le premier plan du fichier. */
   plan: Plan | null;
   /** Tous les plans du fichier, dans l'ordre à suivre. */
   suite?: Plan[];
-  /** Dit de quelle version du fichier vient `suite` : un ordre demandé sur une autre est refusé. */
+  /** Dit de quelle version du fichier vient `suite` : un geste demandé sur une autre est refusé. Absente : le plan est à un autre agent, il se lit seulement. */
   empreinte?: string;
   /** Quand le fichier a été écrit, pour un plan sans ligne « maj ». */
   ecrit?: number;
@@ -50,3 +50,7 @@ export type PlanVue = {
 /** L'humain fait passer un plan de la place `de` à la place `vers`. */
 export const OrdrePlans = z.object({ cle: z.string().min(1).max(300), empreinte: z.string().min(1).max(100), de: z.number().int().min(0).max(999), vers: z.number().int().min(0).max(999) });
 export type OrdrePlans = z.infer<typeof OrdrePlans>;
+
+/** L'humain retire le plan de cette place : il part à la Corbeille. */
+export const RetraitPlan = z.object({ cle: z.string().min(1).max(300), empreinte: z.string().min(1).max(100), place: z.number().int().min(0).max(999) });
+export type RetraitPlan = z.infer<typeof RetraitPlan>;

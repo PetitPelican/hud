@@ -83,7 +83,7 @@ function Fenetre({ s, close }: { s: SessionSummary; close: () => void }) {
   const { usage: u } = usageDe(s, { usage, usages, accountProfiles });
   const vieux = Date.now() - (u?.checkedAt ?? 0) > 60_000;
   useEffect(() => void loadAccountProfiles(), [s.accountId, loadAccountProfiles]);
-  // Ouverte pour savoir ce qui reste : un chiffre d'il y a plus d'une minute se relève.
+  // Ouverte pour savoir où il en est, en consommé comme partout dans HUD : un chiffre d'il y a plus d'une minute se relève.
   useEffect(() => {
     if (vieux && s.accountId) void probeAccountProfileUsage(s.accountId);
   }, [vieux, s.accountId, probeAccountProfileUsage]);
@@ -115,7 +115,7 @@ function Fenetre({ s, close }: { s: SessionSummary; close: () => void }) {
         <div key={j.nom} className="py-1">
           <div className="flex items-baseline gap-2 text-sm">
             <span className="min-w-0 flex-1 truncate">{j.nom}</span>
-            <span className="shrink-0 text-meta text-muted tabular-nums">{100 - j.pct} % restants</span>
+            <span className="shrink-0 text-meta text-muted tabular-nums">{j.pct} % utilisés</span>
           </div>
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-line">
             <div className={`h-full rounded-full ${j.ton === "bad" ? "bg-bad" : j.ton === "accent" ? "bg-accent" : "bg-live"}`} style={{ width: `${j.pct}%` }} />

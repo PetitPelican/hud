@@ -1,7 +1,7 @@
 // Les gardes du harnais : un agent créé sur un compte Claude à part, et un agent d'avant qu'on branche d'un clic.
 // Tout est jetable : le dossier personnel, le compte, le paquet et les agents vivent dans un dossier temporaire.
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -66,9 +66,11 @@ const appel = async (chemin: string, corps?: unknown) => {
   const r = await fetch(base + chemin, { headers, ...(corps ? { method: "POST", body: JSON.stringify(corps) } : {}) });
   return { statut: r.status, corps: (await r.json()) as any };
 };
+/** Claude inscrit le vrai chemin du dossier : sur Mac, le dossier temporaire se lit aussi par un lien. */
+const vrai = (d: string): string => (existsSync(d) ? realpathSync.native(d) : d);
 const inscrits = (c = compte): string[] => {
   const f = join(c, "plugins", "installed_plugins.json");
-  return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")).plugins["harnais@atelier"] as { projectPath: string }[]).map((x) => x.projectPath) : [];
+  return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")).plugins["harnais@atelier"] as { projectPath: string }[]).map((x) => vrai(x.projectPath)) : [];
 };
 const commandes = (): number => (existsSync(join(dir, "pose.log")) ? readFileSync(join(dir, "pose.log"), "utf8").trim().split("\n").length : 0);
 const lue = async (cwd: string) => (await appel(`/api/harnais/agent?cwd=${encodeURIComponent(cwd)}`)).corps;
@@ -86,7 +88,7 @@ const contenu = (cwd: string, f: string) => readFileSync(join(cwd, f), "utf8");
 test("un agent créé sur un compte à part naît inscrit : le paquet se cherche dans ce compte", async () => {
   const r = (await appel("/api/harnais/agents", { name: "Neuf", parentDir: atelier, enabledToolTypes: [], dryRun: false })).corps;
   assert.deepEqual([r.ok, r.harnaisApplied, r.gardesManquent], [true, true, null]);
-  assert.ok(inscrits().includes(join(atelier, "Neuf")));
+  assert.ok(inscrits().includes(vrai(join(atelier, "Neuf"))));
   assert.equal((await lue(join(atelier, "Neuf"))).gardesManquantes, false);
 });
 
@@ -101,7 +103,7 @@ test("un agent d'avant : HUD dit que ses gardes manquent, et rien n'est écrit s
   const r = await brancher(cwd);
   assert.deepEqual([r.statut, r.corps.ok, r.corps.raison], [200, true, null]);
   assert.match(r.corps.message, /Gardes branchées pour Avant/);
-  assert.ok(inscrits().includes(cwd));
+  assert.ok(inscrits().includes(vrai(cwd)));
   assert.equal(contenu(cwd, "CLAUDE.md"), "# Mes consignes\r\nÀ REMPLIR\r\n");
   assert.deepEqual(JSON.parse(contenu(cwd, ".claude/settings.json")).permissions, { deny: ["Artifact"] });
   const apres = await lue(cwd);
@@ -152,7 +154,7 @@ test("un agent réglé sur un autre compte est inscrit sur ce compte aussi, paqu
   const s = await mgr.create({ provider: "claude", cwd });
   store.setSetting("claudeDirs", { [s.id]: autre });
   assert.equal((await brancher(cwd)).corps.ok, true);
-  assert.ok(inscrits().includes(cwd));
-  assert.ok(inscrits(autre).includes(cwd));
+  assert.ok(inscrits().includes(vrai(cwd)));
+  assert.ok(inscrits(autre).includes(vrai(cwd)));
   assert.equal((await lue(cwd)).gardesManquantes, false);
 });

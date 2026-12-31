@@ -4,10 +4,11 @@ import { TodoGeste } from "../../../packages/protocol/src/todo.ts";
 import type { SessionManager } from "./sessions.ts";
 import { Refus } from "./todo-gestes.ts";
 import { Todos, type SessionTodo } from "./todo.ts";
-import { OrdrePlans } from "../../../packages/protocol/src/plan.ts";
-import { ordonnerPlans, vuePlan } from "./plan.ts";
+import { OrdrePlans, RetraitPlan } from "../../../packages/protocol/src/plan.ts";
+import type { Corbeille } from "./corbeille.ts";
+import { ordonnerPlans, supprimerPlan, vuePlan } from "./plan.ts";
 
-export function routesTodo(app: FastifyInstance, manager: SessionManager, roots: string[]): void {
+export function routesTodo(app: FastifyInstance, manager: SessionManager, roots: string[], corbeille: Corbeille): void {
   // « Faire maintenant » répond dès que le message est pris (au fil ou en file), sans attendre que l'agent soit réveillé ;
   // un refus d'avant remonte à l'appelant, un échec d'après se dit dans le fil, comme pour tout message.
   const maintenant = (id: string, texte: string) =>
@@ -41,6 +42,11 @@ export function routesTodo(app: FastifyInstance, manager: SessionManager, roots:
     const o = OrdrePlans.safeParse(req.body);
     if (!o.success) return reply.code(400).send({ error: "ordre mal formé" });
     return avec(req.params.id, reply, (s) => ordonnerPlans(s, roots, manager.todoNotes, o.data));
+  });
+  app.post<P>("/api/sessions/:id/plan/supprimer", async (req, reply) => {
+    const o = RetraitPlan.safeParse(req.body);
+    if (!o.success) return reply.code(400).send({ error: "demande mal formée" });
+    return avec(req.params.id, reply, (s) => supprimerPlan(s, roots, manager.todoNotes, corbeille, o.data));
   });
   app.get<P>("/api/sessions/:id/todo", async (req, reply) => avec(req.params.id, reply, (s) => todos.vue(s)));
   app.post<P>("/api/sessions/:id/todo/gestes", async (req, reply) => {

@@ -17,7 +17,6 @@ export const planFini = (plan: Plan): boolean => points(plan).length > 0 && poin
 export const planEnCours = (suite: readonly Plan[]): number => suite.findIndex((p) => !planFini(p));
 
 export const points = (plan: Plan): PlanPoint[] => plan.vagues.flatMap((v) => v.points);
-export const agentsDuPlan = (plan: Plan): string[] => [...new Set(points(plan).flatMap((p) => p.agents))].sort((a, b) => a.localeCompare(b, "fr"));
 /** La première vague non finie : celle qu'on ouvre d'office. */
 export const vagueEnCours = (plan: Plan): number => plan.vagues.findIndex((v) => v.points.some((p) => p.etat !== "verifie" && p.etat !== "abandonne"));
 export const incomprises = (plan: Plan): number => plan.incomprises.length + plan.vagues.reduce((n, v) => n + v.incomprises.length, 0);
